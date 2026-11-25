@@ -1,0 +1,17 @@
+# developer mode: [developer] -> Preview Levels, look at the list
+6 A
+9 A
+18 A
+20.5 DOWN
+22 DOWN
+23.5 DOWN
+25 DOWN
+26.5 DOWN
+28 DOWN
+29.5 DOWN
+31.5 SHOT
+32 A
+35 SHOT
+36 DOWN
+37.5 DOWN
+39 SHOT

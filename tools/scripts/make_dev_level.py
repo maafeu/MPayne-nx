@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Write a PC cmd script that opens the developer menu (T:\\EnableDeveloperMode.txt present), Preview Levels, a part
+and one of its levels, then walks and shoots a little, with shots along the way.
+
+usage: make_dev_level.py PART_INDEX LEVEL_INDEX OUT.txt [--switch]
+PART_INDEX: 0 Intro, 1 Part Ia, 2 Part Ib, 3 Part II, 4 Part IIIa, 5 Part IIIb (the order of the list)
+--switch: Ryujinx timing (the emulated menu takes input later; presses further apart)
+"""
+import sys
+
+
+def main():
+    part, level, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+    sw = '--switch' in sys.argv
+    t = 38.0 if sw else 18.0
+    gap = 3.0 if sw else 1.5
+    lines = ['# developer mode: Preview Levels, part %d, level %d' % (part, level), '6 A', '9 A']
+    if sw:
+        lines += ['12 A', '16 A']
+    lines.append('%g A' % t)               # [developer]
+    t += gap + 1
+    for _ in range(7):                      # down to Preview Levels
+        lines.append('%g DOWN' % t)
+        t += gap
+    lines.append('%g A' % t)                # Preview Levels
+    t += gap + 1
+    for _ in range(part):
+        lines.append('%g DOWN' % t)
+        t += gap
+    lines.append('%g A' % t)                # the part
+    t += gap + 1
+    lines.append('%g SHOT' % t)
+    for _ in range(level):
+        lines.append('%g DOWN' % t)
+        t += gap
+    lines.append('%g A' % t)                # the level
+    for k in range(8):                      # through a graphic novel, if the level starts with one
+        lines.append('%g A' % (t + 6 + k * 2.5))
+    t += 30 if sw else 26
+    lines.append('%g SHOT' % t)
+    lines += ['%g LS 120' % (t + 2), '%g ZR' % (t + 5), '%g ZR' % (t + 6), '%g LSR 40' % (t + 7), '%g LS 120' % (t + 9),
+              '%g SHOT' % (t + 12)]
+    open(out, 'w', newline='\n').write('\n'.join(lines) + '\n')
+    print(out, 'ends at', t + 12)
+
+
+if __name__ == '__main__':
+    main()

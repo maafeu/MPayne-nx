@@ -1,0 +1,9 @@
+# developer mode (T:\EnableDeveloperMode.txt): open the [developer] entry and look
+6 A
+9 A
+18 A
+21 SHOT
+22 DOWN
+23 SHOT
+24 DOWN
+25 SHOT
