@@ -1,6 +1,6 @@
 # MP-nx progress log
 
-Times are the PC's local time (Alberta), 2026-11-25.
+Times are the PC's local time, 2026-11-25.
 
 | Time | What |
 | --- | --- |
