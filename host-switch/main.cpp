@@ -122,6 +122,11 @@ void Load() {
     toml::table t;
     try {
         t = toml::parse_file(File().string());
+    } catch (const toml::parse_error& e) {
+        // MP-nx: said out loud (a malformed file used to leave every setting at its default without a word)
+        LOGW("settings: %s not read (%s, line %u): the defaults are used", File().string().c_str(),
+             std::string(e.description()).c_str(), unsigned(e.source().begin.line));
+        return;
     } catch (...) {
         return;
     }
