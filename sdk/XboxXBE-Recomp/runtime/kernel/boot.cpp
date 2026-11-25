@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 
 #include "app/app.h"
@@ -19,6 +21,10 @@
 #include <unistd.h>
 #endif
 #include "xbe/xbe.h"
+// windows.h names CreateSymbolicLink a macro (CreateSymbolicLinkW); the kernel's own is meant here
+#ifdef CreateSymbolicLink
+#undef CreateSymbolicLink
+#endif
 
 #ifdef __SWITCH__
 #include <malloc.h>
@@ -167,6 +173,26 @@ bool Boot(std::vector<uint8_t> xbe, const std::string& xbe_name, const std::stri
     LOGI("boot: kernel imports resolved, %u missing", missing);
 
     MountDefaults(game_dir, data_dir);
+    // XBE init flag 1 (XINIT_MOUNT_UTILITY_DRIVE): the console's XAPI mounts the utility drive as Z: before the title's
+    // main, so a title that never calls XMountUtilityDrive still has it (Max Payne 2 caches each level's LEVEL.RAS and
+    // LEVEL.IMG there). Flag 2 (format it) is not done: it would delete the cache files at each start, and the title
+    // overwrites what it caches.
+    if (img.init_flags & 1) {
+        kernel::CreateSymbolicLink("\\??\\Z:", "\\Device\\Harddisk0\\Partition5");
+        LOGI("boot: utility drive mounted as Z: (init flags %X)", img.init_flags);
+    }
+    // T: and U:, the title's persistent and user data, as the console's XAPI maps them at start: E:\TDATA\<title id>
+    // and E:\UDATA\<title id> (Max Payne 2 reads its options from T:\Max2Options.cfg)
+    {
+        char id[16];
+        std::snprintf(id, sizeof(id), "%08x", img.title_id);
+        for (const char* d : {"TDATA", "UDATA"}) {
+            std::error_code ec;
+            std::filesystem::create_directories(std::filesystem::path(data_dir) / "E" / d / id, ec);
+        }
+        kernel::CreateSymbolicLink("\\??\\T:", std::string("\\Device\\Harddisk0\\Partition1\\TDATA\\") + id);
+        kernel::CreateSymbolicLink("\\??\\U:", std::string("\\Device\\Harddisk0\\Partition1\\UDATA\\") + id);
+    }
 
     // a quick reboot into this title left its launch data page behind
     g_launch_file = data_dir + "/launch.bin";
@@ -249,8 +275,24 @@ void Relaunch(const char* exe) {
 #endif
 }
 
+// MP2-nx: work that must happen at a clean exit (the Switch build ends the process at once below, without atexit):
+// host-switch/pgo.cpp writes its profile here
+namespace {
+void (*g_exit_hooks[4])() = {};
+}  // namespace
+
+void OnExit(void (*fn)()) {
+    for (auto& h : g_exit_hooks)
+        if (!h) {
+            h = fn;
+            return;
+        }
+}
+
 void Shutdown(int code) {
     LOGR("Exit (%d)", code);
+    for (auto h : g_exit_hooks)
+        if (h) h();
     logx::Flush();
 #ifdef __SWITCH__
     // libnx's exit hands back to hbloader, which unloads the code while the game's threads still run it: one of

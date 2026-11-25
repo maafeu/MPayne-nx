@@ -7,8 +7,14 @@
 #include <regex>
 
 #include <SPIRV/GlslangToSpv.h>
-#include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
+#if __has_include(<glslang/Public/ResourceLimits.h>)
+#include <glslang/Public/ResourceLimits.h>
+#else
+// glslang before 12 keeps the default limits in StandAlone/ResourceLimits.h, without GetDefaultResources
+#include <StandAlone/ResourceLimits.h>
+static const TBuiltInResource* GetDefaultResources() { return &glslang::DefaultTBuiltInResource; }
+#endif
 
 #include "core/log.h"
 

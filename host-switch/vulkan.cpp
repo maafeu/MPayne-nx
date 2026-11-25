@@ -1669,12 +1669,17 @@ bool VulkanBackend::InitUi() {
     ii.DescriptorPool = ui_pool_;
     ii.MinImageCount = 2;
     ii.ImageCount = uint32_t(std::max<size_t>(swap_images_.size(), 2));
-    ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     ii.UseDynamicRendering = dynamic_;
-    ii.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR};
-    ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
-    ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &swap_fmt_;
-    if (!dynamic_) ii.RenderPass = Pass(swap_fmt_, VK_FORMAT_UNDEFINED);
+#if IMGUI_VERSION_NUM >= 19240  // 2025/09/26: the main viewport's pipeline settings moved into PipelineInfoMain
+    auto& pi_main = ii.PipelineInfoMain;
+#else
+    auto& pi_main = ii;
+#endif
+    pi_main.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    pi_main.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR};
+    pi_main.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+    pi_main.PipelineRenderingCreateInfo.pColorAttachmentFormats = &swap_fmt_;
+    if (!dynamic_) pi_main.RenderPass = Pass(swap_fmt_, VK_FORMAT_UNDEFINED);
     ImGui::GetIO().BackendRendererName = "vulkan";
     return ImGui_ImplVulkan_Init(&ii);
 }

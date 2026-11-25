@@ -193,22 +193,36 @@ static uint32_t WaitFor(const std::vector<ObjectRef>& objs, bool wait_all, int64
     uint32_t me = Me();
     bool infinite = timeout == INT64_MAX;
     int64_t deadline = infinite ? 0 : ToDeadline(timeout);
-    int wait_cycles = 0;
+    // MP2-nx (2026-11-22): the stall report measured its "seconds" in wakes of g_cv, which every signal of any object
+    // notifies, so an idle worker (Max Payne 2 has one that waits about 2 s at a time) logged "blocked 2/4/8/16 s"
+    // and a 32-entry stack trace within a second, every time it waited; and it logged with g_dispatch held, which
+    // every other thread's waits and signals need (on the Switch each log line is a write and a flush to the card,
+    // twice: the log and stderr). Now real time, the first report at 4 s and then each time the wait has doubled,
+    // the stack trace once per thread, and nothing logged with g_dispatch held.
     std::unique_lock<std::mutex> lock(g_dispatch);
+    const auto wait_start = steady_clock::now();
+    int64_t next_report_s = 4;
+    auto waited_s = [&] { return duration_cast<seconds>(steady_clock::now() - wait_start).count(); };
+    auto woke = [&](uint32_t result) {
+        if (infinite && next_report_s > 4) {  // reported as blocked at least once
+            int64_t s = waited_s();
+            lock.unlock();
+            LOGI("wait: thread %u woke up after %lld s", me, (long long)s);
+        }
+        return result;
+    };
     for (;;) {
         if (wait_all) {
             bool all = std::all_of(objs.begin(), objs.end(), [&](const ObjectRef& o) { return o && Satisfied(*o, me); });
             if (all) {
                 for (auto& o : objs) Consume(*o, me);
-                if (wait_cycles >= 40) LOGI("wait: thread %u woke up after %d s", me, wait_cycles / 20);
-                return kWait0;
+                return woke(kWait0);
             }
         } else {
             for (size_t i = 0; i < objs.size(); i++)
                 if (objs[i] && Satisfied(*objs[i], me)) {
                     Consume(*objs[i], me);
-                    if (wait_cycles >= 40) LOGI("wait: thread %u woke up after %d s", me, wait_cycles / 20);
-                    return kWait0 + uint32_t(i);
+                    return woke(kWait0 + uint32_t(i));
                 }
         }
         if (alertable && self) {
@@ -230,20 +244,39 @@ static uint32_t WaitFor(const std::vector<ObjectRef>& objs, bool wait_all, int64
             g_cv.wait_for(lock, nanoseconds(std::min<int64_t>(deadline - now, 50000000)));
         } else {
             g_cv.wait_for(lock, milliseconds(50));
-            wait_cycles++;
-            // at 2 s, then each time the wait has doubled: a thread parked for good (a title's main thread waiting for
+            // at 4 s, then each time the wait has doubled: a thread parked for good (a title's main thread waiting for
             // the end) wrote a line every 2 s for the whole run
-            if (wait_cycles % 40 == 0 && ((wait_cycles / 40) & (wait_cycles / 40 - 1)) == 0) {
-                for (size_t i = 0; i < objs.size(); i++) {
-                    if (objs[i]) {
-                        LOGW("wait: thread %u blocked %d s on obj %zu (type %u, signal %d, owner %u, guest %08X)",
-                             me, wait_cycles / 20, i, uint32_t(objs[i]->type), objs[i]->signal, objs[i]->owner, objs[i]->guest);
+            const int64_t s = waited_s();
+            if (s >= next_report_s) {
+                next_report_s *= 2;
+                struct Seen {
+                    uint32_t type;
+                    int32_t signal;
+                    uint32_t owner, guest;
+                };
+                std::vector<Seen> seen;
+                for (auto& o : objs)
+                    if (o) seen.push_back({uint32_t(o->type), int32_t(o->signal), uint32_t(o->owner), o->guest});
+                // the stack trace once per thread for the run: the same parked thread would print it each wait
+                static std::mutex traced_lock;
+                static std::vector<uint32_t> traced;
+                bool trace = false;
+                if (self && self->ctx) {
+                    std::lock_guard<std::mutex> tl(traced_lock);
+                    if (std::find(traced.begin(), traced.end(), me) == traced.end()) {
+                        traced.push_back(me);
+                        trace = true;
                     }
                 }
-                if (wait_cycles == 40 && self && self->ctx) {
+                lock.unlock();
+                for (size_t i = 0; i < seen.size(); i++)
+                    LOGW("wait: thread %u blocked %lld s on obj %zu (type %u, signal %d, owner %u, guest %08X)", me,
+                         (long long)s, i, seen[i].type, seen[i].signal, seen[i].owner, seen[i].guest);
+                if (trace) {
                     LOGW("wait stall stack trace for thread %u (esp=%08X):", me, self->ctx->esp);
                     LogGuestStack(*self->ctx, 32);
                 }
+                lock.lock();
             }
         }
     }

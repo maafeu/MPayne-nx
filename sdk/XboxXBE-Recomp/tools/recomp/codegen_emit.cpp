@@ -2,6 +2,7 @@
 #include <cctype>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -63,36 +64,49 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
                     if (x->set && !x->ret) targets.insert(x->to);
     }
     body_.clear();
+    // MP2-nx: the block x87 cache (codegen_fp.cpp) starts empty in every function
+    xc_on_ = false;
+    xc_used_ = false;
+    xc_rel_ = 0;
+    xc_loaded_ = xc_dirty_ = 0;
     if (body.empty()) Line(F("\tx86_trap(ctx, 0x%X, \"function was not decoded\");", entry));
     for (size_t i = 0; i < body.size(); i++) {
         uint32_t va = body[i];
         if ((targets.count(va) && va != entry) || (va == entry && body.front() != entry)) {
+            XcFlush();  // a label is reached from elsewhere with the stack in ctx
             Line(F("loc_%08X:", va));
             pending_.valid = false;
         }
+        if (!an_.cfg.hooks.empty() && an_.cfg.hooks.count(va)) XcFlush();
         if (!an_.cfg.hooks.empty()) EmitHooks(va, false);
         const Insn* info = an_.InsnAt(va);
         ZydisDecodedInstruction in;
         ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
         if (!info || info->flow == Flow::Invalid || !an_.Decode(va, in, ops)) {
+            XcFlush();
             Line(F("\tx86_trap(ctx, 0x%X, \"undecodable instruction\");", va));
             pending_.valid = false;
             continue;
         }
+        // jumps, calls and returns leave the block: the stack goes back to ctx first
+        if (info->flow != Flow::Normal) XcFlush();
         Line("\t// " + F("%08X ", va) + Text(va, in, ops));
         uint32_t next_body = i + 1 < body.size() ? body[i + 1] : 0;
         EmitInsn(va, in, ops, next_body);
+        if (!an_.cfg.hooks.empty() && an_.cfg.hooks.count(va)) XcFlush();
         if (!an_.cfg.hooks.empty()) EmitHooks(va, true);
         bool falls = info->flow == Flow::Normal || info->flow == Flow::Call || info->flow == Flow::CallIndirect ||
                      info->flow == Flow::Jcc;
         uint32_t next = va + info->len;
         if (falls && next_body != next) {
+            XcFlush();
             if (an_.InsnAt(next) || an_.functions.count(next))
                 Line("\t" + Target(next));
             else
                 Line(F("\tx86_trap(ctx, 0x%X, \"fell off decoded code\");", next));
         }
     }
+    XcFlush();
     // a function that registers an SEH frame (mov fs:[0], ...) may be where a C++ catch resumes: the CRT's jump to
     // the continuation throws X86Resume, caught by the innermost such frame whose stack holds the resume esp
     bool seh = false;
@@ -108,6 +122,11 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     out += F("X86_FUNC(__imp__%s) {\n", FuncName(entry).c_str());
     if (seh) out += "\tconst uint32_t x86_frame = ctx.esp;\n\ttry {\n";
     out += "\tX86_LOAD_FLAGS();\n\tuint32_t ca = 0, cb = 0;\n\t(void)ca; (void)cb;\n";
+    if (xc_used_)
+        out += "\tdouble x87r0 = 0, x87r1 = 0, x87r2 = 0, x87r3 = 0, x87r4 = 0, x87r5 = 0, x87r6 = 0, x87r7 = 0;\n"
+               "\tuint32_t x87t = 0; bool x87f = true;\n"
+               "\t(void)x87r0; (void)x87r1; (void)x87r2; (void)x87r3; (void)x87r4; (void)x87r5; (void)x87r6; (void)x87r7;\n"
+               "\t(void)x87t; (void)x87f;\n";
     // code below the entry (a shared tail reached by a jump) is emitted first, so enter by label
     bool entry_first = !body.empty() && body.front() == entry;
     if (!entry_first) out += F("\tgoto loc_%08X;\n", entry);
@@ -198,6 +217,9 @@ void CodeGen::EmitHooks(uint32_t va, bool after) {
 }
 
 bool CodeGen::Run() {
+    // MP2-nx: RECOMP_X87_CACHE=0 emits the x87 stack through ctx at every instruction, as before the block cache
+    if (const char* e = std::getenv("RECOMP_X87_CACHE")) xc_enabled_ = std::string(e) != "0";
+    std::printf("x87 block cache: %s\n", xc_enabled_ ? "on" : "off");
     std::vector<uint32_t> funcs(an_.functions.begin(), an_.functions.end());
     std::sort(funcs.begin(), funcs.end());
     if (!an_.cfg.hooks.empty() && !CheckHooks(funcs)) return false;

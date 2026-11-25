@@ -1,11 +1,39 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <new>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "gpu/state.h"
 
 namespace gpu {
+
+// MP2-nx: an allocator whose resize leaves the new elements uninitialised: the converted vertices, the rebuilt index
+// lists and the gathered vertices are each written in full right after their resize, and the zero fill before it
+// (std::vector's value initialisation) was 1% of the title's thread at Max Payne 2's level 27 on the console
+template <typename T>
+struct NoInitAllocator : std::allocator<T> {
+    template <typename U>
+    struct rebind {
+        using other = NoInitAllocator<U>;
+    };
+    NoInitAllocator() noexcept = default;
+    template <typename U>
+    NoInitAllocator(const NoInitAllocator<U>&) noexcept {}
+    template <typename U>
+    void construct(U* p) noexcept(std::is_nothrow_default_constructible_v<U>) {
+        ::new (static_cast<void*>(p)) U;
+    }
+    template <typename U, typename... A>
+    void construct(U* p, A&&... args) {
+        ::new (static_cast<void*>(p)) U(std::forward<A>(args)...);
+    }
+};
+template <typename T>
+using NoInitVector = std::vector<T, NoInitAllocator<T>>;
 
 enum class Topology : uint8_t { Points, Lines, Triangles };
 
@@ -33,8 +61,8 @@ struct VertexElement {
 
 // one draw's vertices and indices as the input assembler takes them
 struct Assembled {
-    std::vector<float> vertices;    // converted path: vertex_count * regs * 4
-    std::vector<uint32_t> indices;  // converted path, or the list rebuilt for fans, quads and loops
+    NoInitVector<float> vertices;    // converted path: vertex_count * regs * 4
+    NoInitVector<uint32_t> indices;  // converted path, or the list rebuilt for fans, quads and loops
     uint16_t regs = 0;              // input registers present, bit per v register
     uint32_t vertex_count = 0;
     Topology topology = Topology::Triangles;
@@ -49,7 +77,9 @@ struct Assembled {
     uint32_t index_count = 0;         // 0: an unindexed draw of draw_count vertices
     uint32_t draw_count = 0;
     int32_t base_vertex = 0;
-    std::array<std::vector<uint8_t>, 16> gathered;  // raw vertices copied in draw order when the indices are sparse
+    std::array<NoInitVector<uint8_t>, 16> gathered;  // raw vertices copied in draw order when the indices are sparse
+    NoInitVector<uint32_t> seq;  // converted path's scratch: the draw's vertices in draw order (MP2-nx: a member, not
+                                 // a thread_local, whose every access was a __aarch64_read_tp call under -mtp=soft)
 };
 
 // the FVF bits translated to the register layout the XDK's declarations use
@@ -57,6 +87,9 @@ void FvfInputs(uint32_t fvf, VertexShader& out);
 
 // false when there is nothing to draw
 // indices: the title's 16 bit indices, null for an unindexed draw
-bool Assemble(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices, Assembled& out);
+// converted: always the float4 copy (Assembled::vertices), never the raw path, for a consumer that reads the vertices
+// itself (harness/reference_renderer.cpp)
+bool Assemble(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices, Assembled& out,
+              bool converted = false);
 
 }  // namespace gpu

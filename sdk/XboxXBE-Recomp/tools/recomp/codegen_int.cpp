@@ -443,6 +443,18 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const 
             Line("\t{ uint32_t s = ctx.esp; ctx.edi = X86_MEM32(s); ctx.esi = X86_MEM32(s + 4); ctx.ebp = X86_MEM32(s + 8); "
                  "ctx.ebx = X86_MEM32(s + 16); ctx.edx = X86_MEM32(s + 20); ctx.ecx = X86_MEM32(s + 24); ctx.eax = X86_MEM32(s + 28); ctx.esp = s + 32; }");
             return true;
+        // the 16 bit forms (66 60 / 66 61): Max Payne 2's CPUID probe 0x1D33C6 wraps cpuid in pushaw / popaw
+        case ZYDIS_MNEMONIC_PUSHA:
+            Line("\t{ uint32_t s = ctx.esp; uint16_t r[8] = {(uint16_t)ctx.edi, (uint16_t)ctx.esi, (uint16_t)ctx.ebp, (uint16_t)s, "
+                 "(uint16_t)ctx.ebx, (uint16_t)ctx.edx, (uint16_t)ctx.ecx, (uint16_t)ctx.eax}; "
+                 "for (int i = 0; i < 8; i++) X86_MEM16(s - 16 + i * 2) = r[i]; ctx.esp = s - 16; }");
+            return true;
+        case ZYDIS_MNEMONIC_POPA:
+            Line("\t{ uint32_t s = ctx.esp; auto lo = [](uint32_t& r, uint16_t v) { r = (r & 0xFFFF0000u) | v; }; "
+                 "lo(ctx.edi, X86_MEM16(s)); lo(ctx.esi, X86_MEM16(s + 2)); lo(ctx.ebp, X86_MEM16(s + 4)); "
+                 "lo(ctx.ebx, X86_MEM16(s + 8)); lo(ctx.edx, X86_MEM16(s + 10)); lo(ctx.ecx, X86_MEM16(s + 12)); "
+                 "lo(ctx.eax, X86_MEM16(s + 14)); ctx.esp = s + 16; }");
+            return true;
         case ZYDIS_MNEMONIC_PUSHFD:  // bit 1 always reads 1, IF (0x200) always set, AC and ID kept in xflags
             Line("\tX86_PUSH32(cf | 2u | pf << 2 | zf << 6 | sf << 7 | 0x200u | ctx.df << 10 | of << 11 | ctx.xflags);");
             return true;

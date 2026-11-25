@@ -31,8 +31,289 @@ static int MmIndex(const ZydisDecodedOperand& o) {
     return -1;
 }
 
+// ---- MP2-nx: the block's x87 cache (codegen.h)
+
+void CodeGen::XcFlush() {
+    if (!xc_on_) return;
+    std::string s;
+    for (int p = 0; p < 8; p++)
+        if (xc_dirty_ & (1u << p)) s += F("ctx.st[(x87t + %d) & 7] = x87r%d; ", p, p);
+    if (xc_rel_ & 7) s += F("ctx.top = (x87t + %d) & 7; ", xc_rel_ & 7);
+    if (!s.empty()) Line("\t" + s);
+    xc_on_ = false;
+    xc_rel_ = 0;
+    xc_loaded_ = xc_dirty_ = 0;
+}
+
+std::string CodeGen::XcBegin() {
+    if (xc_on_) return "";
+    xc_on_ = true;
+    xc_used_ = true;
+    xc_rel_ = 0;
+    xc_loaded_ = xc_dirty_ = 0;
+    return "x87t = ctx.top; x87f = (ctx.fcw & 0x300) != 0; ";
+}
+
+// st(i) for reading: its local, loaded from ctx.st the first time the block reads that slot
+std::string CodeGen::XcGet(int i, std::string& pre) {
+    int p = (xc_rel_ + i) & 7;
+    if (!(xc_loaded_ & (1u << p))) {
+        pre += F("x87r%d = ctx.st[(x87t + %d) & 7]; ", p, p);
+        xc_loaded_ |= 1u << p;
+    }
+    return F("x87r%d", p);
+}
+
+// st(i) for writing the whole value
+std::string CodeGen::XcSet(int i) {
+    int p = (xc_rel_ + i) & 7;
+    xc_loaded_ |= 1u << p;
+    xc_dirty_ |= 1u << p;
+    return F("x87r%d", p);
+}
+
+std::string CodeGen::XcPush(const std::string& value) {
+    xc_rel_ = (xc_rel_ + 7) & 7;
+    return XcSet(0) + " = " + value + "; ";
+}
+
+// the instructions the cache handles; false for the others (the caller flushes and emits them through ctx)
+bool CodeGen::EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops) {
+    (void)va;
+    auto m = in.mnemonic;
+    int vis = in.operand_count_visible;
+    int mi = -1;
+    for (int i = 0; i < vis; i++)
+        if (ops[i].type == ZYDIS_OPERAND_TYPE_MEMORY) mi = i;
+    std::string open = mi >= 0 ? "\t{ uint32_t ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
+    auto fmem = [&](const ZydisDecodedOperand& o) -> std::string {
+        if (o.size == 32) return "(double)X86_MEMF32(ea)";
+        if (o.size == 64) return "X86_MEMF64(ea)";
+        return "x87_load80(X86_PTR(uint8_t, ea))";
+    };
+    auto imem = [&](const ZydisDecodedOperand& o) -> std::string {
+        if (o.size == 16) return "(double)(int16_t)X86_MEM16(ea)";
+        if (o.size == 64) return "(double)(int64_t)X86_MEM64(ea)";
+        return "(double)(int32_t)X86_MEM32(ea)";
+    };
+    auto prec = [](const std::string& v) { return "(x87f ? (" + v + ") : (double)(float)(" + v + "))"; };
+
+    // which mnemonics: decided before anything is emitted
+    struct Arith {
+        ZydisMnemonic m;
+        const char* op;
+        bool rev, pop, integer;
+    };
+    static const Arith arith[] = {
+        {ZYDIS_MNEMONIC_FADD, "+", false, false, false},   {ZYDIS_MNEMONIC_FADDP, "+", false, true, false},
+        {ZYDIS_MNEMONIC_FIADD, "+", false, false, true},   {ZYDIS_MNEMONIC_FSUB, "-", false, false, false},
+        {ZYDIS_MNEMONIC_FSUBP, "-", false, true, false},   {ZYDIS_MNEMONIC_FISUB, "-", false, false, true},
+        {ZYDIS_MNEMONIC_FSUBR, "-", true, false, false},   {ZYDIS_MNEMONIC_FSUBRP, "-", true, true, false},
+        {ZYDIS_MNEMONIC_FISUBR, "-", true, false, true},   {ZYDIS_MNEMONIC_FMUL, "*", false, false, false},
+        {ZYDIS_MNEMONIC_FMULP, "*", false, true, false},   {ZYDIS_MNEMONIC_FIMUL, "*", false, false, true},
+        {ZYDIS_MNEMONIC_FDIV, "/", false, false, false},   {ZYDIS_MNEMONIC_FDIVP, "/", false, true, false},
+        {ZYDIS_MNEMONIC_FIDIV, "/", false, false, true},   {ZYDIS_MNEMONIC_FDIVR, "/", true, false, false},
+        {ZYDIS_MNEMONIC_FDIVRP, "/", true, true, false},   {ZYDIS_MNEMONIC_FIDIVR, "/", true, false, true},
+    };
+    const Arith* ar = nullptr;
+    for (auto& a : arith)
+        if (a.m == m) ar = &a;
+    switch (m) {
+        case ZYDIS_MNEMONIC_FLD: case ZYDIS_MNEMONIC_FILD: case ZYDIS_MNEMONIC_FST: case ZYDIS_MNEMONIC_FSTP:
+        case ZYDIS_MNEMONIC_FIST: case ZYDIS_MNEMONIC_FISTP: case ZYDIS_MNEMONIC_FISTTP: case ZYDIS_MNEMONIC_FXCH:
+        case ZYDIS_MNEMONIC_FCOM: case ZYDIS_MNEMONIC_FCOMP: case ZYDIS_MNEMONIC_FUCOM: case ZYDIS_MNEMONIC_FUCOMP:
+        case ZYDIS_MNEMONIC_FICOM: case ZYDIS_MNEMONIC_FICOMP: case ZYDIS_MNEMONIC_FCOMPP: case ZYDIS_MNEMONIC_FUCOMPP:
+        case ZYDIS_MNEMONIC_FCOMI: case ZYDIS_MNEMONIC_FCOMIP: case ZYDIS_MNEMONIC_FUCOMI: case ZYDIS_MNEMONIC_FUCOMIP:
+        case ZYDIS_MNEMONIC_FTST: case ZYDIS_MNEMONIC_FCHS: case ZYDIS_MNEMONIC_FABS: case ZYDIS_MNEMONIC_FSQRT:
+        case ZYDIS_MNEMONIC_FSIN: case ZYDIS_MNEMONIC_FCOS: case ZYDIS_MNEMONIC_FPATAN: case ZYDIS_MNEMONIC_F2XM1:
+        case ZYDIS_MNEMONIC_FYL2X: case ZYDIS_MNEMONIC_FYL2XP1: case ZYDIS_MNEMONIC_FSCALE: case ZYDIS_MNEMONIC_FRNDINT:
+        case ZYDIS_MNEMONIC_FPREM: case ZYDIS_MNEMONIC_FPREM1: case ZYDIS_MNEMONIC_FLD1: case ZYDIS_MNEMONIC_FLDZ:
+        case ZYDIS_MNEMONIC_FLDPI: case ZYDIS_MNEMONIC_FLDL2E: case ZYDIS_MNEMONIC_FLDL2T: case ZYDIS_MNEMONIC_FLDLN2:
+        case ZYDIS_MNEMONIC_FLDLG2: case ZYDIS_MNEMONIC_FLDCW: case ZYDIS_MNEMONIC_FNSTSW:
+        case ZYDIS_MNEMONIC_FCMOVB: case ZYDIS_MNEMONIC_FCMOVBE: case ZYDIS_MNEMONIC_FCMOVE: case ZYDIS_MNEMONIC_FCMOVNB:
+        case ZYDIS_MNEMONIC_FCMOVNBE: case ZYDIS_MNEMONIC_FCMOVNE: case ZYDIS_MNEMONIC_FCMOVNU: case ZYDIS_MNEMONIC_FCMOVU:
+            break;
+        default:
+            if (!ar) return false;
+    }
+    // fnstsw and fldcw before any other x87 instruction of the block: through ctx as before (nothing cached yet)
+    if (!xc_on_ && (m == ZYDIS_MNEMONIC_FNSTSW || m == ZYDIS_MNEMONIC_FLDCW)) return false;
+
+    std::string pre = XcBegin(), body;
+    if (ar) {
+        std::string src, d, dslot;
+        int di = 0;
+        if (mi >= 0) {
+            src = ar->integer ? imem(ops[mi]) : fmem(ops[mi]);
+        } else if (vis >= 2) {
+            di = StIndex(ops[0]);
+            src = XcGet(StIndex(ops[1]), pre);
+        } else {
+            di = 1;
+            src = XcGet(0, pre);
+        }
+        d = XcGet(di, pre);
+        dslot = XcSet(di);
+        std::string expr = ar->rev ? "(s " + std::string(ar->op) + " d)" : "(d " + std::string(ar->op) + " s)";
+        body = F("double s = %s; double d = %s; %s = %s;", src.c_str(), d.c_str(), dslot.c_str(), prec(expr).c_str());
+        if (ar->pop) XcPop();
+        Line(open + pre + body + " }");
+        return true;
+    }
+    auto st0 = [&]() { return XcGet(0, pre); };
+    switch (m) {
+        case ZYDIS_MNEMONIC_FLD:
+            if (mi >= 0) {
+                body = "double v = " + fmem(ops[mi]) + "; ";
+            } else {
+                body = "double v = " + XcGet(StIndex(ops[0]), pre) + "; ";
+            }
+            body += XcPush("v");
+            break;
+        case ZYDIS_MNEMONIC_FILD:
+            body = "double v = " + imem(ops[mi]) + "; " + XcPush("v");
+            break;
+        case ZYDIS_MNEMONIC_FLD1: body = XcPush("1.0"); break;
+        case ZYDIS_MNEMONIC_FLDZ: body = XcPush("0.0"); break;
+        case ZYDIS_MNEMONIC_FLDPI: body = XcPush("3.14159265358979323846"); break;
+        case ZYDIS_MNEMONIC_FLDL2E: body = XcPush("1.44269504088896340736"); break;
+        case ZYDIS_MNEMONIC_FLDL2T: body = XcPush("3.32192809488736234787"); break;
+        case ZYDIS_MNEMONIC_FLDLN2: body = XcPush("0.693147180559945309417"); break;
+        case ZYDIS_MNEMONIC_FLDLG2: body = XcPush("0.301029995663981195214"); break;
+        case ZYDIS_MNEMONIC_FST:
+        case ZYDIS_MNEMONIC_FSTP: {
+            std::string v = st0();
+            if (mi >= 0) {
+                auto& o = ops[mi];
+                if (o.size == 32) body = "X86_MEMF32(ea) = (float)" + v + ";";
+                else if (o.size == 64) body = "X86_MEMF64(ea) = " + v + ";";
+                else body = "x87_store80(X86_PTR(uint8_t, ea), " + v + ");";
+            } else {
+                body = XcSet(StIndex(ops[0])) + " = " + v + ";";
+            }
+            if (m == ZYDIS_MNEMONIC_FSTP) XcPop();
+            break;
+        }
+        case ZYDIS_MNEMONIC_FIST:
+        case ZYDIS_MNEMONIC_FISTP:
+        case ZYDIS_MNEMONIC_FISTTP: {
+            auto& o = ops[mi];
+            std::string v = m == ZYDIS_MNEMONIC_FISTTP ? "std::trunc(" + st0() + ")" : st0();
+            std::string pre2 = m == ZYDIS_MNEMONIC_FISTTP ? "uint16_t cw = ctx.fcw; ctx.fcw |= 0xC00; " : "";
+            std::string post = m == ZYDIS_MNEMONIC_FISTTP ? " ctx.fcw = cw;" : "";
+            if (o.size == 16) body = pre2 + "X86_MEM16(ea) = (uint16_t)x87_to_i16(ctx, " + v + ");" + post;
+            else if (o.size == 64) body = pre2 + "X86_MEM64(ea) = (uint64_t)x87_to_i64(ctx, " + v + ");" + post;
+            else body = pre2 + "X86_MEM32(ea) = (uint32_t)x87_to_i32(ctx, " + v + ");" + post;
+            if (m != ZYDIS_MNEMONIC_FIST) XcPop();
+            break;
+        }
+        case ZYDIS_MNEMONIC_FXCH: {
+            int i = vis ? StIndex(ops[0]) : 1;
+            std::string a = st0(), b = XcGet(i, pre);
+            body = "double t = " + a + "; " + XcSet(0) + " = " + b + "; " + XcSet(i) + " = t;";
+            break;
+        }
+        case ZYDIS_MNEMONIC_FCOM:
+        case ZYDIS_MNEMONIC_FCOMP:
+        case ZYDIS_MNEMONIC_FUCOM:
+        case ZYDIS_MNEMONIC_FUCOMP:
+        case ZYDIS_MNEMONIC_FICOM:
+        case ZYDIS_MNEMONIC_FICOMP: {
+            bool pop = m == ZYDIS_MNEMONIC_FCOMP || m == ZYDIS_MNEMONIC_FUCOMP || m == ZYDIS_MNEMONIC_FICOMP;
+            bool integer = m == ZYDIS_MNEMONIC_FICOM || m == ZYDIS_MNEMONIC_FICOMP;
+            std::string a = st0();
+            std::string src = mi >= 0 ? (integer ? imem(ops[mi]) : fmem(ops[mi])) : XcGet(vis ? StIndex(ops[0]) : 1, pre);
+            body = "x87_compare(ctx, " + a + ", " + src + ");";
+            if (pop) XcPop();
+            break;
+        }
+        case ZYDIS_MNEMONIC_FCOMPP:
+        case ZYDIS_MNEMONIC_FUCOMPP: {
+            std::string a = st0(), b = XcGet(1, pre);
+            body = "x87_compare(ctx, " + a + ", " + b + ");";
+            XcPop();
+            XcPop();
+            break;
+        }
+        case ZYDIS_MNEMONIC_FCOMI:
+        case ZYDIS_MNEMONIC_FCOMIP:
+        case ZYDIS_MNEMONIC_FUCOMI:
+        case ZYDIS_MNEMONIC_FUCOMIP: {
+            bool pop = m == ZYDIS_MNEMONIC_FCOMIP || m == ZYDIS_MNEMONIC_FUCOMIP;
+            std::string a = st0(), b = XcGet(StIndex(ops[1]), pre);
+            body = "double a = " + a + ", b = " + b +
+                   "; bool u = a != a || b != b; zf = u || a == b; pf = u; cf = u || a < b; of = 0; sf = 0;";
+            if (pop) XcPop();
+            break;
+        }
+        case ZYDIS_MNEMONIC_FTST: body = "x87_compare(ctx, " + st0() + ", 0.0);"; break;
+        case ZYDIS_MNEMONIC_FCHS: { std::string v = st0(); body = XcSet(0) + " = -" + v + ";"; break; }
+        case ZYDIS_MNEMONIC_FABS: { std::string v = st0(); body = XcSet(0) + " = std::fabs(" + v + ");"; break; }
+        case ZYDIS_MNEMONIC_FSQRT: { std::string v = st0(); body = XcSet(0) + " = " + prec("std::sqrt(" + v + ")") + ";"; break; }
+        case ZYDIS_MNEMONIC_FSIN: { std::string v = st0(); body = XcSet(0) + " = std::sin(" + v + "); ctx.fsw &= ~0x400;"; break; }
+        case ZYDIS_MNEMONIC_FCOS: { std::string v = st0(); body = XcSet(0) + " = std::cos(" + v + "); ctx.fsw &= ~0x400;"; break; }
+        case ZYDIS_MNEMONIC_F2XM1: { std::string v = st0(); body = XcSet(0) + " = std::exp2(" + v + ") - 1.0;"; break; }
+        case ZYDIS_MNEMONIC_FRNDINT: { std::string v = st0(); body = XcSet(0) + " = x87_round(ctx, " + v + ");"; break; }
+        case ZYDIS_MNEMONIC_FSCALE: {
+            std::string a = st0(), b = XcGet(1, pre);
+            body = XcSet(0) + " = std::ldexp(" + a + ", (int)std::trunc(" + b + "));";
+            break;
+        }
+        case ZYDIS_MNEMONIC_FPREM:
+        case ZYDIS_MNEMONIC_FPREM1: {
+            std::string a = st0(), b = XcGet(1, pre);
+            body = XcSet(0) + (m == ZYDIS_MNEMONIC_FPREM ? " = std::fmod(" : " = std::remainder(") + a + ", " + b +
+                   "); ctx.fsw &= ~0x400;";
+            break;
+        }
+        case ZYDIS_MNEMONIC_FPATAN:
+        case ZYDIS_MNEMONIC_FYL2X:
+        case ZYDIS_MNEMONIC_FYL2XP1: {
+            std::string a = st0(), b = XcGet(1, pre);
+            std::string v = m == ZYDIS_MNEMONIC_FPATAN ? "std::atan2(" + b + ", " + a + ")"
+                            : m == ZYDIS_MNEMONIC_FYL2X ? b + " * std::log2(" + a + ")"
+                                                         : b + " * std::log2(" + a + " + 1.0)";
+            body = "double v = " + v + "; ";
+            XcPop();
+            body += XcSet(0) + " = v;";
+            break;
+        }
+        case ZYDIS_MNEMONIC_FLDCW:
+            body = "ctx.fcw = X86_MEM16(ea); x87f = (ctx.fcw & 0x300) != 0;";
+            break;
+        case ZYDIS_MNEMONIC_FNSTSW: {
+            std::string sw = F("(uint16_t)((ctx.fsw & ~0x3800) | (((x87t + %d) & 7) << 11))", xc_rel_ & 7);
+            if (mi >= 0) body = "X86_MEM16(ea) = " + sw + ";";
+            else body = "ctx.eax = (ctx.eax & 0xFFFF0000u) | " + sw + ";";
+            break;
+        }
+        case ZYDIS_MNEMONIC_FCMOVB: case ZYDIS_MNEMONIC_FCMOVBE: case ZYDIS_MNEMONIC_FCMOVE: case ZYDIS_MNEMONIC_FCMOVNB:
+        case ZYDIS_MNEMONIC_FCMOVNBE: case ZYDIS_MNEMONIC_FCMOVNE: case ZYDIS_MNEMONIC_FCMOVNU: case ZYDIS_MNEMONIC_FCMOVU: {
+            bool saved = pending_.valid;
+            pending_.valid = false;
+            std::string c = Cond(m);
+            pending_.valid = saved;
+            std::string d = st0(), s = XcGet(StIndex(ops[1]), pre);
+            (void)d;
+            body = "if (" + c + ") " + XcSet(0) + " = " + s + ";";
+            break;
+        }
+        default:
+            return false;
+    }
+    Line(open + pre + body + " }");
+    return true;
+}
+
 bool CodeGen::EmitX87(uint32_t va, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops) {
     if (!ZydisMnemonicGetString(in.mnemonic) || ZydisMnemonicGetString(in.mnemonic)[0] != 'f') return false;
+    if (xc_enabled_) {
+        if (EmitX87Cached(va, in, ops)) return true;
+        // fnstcw, fnclex and ffree touch neither the stack nor its top: the cache stays
+        if (in.mnemonic != ZYDIS_MNEMONIC_FNSTCW && in.mnemonic != ZYDIS_MNEMONIC_FNCLEX &&
+            in.mnemonic != ZYDIS_MNEMONIC_FFREE)
+            XcFlush();
+    }
     auto m = in.mnemonic;
     int vis = in.operand_count_visible;
     int mi = -1;

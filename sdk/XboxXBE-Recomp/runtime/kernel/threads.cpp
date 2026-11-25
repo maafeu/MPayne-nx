@@ -12,8 +12,22 @@
 #else
 #include <pthread.h>
 #endif
+#ifdef __SWITCH__
+#include <malloc.h>
+#include <switch.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
+#endif
 
 namespace kernel {
+
+#ifdef __SWITCH__
+int g_thread_cores = 0;
+#endif
 
 namespace {
 
@@ -51,6 +65,17 @@ void SetupGuestBlocks(Thread& t, uint32_t stack_size, uint32_t tls_size) {
     W32(e + 0x20, t.stack_top - stack_size);    // KTHREAD.StackLimit
     W32(e + 0x28, t.tls);                       // KTHREAD.TlsData
     W32(e + 0x12C, t.id);                       // ETHREAD.UniqueThread
+}
+
+// MP2-nx (2026-11-23): an ended thread's guest stack back to the stack range, as the Xbox kernel frees a terminated
+// thread's stack. mem::FreeStack had no caller: each ended thread kept its stack (MP2's loader, one per level load:
+// 192 KB committed and 256 KB of the 256 MB range each, about a thousand loads). Only once no guest code will run on
+// it again: after the thread's routine returned, or in ExitThread, which never returns to the guest. The KPCR and
+// ETHREAD stay: the thread's handle can outlive it (waits, the exit code).
+void FreeGuestStack(Thread& t) {
+    if (!t.stack_top) return;
+    mem::FreeStack(t.stack_top);
+    t.stack_top = 0;
 }
 
 void InitContext(Thread& t, X86Context& ctx) {
@@ -97,6 +122,58 @@ void NameHostThread(const char* name) {
 #endif
 }
 
+#ifdef __SWITCH__
+// MP2-nx: the guest threads' host handles in the order they started, for the console's thread census
+// (host-switch/clocks.cpp); and where they may run. libnx's pthreads start on the process's default core with only that
+// core in their mask, so every guest thread shared one core while the application's other two idled (console runs,
+// 2026-11-22). thread_cores = 1 gives each the application's three cores (0-2), its preferred core in turn: the threads
+// the game already has (title, sound, films) no longer queue on one core; no work moves off the title's thread.
+std::mutex g_host_threads_lock;
+std::vector<Handle> g_host_threads;
+
+// MP2-nx (2026-11-23): libnx gives a thread's stack back only when the thread is joined (threadClose), and detach is a
+// stub here (host-switch/stubs.cpp), so every guest thread that ended kept its 64 MB host stack until the process
+// exited. The game makes a loader thread at every level change: after about 20 changes the heap had no 64 MB left,
+// the next loader could not be made, and the title's thread waited for it at 100% for good (the level-change hang,
+// docs/MP2-notes.md). A guest thread that ends now leaves the census list and hands itself to the reaper, which joins
+// it once it has exited, and libnx frees its stack.
+std::mutex g_reap_lock;
+std::condition_variable g_reap_cv;
+std::vector<pthread_t> g_reap;
+
+void Reaper() {
+    for (;;) {
+        pthread_t th;
+        {
+            std::unique_lock<std::mutex> lock(g_reap_lock);
+            g_reap_cv.wait(lock, [] { return !g_reap.empty(); });
+            th = g_reap.back();
+            g_reap.pop_back();
+        }
+        pthread_join(th, nullptr);
+    }
+}
+
+// the calling guest thread is about to end
+void ReapSelf() {
+    static std::once_flag once;
+    std::call_once(once, [] { std::thread(Reaper).detach(); });
+    const Handle h = threadGetCurHandle();
+    {
+        std::lock_guard<std::mutex> lock(g_host_threads_lock);
+        g_host_threads.erase(std::remove(g_host_threads.begin(), g_host_threads.end(), h), g_host_threads.end());
+    }
+    std::lock_guard<std::mutex> lock(g_reap_lock);
+    g_reap.push_back(pthread_self());
+    g_reap_cv.notify_one();
+}
+
+size_t HeapUsedMb() {
+    struct mallinfo mi = mallinfo();
+    return size_t(mi.uordblks) >> 20;
+}
+#endif
+
 // recompiled code nests host frames as deep as the guest's calls, give it room
 void Spawn(std::function<void()> fn) {
     auto* f = new std::function<void()>(std::move(fn));
@@ -113,17 +190,60 @@ void Spawn(std::function<void()> fn) {
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 64u << 20);
     pthread_t th;
-    pthread_create(&th, &attr, [](void* p) -> void* {
+    void* (*entry)(void*) = [](void* p) -> void* {
         std::unique_ptr<std::function<void()>> g(static_cast<std::function<void()>*>(p));
+#ifdef __SWITCH__
+        {
+            static std::atomic<int> next{0};
+            Handle h = threadGetCurHandle();
+            int k = next++;
+            if (g_thread_cores) svcSetThreadCoreMask(h, k % 3, 0x7);
+            std::lock_guard<std::mutex> lock(g_host_threads_lock);
+            g_host_threads.push_back(h);
+        }
+#endif
         (*g)();
+        g.reset();
+#ifdef __SWITCH__
+        ReapSelf();
+#endif
         return nullptr;
-    }, f);
-    pthread_detach(th);
+    };
+    int rc = pthread_create(&th, &attr, entry, f);
+#ifdef __SWITCH__
+    if (rc != 0) {
+        // the heap had no room for the stack: a smaller one, said in the log, rather than a guest thread that never
+        // starts while another waits for it
+        LOGE("thread: no 64 MB stack (error %d, heap %zu MB used); starting it with 8 MB", rc, HeapUsedMb());
+        pthread_attr_setstacksize(&attr, 8u << 20);
+        rc = pthread_create(&th, &attr, entry, f);
+    }
+#endif
+    if (rc == 0) {
+        pthread_detach(th);
+    } else {
+        LOGE("thread: could not start a host thread (error %d)", rc);
+        delete f;
+    }
     pthread_attr_destroy(&attr);
 #endif
 }
 
 }  // namespace
+
+#ifdef __SWITCH__
+std::vector<uint32_t> HostThreadHandles() {
+    std::lock_guard<std::mutex> lock(g_host_threads_lock);
+    return std::vector<uint32_t>(g_host_threads.begin(), g_host_threads.end());
+}
+
+// MP2-nx: a host thread that does the title's work elsewhere (the render thread) joins the list, so the thread census
+// and the sampling profiler see it too
+void AddHostThread(uint32_t handle) {
+    std::lock_guard<std::mutex> lock(g_host_threads_lock);
+    g_host_threads.push_back(handle);
+}
+#endif
 
 Thread* Current() { return t_current.get(); }
 ThreadRef CurrentRef() { return t_current; }
@@ -171,8 +291,13 @@ void StartThread(ThreadRef t) {
             si = g_start[t.get()];
             g_start.erase(t.get());
         }
+#ifdef __SWITCH__
+        LOGI("thread %X starts at %08X (%08X, %08X); heap %zu MB used", t->id,
+             si.system_routine ? si.system_routine : si.start_routine, si.start_routine, si.start_context, HeapUsedMb());
+#else
         LOGI("thread %X starts at %08X (%08X, %08X)", t->id, si.system_routine ? si.system_routine : si.start_routine,
              si.start_routine, si.start_context);
+#endif
         uint32_t code;
         if (si.system_routine)
             code = CallGuest(ctx, si.system_routine, {si.start_routine, si.start_context});
@@ -181,6 +306,7 @@ void StartThread(ThreadRef t) {
         LOGI("thread %X returned %08X", t->id, code);
         MarkExited(*t, code);
         Unregister(t.get());
+        FreeGuestStack(*t);
         t_current.reset();
     });
 }
@@ -207,11 +333,15 @@ void ExitThread(uint32_t code) {
         LOGI("thread %X exits with %08X", t->id, code);
         MarkExited(*t, code);
         Unregister(t);
+        FreeGuestStack(*t);
     }
     t_current.reset();
 #ifdef _WIN32
     ::ExitThread(code);
 #else
+#ifdef __SWITCH__
+    ReapSelf();
+#endif
     pthread_exit(nullptr);
 #endif
 }

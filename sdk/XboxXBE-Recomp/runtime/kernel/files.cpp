@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -532,6 +533,22 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
     if (write && f->entry) return kAccessDenied;
     ResetEvent(*f);
     std::lock_guard<std::mutex> lock(f->io);
+    // MP2-nx: a transfer over 8 ms is logged (the first 60, then every 100th; the log line names the thread): the
+    // console's once-a-second long frames, to tell a synchronous SD read on the title's thread from the rest
+    struct SlowLog {
+        const File& f;
+        uint32_t len;
+        bool write;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~SlowLog() {
+            static std::atomic<uint32_t> count{0};
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (ms < 8.0) return;
+            uint32_t c = count++;
+            if (c < 60 || c % 100 == 0)
+                LOGI("files: slow %s, %u bytes in %.1f ms: %s", write ? "write" : "read", len, ms, f.xbox.c_str());
+        }
+    } slow{*f, len, write};
     uint64_t pos = Offset(*f, off);
     if (f->fp) Seek(f->fp, pos);
     uint32_t n = 0;

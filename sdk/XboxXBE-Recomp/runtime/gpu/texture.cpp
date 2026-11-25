@@ -368,7 +368,19 @@ void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint
             }
         return;
     }
+    // 32-bit colour (A8R8G8B8 as it is, X8R8G8B8 with alpha 255): a row at a time instead of Texel's switch per
+    // texel (a film frame is a 640x480 linear texture every frame); the same bytes
+    const bool argb32 = d.format == 0x06 || d.format == 0x12, xrgb32 = d.format == 0x07 || d.format == 0x1E;
     if (d.linear) {
+        if (argb32 || xrgb32) {
+            for (uint32_t y = 0; y < h; y++) {
+                uint8_t* o = &out[size_t(y) * w * 4];
+                std::memcpy(o, src + size_t(y) * d.pitch, size_t(w) * 4);
+                if (xrgb32)
+                    for (uint32_t x = 0; x < w; x++) o[size_t(x) * 4 + 3] = 255;
+            }
+            return;
+        }
         for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++) Texel(d.format, src + y * d.pitch + x * bpp, &out[(y * w + x) * 4]);
         return;
@@ -379,6 +391,20 @@ void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint
     for (uint32_t x = 0; x < w; x++) xo[x] = Deposit(x, mx);
     for (uint32_t y = 0; y < h; y++) yo[y] = Deposit(y, my);
     for (uint32_t k = 0; k < z; k++) zo[k] = Deposit(k, mz);
+    if (argb32 || xrgb32) {
+        const uint32_t alpha = xrgb32 ? 0xFF000000u : 0;
+        for (uint32_t k = 0; k < z; k++)
+            for (uint32_t y = 0; y < h; y++) {
+                uint8_t* o = &out[(size_t(k) * h + y) * w * 4];
+                for (uint32_t x = 0; x < w; x++) {
+                    uint32_t c;
+                    std::memcpy(&c, src + size_t(xo[x] | yo[y] | zo[k]) * 4, 4);
+                    c |= alpha;
+                    std::memcpy(o + size_t(x) * 4, &c, 4);
+                }
+            }
+        return;
+    }
     for (uint32_t k = 0; k < z; k++)
         for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++) {

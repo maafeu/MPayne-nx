@@ -9,6 +9,10 @@
 #include "kernel/exports.h"
 #include "xbe/xbe.h"
 
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+
 namespace kernel {
 
 extern const xbe::Image* g_image;
@@ -1225,6 +1229,50 @@ KERNEL_EXPORT(29, ExSaveNonVolatileSetting, 4) {
 // widescreen (a 4:3 output plays the console's 4:3), 480p
 static uint32_t VideoFlags() { return (app::Widescreen() ? 0x00010000 : 0) | (app::g_video_480p ? 0x00080000 : 0); }
 
+// MP2-nx: the host's offset from UTC now, in minutes east (UTC-6 gives -360). The Switch's C library keeps local time
+// as UTC, so there it comes from the console's own time zone (libnx's startup opens the time service).
+static int UtcOffsetMinutes() {
+#ifdef __SWITCH__
+    u64 now = 0;
+    TimeCalendarTime cal;
+    TimeCalendarAdditionalInfo info;
+    if (R_FAILED(timeGetCurrentTime(TimeType_Default, &now)) || R_FAILED(timeToCalendarTimeWithMyRule(now, &cal, &info)))
+        return 0;
+    return info.offset / 60;
+#else
+    const std::time_t now = std::time(nullptr);
+    std::tm local{}, utc{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+    gmtime_s(&utc, &now);
+#else
+    localtime_r(&now, &local);
+    gmtime_r(&now, &utc);
+#endif
+    int days = local.tm_yday - utc.tm_yday;
+    if (local.tm_year != utc.tm_year) days = local.tm_year > utc.tm_year ? 1 : -1;  // across new year
+    return days * 1440 + (local.tm_hour - utc.tm_hour) * 60 + (local.tm_min - utc.tm_min);
+#endif
+}
+
+// MP2-nx: XC_MAX_OS (0xFF), the EEPROM's user section (its 0x60 bytes from 0x60). XAPI's time zone (0027C54F in Max
+// Payne 2, read when a save is named) takes the bias at +4, the zone names at +8 and +0xC, the change dates at +0x18
+// and +0x1C, and the standard and daylight biases at +0x28 and +0x2C. A real console has the zone its dashboard set;
+// here it is the host's offset now with no daylight change dates, so the title's local time is the host's (the save
+// names were in UTC). The rest matches the single settings above.
+static void UserSection(uint32_t value, uint32_t len) {
+    uint8_t s[0x60] = {};
+    auto put = [&](uint32_t at, uint32_t v) { std::memcpy(s + at, &v, 4); };
+    const int offset = UtcOffsetMinutes();
+    put(0x04, uint32_t(-offset));  // TimeZoneBias: UTC = local + bias
+    put(0x30, 1);                  // language, english
+    put(0x34, VideoFlags());       // video flags
+    put(0x38, 0);                  // audio flags, stereo
+    put(0x5C, 1);                  // DVD region
+    std::memcpy(HostPtr(value), s, std::min<uint32_t>(len, sizeof(s)));
+    LOG_FIRST(4, "ExQueryNonVolatileSetting FF: the user section, time zone bias %d minutes", -offset);
+}
+
 KERNEL_EXPORT(24, ExQueryNonVolatileSetting, 5) {
     uint32_t index = a[0], type_out = a[1], value = a[2], len = a[3], result_len = a[4];
     uint32_t v = 0;
@@ -1239,6 +1287,7 @@ KERNEL_EXPORT(24, ExQueryNonVolatileSetting, 5) {
     }
     if (value && len) std::memset(HostPtr(value), 0, len);
     if (index == 0xFFFF) {
+        LOG_FIRST(8, "ExQueryNonVolatileSetting FFFF (%X bytes) from %08X", len, R32(ctx.esp));
         // the whole EEPROM image: user settings live at 0xC0 onwards
         if (type_out) W32(type_out, 3);  // REG_BINARY
         if (value && len >= 0x100) {
@@ -1249,6 +1298,12 @@ KERNEL_EXPORT(24, ExQueryNonVolatileSetting, 5) {
             W32(value + 0x2C, 1);                     // factory game region
         }
         if (result_len) W32(result_len, 0x100);
+        return kSuccess;
+    }
+    if (index == 0xFF) {
+        if (type_out) W32(type_out, 3);  // REG_BINARY
+        if (value && len) UserSection(value, len);
+        if (result_len) W32(result_len, 0x60);
         return kSuccess;
     }
     if (type_out) W32(type_out, 4);  // REG_DWORD

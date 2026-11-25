@@ -41,16 +41,32 @@ static constexpr uint32_t kNxGranule = 1u << 20;
 static constexpr uint32_t kLowBacking = 64u << 20;
 static std::vector<uint8_t> g_nx_backed((1ull << 32) / kNxGranule, 0);
 
+// MP2-nx (2026-11-23): code memory objects are scarce: the console refused the 11th the process asked for
+// (svcCreateCodeMemory 0xCE01, out of resource; console logs mp2_051 and mp2_052, at the same block both times), and
+// MP2 used six at its start (the two 64 MB blocks, then 1 MB granules of the system pool and of the stacks, two each),
+// so the granules that the leaked guest stacks added used up the other four in about 23 threads. The system pool
+// and the stack range are backed 8 MB at a time instead: one object each at the start and room to grow. 12 MB more
+// memory than the four granules a run backed there before.
+static constexpr uint64_t kNxBlock = 8u << 20;
+static int g_nx_objects = 0;
+
+static bool NxBlockRange(uint64_t a) {
+    return (a >= kSystemBase && a < uint64_t(kSystemBase) + kSystemSize) ||
+           (a >= kStackBase && a < uint64_t(kStackBase) + kStackSize);
+}
+
 static bool NxBack(uint32_t va, uint32_t size) {
     uint64_t first = va & ~uint64_t(kNxGranule - 1);
     uint64_t end = (uint64_t(va) + size + kNxGranule - 1) & ~uint64_t(kNxGranule - 1);
+    if (NxBlockRange(first)) first &= ~(kNxBlock - 1);
+    if (NxBlockRange(end - 1)) end = (end + kNxBlock - 1) & ~(kNxBlock - 1);
     for (uint64_t g = first; g < end; g += kNxGranule) {
         if (g_nx_backed[size_t(g / kNxGranule)]) continue;
         // runs of unbacked granules in one block: fewer handles
         uint64_t run = g;
         while (run < end && !g_nx_backed[size_t(run / kNxGranule)]) run += kNxGranule;
         size_t len = size_t(run - g);
-        LOGI("memory: backing %08X+%X", uint32_t(g), uint32_t(len));
+        LOGI("memory: backing %08X+%X (code memory object %d)", uint32_t(g), uint32_t(len), g_nx_objects + 1);
         void* src = memalign(0x1000, len);
         Handle h = 0;
         Result rc = src ? svcCreateCodeMemory(&h, src, len) : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
@@ -65,6 +81,7 @@ static bool NxBack(uint32_t va, uint32_t size) {
             free(src);
             return false;
         }
+        g_nx_objects++;
         std::memset(g_base + g, 0, len);
         for (uint64_t k = g; k < run; k += kNxGranule) g_nx_backed[size_t(k / kNxGranule)] = 1;
         g = run - kNxGranule;

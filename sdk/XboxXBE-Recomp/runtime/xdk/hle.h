@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <string_view>
 #include <type_traits>
 
@@ -85,6 +86,10 @@ inline uint32_t Call(X86Context& ctx, uint32_t fn, const Map& m, std::initialize
     for (int k = 1; k < 8; k++) ctx.*kReg[k] = saved[k];
     return r;
 }
+// MP2-nx diagnostic: while g_trace is set (the PC build's one-frame "trace" file, src/d3d/d3d8.cpp), every hooked
+// guest function logs its name and the guest's return address
+inline std::atomic<bool> g_trace{false};
+void TraceCall(const char* name, uint32_t ret);
 }  // namespace hle
 
 // S::map is the function's map and A its argument type: plain stack arguments unless the image maps the name
@@ -95,10 +100,11 @@ inline uint32_t Call(X86Context& ctx, uint32_t fn, const Map& m, std::initialize
     static_assert(counted, "[abi] " text " does not have the argument count of the function"); \
     using A = std::conditional_t<S::map.mapped, ::hle::Args<S>, ::kernel::Args>;
 
-#define HLE_BODY_(fn, guest, A, pops)                    \
+#define HLE_BODY_(fn, guest, A, pops, text)                    \
     static uint32_t fn(X86Context& ctx, const A& a);     \
     X86_FUNC(guest) {                                    \
         (void)base;                                      \
+        if (::hle::g_trace.load(std::memory_order_relaxed)) ::hle::TraceCall(text, ::kernel::R32(ctx.esp)); \
         A args{ctx};                                     \
         uint32_t r = fn(ctx, args);                      \
         ::kernel::Return(ctx, r, pops);                  \
@@ -111,24 +117,25 @@ inline uint32_t Call(X86Context& ctx, uint32_t fn, const Map& m, std::initialize
     HLE_ABI_(hle_abi_##name, hle_args_##name, #name, ::hle::Map{},              \
              !hle_abi_##name::map.mapped || hle_abi_##name::map.n == (nargs))   \
     HLE_BODY_(hle_##name, GUEST(name), hle_args_##name,                         \
-              hle_abi_##name::map.mapped ? hle_abi_##name::map.pops : (nargs))
+              hle_abi_##name::map.mapped ? hle_abi_##name::map.pops : (nargs), #name)
 
 // __fastcall: first two arguments in ecx and edx, the rest on the stack
 #define HLE_FASTCALL(name, stack_args)                                                                   \
     HLE_ABI_(hle_abi_##name, hle_args_##name, #name, ::hle::Fastcall(stack_args),                        \
              hle_abi_##name::map.n == 2 + (stack_args) || (hle_abi_##name::map.n == 1 && !(stack_args))) \
-    HLE_BODY_(hle_##name, GUEST(name), hle_args_##name, hle_abi_##name::map.pops)
+    HLE_BODY_(hle_##name, GUEST(name), hle_args_##name, hle_abi_##name::map.pops, #name)
 
 // __cdecl: the caller pops the arguments
 #define HLE_CDECL(name)                                                       \
     HLE_ABI_(hle_abi_##name, hle_args_##name, #name, ::hle::Map{}, true)      \
-    HLE_BODY_(hle_##name, GUEST(name), hle_args_##name, hle_abi_##name::map.mapped ? hle_abi_##name::map.pops : 0)
+    HLE_BODY_(hle_##name, GUEST(name), hle_args_##name, hle_abi_##name::map.mapped ? hle_abi_##name::map.pops : 0, #name)
 
 // Runs before the recompiled function, which then sees its arguments untouched
-#define HLE_WRAP_(fn, guest, orig, A)                \
+#define HLE_WRAP_(fn, guest, orig, A, text)                \
     X86_EXTERN_FUNC(orig);                           \
     static void fn(X86Context& ctx, const A& a);     \
     X86_FUNC(guest) {                                \
+        if (::hle::g_trace.load(std::memory_order_relaxed)) ::hle::TraceCall(text, ::kernel::R32(ctx.esp)); \
         fn(ctx, A{ctx});                             \
         orig(ctx, base);                             \
     }                                                \
@@ -136,7 +143,7 @@ inline uint32_t Call(X86Context& ctx, uint32_t fn, const Map& m, std::initialize
 #define HLE_WRAP(name, nargs)                                                   \
     HLE_ABI_(hle_abi_##name, hle_args_##name, #name, ::hle::Map{},              \
              !hle_abi_##name::map.mapped || hle_abi_##name::map.n == (nargs))   \
-    HLE_WRAP_(hle_##name, GUEST(name), GUEST_ORIG(name), hle_args_##name)
+    HLE_WRAP_(hle_##name, GUEST(name), GUEST_ORIG(name), hle_args_##name, #name)
 
 // Calls a guest function by name with its API arguments: GUEST_CALL(name, ctx, {a, b})
 #define GUEST_CALL(name, ctx, ...)                                                           \

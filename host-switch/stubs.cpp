@@ -74,6 +74,7 @@ std::u16string TakeChars() { return {}; }
 }  // namespace input
 
 // libnx gives newlib no thread_detach, so pthread_detach (std::thread::detach) fails with ENOSYS. The runtime's
-// detached threads (the kernel clock, rendering, audio, the guest's threads) mostly live as long as the title; one
-// that ends keeps its stack and handle until the process exits.
+// detached threads (the kernel clock, rendering, audio) live as long as the title. A guest thread that ends is joined
+// by the runtime's reaper (kernel/threads.cpp, 2026-11-23), which frees its 64 MB stack: before that every ended
+// guest thread kept its stack, and the level loader made at each level change used the heap up (the level-change hang).
 extern "C" int __syscall_thread_detach(struct __pthread_t*) { return 0; }

@@ -62,4 +62,22 @@ private:
     std::map<std::string, size_t> unimpl_;
     size_t insn_count_ = 0;
     int ret_bytes_ = -1;
+
+    // MP2-nx: the x87 stack cached in locals within a block (codegen_fp.cpp). From a block's first x87 instruction,
+    // x87t holds ctx.top and the eight slots x87t + 0..7 live in x87r0..7, loaded on first read; the depth since then
+    // is tracked here, so every st(i) is a fixed local. Labels, jumps, calls, returns, hooks and the x87 instructions
+    // that read the stack another way write the dirty slots and ctx.top back first (XcFlush). Each operation computes
+    // exactly what it did through ctx.st; only where the values wait between operations changes.
+    bool xc_enabled_ = true;  // RECOMP_X87_CACHE=0 in the environment turns it off
+    bool xc_on_ = false;
+    int xc_rel_ = 0;  // ctx.top = x87t + xc_rel_ (mod 8)
+    unsigned xc_loaded_ = 0, xc_dirty_ = 0;
+    bool xc_used_ = false;  // this function uses the locals
+    void XcFlush();
+    std::string XcBegin();
+    std::string XcGet(int i, std::string& pre);
+    std::string XcSet(int i);
+    std::string XcPush(const std::string& value);
+    void XcPop() { xc_rel_ = (xc_rel_ + 1) & 7; }
+    bool EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops);
 };

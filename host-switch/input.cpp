@@ -6,13 +6,18 @@
 #include <switch.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <mutex>
+#include <vector>
 
 #include "app/app.h"
 #include "common/menu.h"
 #include "common/options.h"
 #include "core/log.h"
+#include "core/panel_chords.h"
 #include "host.h"
 
 namespace input {
@@ -100,18 +105,105 @@ void Init() {
     LOGI("input: libnx HID, 4 ports, gyro aiming %s (gyro.toml)", gyro::ModeName());
 }
 
+// MP2-nx: scripted presses for emulator and console test runs. input_script.txt beside the NRO: lines of
+// "second BUTTONS [frames]" (seconds since the first poll, buttons joined by +: A B X Y L R ZL ZR PLUS MINUS UP DOWN
+// LEFT RIGHT L3 R3, LS LSD LSL LSR for the left stick; held for frames at 60 Hz, 8 without), # comments. The same
+// format as the PC build's tools/run_pc.ps1 scripts (tools/scripts).
+namespace script {
+struct Step {
+    double at = 0, until = 0;
+    u64 buttons = 0;
+    int16_t lx = 0, ly = 0;
+};
+std::vector<Step> g_steps;
+std::chrono::steady_clock::time_point g_start;
+bool g_loaded = false;
+
+void Load() {
+    g_loaded = true;
+    g_start = std::chrono::steady_clock::now();
+    FILE* f = std::fopen((app::ExeDir() / "input_script.txt").string().c_str(), "r");
+    if (!f) return;
+    static const struct {
+        const char* n;
+        u64 b;
+    } kNames[] = {{"A", HidNpadButton_A},       {"B", HidNpadButton_B},          {"X", HidNpadButton_X},
+                  {"Y", HidNpadButton_Y},       {"L", HidNpadButton_L},          {"R", HidNpadButton_R},
+                  {"ZL", HidNpadButton_ZL},     {"ZR", HidNpadButton_ZR},        {"PLUS", HidNpadButton_Plus},
+                  {"START", HidNpadButton_Plus}, {"MINUS", HidNpadButton_Minus}, {"BACK", HidNpadButton_Minus},
+                  {"UP", HidNpadButton_Up},     {"DOWN", HidNpadButton_Down},    {"LEFT", HidNpadButton_Left},
+                  {"RIGHT", HidNpadButton_Right}, {"L3", HidNpadButton_StickL},  {"R3", HidNpadButton_StickR}};
+    char line[160];
+    while (std::fgets(line, sizeof(line), f)) {
+        double at = 0;
+        char names[100] = {};
+        int frames = 8;
+        if (line[0] == '#' || std::sscanf(line, "%lf %99s %d", &at, names, &frames) < 2) continue;
+        Step s;
+        s.at = at;
+        s.until = at + std::max(frames, 1) / 60.0;
+        for (char* t = std::strtok(names, "+"); t; t = std::strtok(nullptr, "+")) {
+            if (!std::strcmp(t, "LS")) s.ly = 32767;
+            else if (!std::strcmp(t, "LSD")) s.ly = -32767;
+            else if (!std::strcmp(t, "LSL")) s.lx = -32767;
+            else if (!std::strcmp(t, "LSR")) s.lx = 32767;
+            else
+                for (auto& k : kNames)
+                    if (!std::strcmp(t, k.n)) s.buttons |= k.b;
+        }
+        g_steps.push_back(s);
+    }
+    std::fclose(f);
+    LOGI("input: %zu scripted presses from input_script.txt", g_steps.size());
+    // 2026-11-22: scripted presses go into the game's pad state, not the system's input, so a scripted test run with
+    // nobody at the console reached the auto-sleep time and the console slept; only for such runs, auto-sleep is off
+    if (!g_steps.empty() && R_SUCCEEDED(appletSetAutoSleepDisabled(true))) LOGI("input: auto-sleep off for the scripted run");
+}
+
+void Apply(Pad& p) {
+    if (!g_loaded) Load();
+    if (g_steps.empty()) return;
+    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count();
+    for (const Step& s : g_steps) {
+        if (t < s.at || t >= s.until) continue;
+        p.connected = true;
+        constexpr u64 kButtons[8] = {HidNpadButton_Up,   HidNpadButton_Down,  HidNpadButton_Left,     HidNpadButton_Right,
+                                     HidNpadButton_Plus, HidNpadButton_Minus, HidNpadButton_StickL, HidNpadButton_StickR};
+        constexpr u64 kAnalog[8] = {HidNpadButton_A, HidNpadButton_B, HidNpadButton_X,  HidNpadButton_Y,
+                                    HidNpadButton_R, HidNpadButton_L, HidNpadButton_ZL, HidNpadButton_ZR};
+        for (int i = 0; i < 8; i++) {
+            if (s.buttons & kButtons[i]) p.buttons |= uint16_t(1u << i);
+            if (s.buttons & kAnalog[i]) p.analog[i] = 0xFF;
+        }
+        if (s.lx) p.lx = s.lx;
+        if (s.ly) p.ly = s.ly;
+    }
+}
+// the scripted buttons held now, as the system reports them: the options panel and the gyro's trigger read the
+// controller itself (NavButtons), so a scripted run can open the panel (both sticks) and step its rows too
+uint64_t Held() {
+    if (!g_loaded) Load();
+    if (g_steps.empty()) return 0;
+    double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count();
+    uint64_t held = 0;
+    for (const Step& s : g_steps)
+        if (t >= s.at && t < s.until) held |= s.buttons;
+    return held;
+}
+}  // namespace script
+
 Pad Poll(int port) {
     Pad p;
     if (port < 0 || port > 3) return p;
     {
         std::lock_guard lock(g_lock);
         Read(g_pads[port], p);
+        if (port == 0) script::Apply(p);
     }
-    // the options panel takes the controllers while it is open, and the game sees nothing of the sticks pressed
-    // in to open or close it
-    constexpr uint16_t kThumbs = (1u << 6) | (1u << 7);
+    // the options panel takes the controllers while it is open, and the game sees nothing of the chords that open and
+    // close it (Back + R3, both sticks), not even the first stick of the two (core/panel_chords.h)
     static bool held = false;
-    if (port == 0) held = (p.buttons & kThumbs) == kThumbs || (held && (p.buttons & kThumbs));
+    if (port == 0) held = input::PanelChords(p.buttons, app::ToggleMenu);
     if (app::MenuOpen() || held) {
         bool connected = p.connected;
         p = Pad{};
@@ -142,7 +234,7 @@ void Rumble(int port, uint16_t left, uint16_t right) {
 
 uint64_t NavButtons() {
     std::lock_guard lock(g_lock);
-    return padIsConnected(&g_pads[0]) ? padGetButtons(&g_pads[0]) : 0;
+    return (padIsConnected(&g_pads[0]) ? padGetButtons(&g_pads[0]) : 0) | script::Held();
 }
 
 void NavStick(float& x, float& y) {

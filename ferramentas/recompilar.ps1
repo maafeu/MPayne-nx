@@ -10,9 +10,14 @@
 #
 # O caminho do kit e do jogo nao pode ter acento: o recompilador abre os arquivos com caminhos ANSI, e
 # "Area de Trabalho" com acento quebra. Por isso o kit fica em C:\XboxSwitchPortKit.
+#
+# MP2-nx: sem -VsDir, acha o Visual Studio pelo vswhere (2022, 18 ou outro); sem o Clang do Visual Studio, usa o do
+# LLVM (C:\Program Files\LLVM). Nada e baixado: o decodificador x86 e tools\zydis-lite e o toml++ e
+# third_party\tomlplusplus (ferramentas\recompilador\CMakeLists.txt).
 param(
     [Parameter(Mandatory = $true)][string]$Jogo,
-    [string]$VsDir = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools'
+    [string]$VsDir = '',
+    [string]$LlvmDir = 'C:\Program Files\LLVM'
 )
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path -Parent $PSScriptRoot
@@ -21,15 +26,23 @@ if ($kit -match '[^\x00-\x7F]' -or $game -match '[^\x00-\x7F]') {
     throw "caminho com acento ou caractere especial: $kit / $game. Mova para uma pasta como C:\XboxSwitchPortKit."
 }
 if (-not (Test-Path -LiteralPath "$game\assets\default.xbe")) { throw "falta $game\assets\default.xbe" }
+if (-not $VsDir) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path -LiteralPath $vswhere) { $VsDir = & $vswhere -latest -products * -property installationPath }
+    if (-not $VsDir) { $VsDir = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools' }
+}
 if (-not (Test-Path -LiteralPath $VsDir)) { throw "Visual Studio Build Tools nao encontrado em $VsDir (use -VsDir)" }
 
 $tools = "$kit\ferramentas\recompilador"
 $build = "$tools\build"
 $xdk = "$kit\sdk\XboxXBE-Recomp\xdk"
 $cmake = "$VsDir\Common7\IDE\CommonExtensions\Microsoft\CMake"
-$clang = "$VsDir\VC\Tools\Llvm\x64\bin\clang-cl.exe"
+$llvmBin = "$VsDir\VC\Tools\Llvm\x64\bin"
+if (-not (Test-Path -LiteralPath "$llvmBin\clang-cl.exe")) { $llvmBin = "$LlvmDir\bin" }
+if (-not (Test-Path -LiteralPath "$llvmBin\clang-cl.exe")) { throw "clang-cl nao encontrado (Visual Studio ou $LlvmDir)" }
+$clang = "$llvmBin\clang-cl.exe"
 # o llvm-rc do Visual Studio: com o devkitPro no PATH, o CMake acharia o do msys2, que nao abre os caminhos do Windows
-$rc = "$VsDir\VC\Tools\Llvm\x64\bin\llvm-rc.exe" -replace '\\', '/'  # com \ o CMake le "\P" como escape
+$rc = "$llvmBin\llvm-rc.exe" -replace '\\', '/'  # com \ o CMake le "\P" como escape
 $vsenv = "call `"$VsDir\Common7\Tools\VsDevCmd.bat`" -arch=amd64 -host_arch=amd64 >nul" +
          " && set PATH=$cmake\CMake\bin;$cmake\Ninja;%PATH%"
 
