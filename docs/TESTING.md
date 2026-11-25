@@ -26,11 +26,13 @@ vsync on, the deko3d renderer on its own thread.
    between the speakers as Max turns (fixed in 0.1.2: before it, every 3D sound played centred). Worth a listen:
    heavy gunfire (several shots at once reach full scale; the emulator's output clamps about 0.5 % of the samples of
    such a stretch); whether it crackles on the console's speakers or TV.
-6. **The hit flash's colour**: let an enemy hit Max in play and watch the screen. It should flash **red** for a
-   moment, as on the PC. In Ryujinx this NRO flashes it **blue** (red and blue exchanged; the cause isn't known).
-   Please note which you see: red means the emulator is wrong and nothing changes; blue means the port has a fault
-   to find. A photo helps, or captures: a file named `capture` beside the NRO, holding a number of seconds (for
-   example `2`), saves the frame to `shots/` that often; rename it afterwards.
+6. **Vertex colours**: let an enemy hit Max in play and watch the screen. It should flash **red** for a moment, as
+   on the PC, and the bullet-time hourglass beside the health figure should be pale blue. In Ryujinx this NRO shows
+   both with red and blue exchanged (a blue flash, a pinkish hourglass): the emulator build in use ignores the GPU's
+   BGRA bit for vertex colours, which the console honours. Please note what you see. Red and pale blue as expected
+   means nothing to do; the emulator's colours would mean a fault in the port. A photo helps, or captures: a file
+   named `capture` beside the NRO, holding a number of seconds (for example `2`), saves the frame to `shots/` that
+   often; rename it afterwards.
 7. Close with HOME, then X. Send `logs/` (the newest `mp_NNN.log` and `stderr.log`).
 
 ## Reaching the later parts quickly (optional)

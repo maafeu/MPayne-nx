@@ -370,9 +370,9 @@ two entries both load `part0_level1`. So every level of the game has now run on 
   - `part0_level1`: one Switch capture is flat grey inside letterbox bars. The PC shows the same frame after the load
     (mp_125, a shot every half second): the game's own fade from white.
   - `p2_l2b-2` and two more (`p3_l5-3`, `p3_l5b-1`): a **blue cast over the whole screen, HUD included**, each time
-    just after Max was hit. This is a real difference, below.
+    just after Max was hit. Below: the emulator's.
 
-### The hit flash is blue on the Switch build in Ryujinx (open)
+### The hit flash is blue on the Switch build in Ryujinx: the emulator's vertex colours (09:25-10:10)
 
 When Max is hit, the screen flashes red for a moment. On the PC it's red. The sweep's `p3_l3-3` shot caught it, and
 two reruns of `p2_l2b-2` with a shot every second caught it at 82.7 s, peaking at a mean colour of (91, 21, 19) and
@@ -380,29 +380,35 @@ fading through (68, 27, 24). In Ryujinx, the Switch build's captures right after
 (31, 28, 58) in `p2_l2b-2`, the PC's fading flash with red and blue exchanged. That holds in both the game's own frame
 (the guest capture, before the colour ramp) and the screen capture.
 
-What it is not:
+**How the game draws the flash.** The PC build's frame trace (a `trace` file beside the exe, log mp_127, frames traced
+every 0.2 s through the hit) has one draw in the red frame that the frames after it lack: an indexed quad (6 indices),
+FVF 0x142 (position, **vertex colour**, one texture), alpha blended (SRCALPHA / INVSRCALPHA), stage 0 colour =
+texture × vertex colour, alpha = vertex colour. So the flash's red is a D3DCOLOR in its vertices. No colour ramp call
+in the traced frames, and the Switch's guest capture, taken before the ramp, is already blue.
 
-- **Not a draw of its own.** The PC build's frame trace (a `trace` file beside the exe, log mp_127, frames traced
-  every 0.2 s through the hit) shows the red frame with the same calls as the frames around it (66 indexed draws, the
-  same lights, materials, states). No full-screen quad, no push-buffer draw.
-- **Not the colour ramp.** No `SetGammaRamp` call in the traced frames, and the Switch's guest capture, taken before
-  the ramp, is already blue.
-- **Not the shared shader path.** The PC build on the Switch's OpenGL renderer (`MP2_GL=1`, run mp_128), whose
-  shaders go through the same HLSL → SPIR-V → GLSL path as the deko3d renderer's, draws the flash red: (66, 28, 24).
-- **Not a renderer difference in the code read.** The deko3d and Vulkan renderers' constant packing for lights,
-  materials, ambient, fog, texture factor and blend colour is line for line the same (`Color`, `FillFogConstants`,
-  the first 185 lines of the state code). Both read the colour ramp the same way into a BGRA table.
-- **Not the emulator's known vertex-colour swap.** Ryujinx upstream ignores deko3d's `isBgra` bit (red and blue
-  swapped in the emulator only; banjo-nx's FAQ). The fork in `Desktop\Ryujinx`, which these runs use, has the fix in
-  its source (`StateUpdater.UpdateVertexAttribState`). This scene's geometry has no vertex colours anyway (FVF 0x112
-  and 0x212 with normals).
+**Every vertex colour is swapped in these emulator runs, not only the flash.** The HUD's bullet-time hourglass is
+vertex-coloured. Its bright pixels average (106, 112, 116) on the PC and (118, 111, 103) on the Switch build, in all
+three levels measured (`p1_l1-2`, `p2_l2b-2`, `p3_l5-1`): red and blue exchanged. Most of the game's vertex colours
+are white or grey, which a swap leaves unchanged, so nothing else showed.
 
-So it's left between the deko3d path (uam's compiled shaders, or a deko3d-only state) and Ryujinx's translation of
-that path. **The console decides in seconds**: get hit in play and look at the flash. TESTING.md has the item. If the
-console flashes red, it's the emulator and nothing changes in the port. If blue, the next step is a RenderDoc capture
-of the Ryujinx frame (RenderDoc is installed) to read the flash's constants and the translated shader, then the same
-state on the deko3d side. Not changed: nothing is known to be wrong in the port's code, and pixel-identical is the
-default.
+**The cause is the emulator, not the port**:
+
+- The deko3d renderer gives every D3DCOLOR vertex colour (`DXGI_FORMAT_B8G8R8A8_UNORM`) deko3d's
+  `DkVtxAttribState.isBgra` (`dk_backend.cpp` `VertexFormat`, then `attribs[r].isBgra`). That is the hardware's
+  VERTEX_ATTRIB_FORMAT bit 31, which swaps R and B on the way in.
+- The console honours that bit, and upstream Ryujinx ignores it, so vertex colours come out swapped in the emulator
+  only. banjo-nx's deko3d FAQ records this; the Peggle 2 and Banjo ports met it.
+- The fork's source in `Desktop\Ryujinx\src` has the fix (`StateUpdater.UpdateVertexAttribState`, 2026-10-20). But
+  the `publish\Ryujinx.exe` these runs use (a single-file build, Vulkan backend) evidently doesn't apply it: it shows
+  exactly the swap. It wasn't rebuilt here, since that's outside this port's folders.
+- The PC draws the flash red with its Vulkan renderer and with the Switch's OpenGL renderer (`MP2_GL=1`, run mp_128:
+  (66, 28, 24)). Both take the colour as BGRA, so the layer hands over the right bytes.
+- The constant packing for lights, materials, ambient, fog, texture factor and blend colour is line for line the same
+  in the deko3d and Vulkan renderers (`Color`, `FillFogConstants`, the first 185 lines of the state code).
+
+Not changed: the port asks the GPU for the right thing. On the console the flash should be red and the hourglass
+pale blue; TESTING.md item 6 checks it. For the emulator: rebuild `Desktop\Ryujinx` from its source (the user's or
+the Ryujinx owner's call). Until then, judge vertex colours in Ryujinx captures with care, as banjo-nx's FAQ says.
 
 ## The task's ReXGlue checks, as they apply here
 
@@ -462,8 +468,8 @@ nothing else (0x2B358E, 0x2B60B7), so the layer's reading of other values never 
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in
   Ryujinx.
-- **The hit flash is blue on the Switch build in Ryujinx** and red on the PC (above). Whether the console shows it
-  red is the first thing to look at there.
+- **Vertex colours are red/blue swapped in the Ryujinx build in use** (the hit flash shows blue there, red on the PC):
+  the emulator ignores deko3d's `isBgra` bit, which the console honours (above). Worth one look on the console.
 - **One long frame at each level's start**: the game's own work just before the chapter's autosave, or its first
   frames. Up to 626 ms on the PC; the console will show it longer. Not changed: it is the game's own work, and a console
   measurement should decide whether anything is done about it.
