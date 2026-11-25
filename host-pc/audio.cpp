@@ -45,11 +45,11 @@ void Fold(const float* in, int16_t* out, bool mono) {
 }
 
 // MP-nx test aid: MP_AUDIO_METER=1 logs the output's level every 10 s (RMS and peak of each side, the share of
-// silent blocks), so a run with nobody listening still shows whether the game makes sound
+// silent blocks, the samples the fold clamped), so a run with nobody listening still shows whether the game makes sound
 struct Meter {
     bool on = std::getenv("MP_AUDIO_METER") != nullptr;
     double sum[2] = {}, peak[2] = {};
-    uint32_t blocks = 0, silent = 0;
+    uint32_t blocks = 0, silent = 0, clipped = 0;
     void Add(const int16_t* pcm) {
         if (!on) return;
         bool any = false;
@@ -58,12 +58,13 @@ struct Meter {
             sum[i & 1] += v * v;
             peak[i & 1] = std::max(peak[i & 1], v < 0 ? -v : v);
             any |= pcm[i] != 0;
+            clipped += pcm[i] >= 32767 || pcm[i] <= -32767;
         }
         silent += !any;
         if (++blocks < 1000) return;
         double n = double(blocks) * kBlock;
-        LOGI("audio: level rms %.4f / %.4f, peak %.3f / %.3f, %u of %u blocks silent", std::sqrt(sum[0] / n),
-             std::sqrt(sum[1] / n), peak[0], peak[1], silent, blocks);
+        LOGI("audio: level rms %.4f / %.4f, peak %.3f / %.3f, %u of %u blocks silent, %u of %.0f samples clamped",
+             std::sqrt(sum[0] / n), std::sqrt(sum[1] / n), peak[0], peak[1], silent, blocks, clipped, n * 2);
         *this = Meter{};
     }
 };

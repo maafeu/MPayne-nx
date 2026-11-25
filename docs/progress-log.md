@@ -26,4 +26,5 @@ Times are the PC's local time (Alberta), 2026-11-25.
 | 02:50 | Prologue play on the PC: walking, firing, bullet time, the in-engine cutscene. |
 | 02:55 | Max Payne draws 4:3 whatever the TV: shown at 4:3 over black bars (`stretch_wide` option, off), checked in Ryujinx. |
 | 03:00-03:10 | The game's developer mode (`T:\EnableDeveloperMode.txt`): Preview Levels; Part II and Part IIIb levels load and play on the PC. |
-| 03:12 | Ten-minute unattended PC soak (attract loop) started. |
+| 03:05-03:15 | Ten-minute unattended PC soak (boot, intro film, main menu, attract loop): alive at the end, no errors, 60 fps in menus and attract scenes, films at their own 30 fps, longest frame 18 ms outside films. Switch audio meter (`audio_meter = 1`) added and built. |
+| 03:16 | Ryujinx: Part II through developer mode, audio meter on (run emu10). |

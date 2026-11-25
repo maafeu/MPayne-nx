@@ -21,7 +21,11 @@ static uint32_t NewBuffer(uint32_t desc, uint32_t out) {
     uint32_t flags = R32(desc + kBufferDescFlags);
     uint32_t bytes = R32(desc + kBufferDescBytes);
     ReadFormat(v, R32(desc + kBufferDescFormat));
+#if MP_DSOUND3911
+    SetBinMask(v, R32(desc + kBufferDescMixBins), flags & kCaps3d);
+#else
     SetBins(v, R32(desc + kBufferDescMixBins));
+#endif
     v.is3d = flags & kCaps3d;
     v.headroom = DefaultHeadroom(flags);
     if (bytes) {

@@ -1,6 +1,8 @@
 // decoding, levels and the mix
 #include <chrono>
+#include <cstdlib>
 
+#include "core/log.h"
 #include "sound/sound.h"
 
 namespace sound {
@@ -388,9 +390,43 @@ bool BufferFrame(Voice& v, const Region& region, float s[2]) {
 }
 
 // one voice's block into the mix and the reverb send
+// MP-nx test aid: MP_VOICE_METER=1 (the PC; the Switch has no environment) logs every 10 s each voice that played:
+// its source peak, its largest gain on a speaker and what they make together, to find which voice drives the
+// output to full scale
+struct VoiceMeter {
+    bool on = std::getenv("MP_VOICE_METER") != nullptr;
+    struct Seen {
+        float src = 0, gain = 0, vol = 0, head = 0;
+        uint32_t rate = 0;
+        bool stream = false, is3d = false;
+    };
+    std::map<uint32_t, Seen> seen;
+    uint64_t frames = 0;
+    void Add(const Voice& v, const Gains& g, float src) {
+        Seen& s = seen[v.obj];
+        s.src = std::max(s.src, src);
+        for (uint32_t r = 0; r < kRows; r++)
+            for (uint32_t o = 0; o < kOuts; o++) s.gain = std::max(s.gain, g.out[r][o]);
+        s.vol = v.volume, s.head = v.headroom, s.rate = v.freq ? v.freq : v.rate, s.stream = v.stream, s.is3d = v.is3d;
+    }
+    void Block(uint32_t n) {
+        if ((frames += n) < uint64_t(audio::kRate) * 10) return;
+        frames = 0;
+        for (auto& [obj, s] : seen) {
+            if (s.src <= 0) continue;
+            LOGI("voices: %08X %s%s %u Hz, source peak %.3f x gain %.3f = %.3f (volume %.1f dB, headroom %.1f dB)", obj,
+                 s.stream ? "stream" : "buffer", s.is3d ? " 3D" : "", s.rate, s.src, s.gain, s.src * s.gain,
+                 20 * std::log10(std::max(s.vol, 1e-6f)), 20 * std::log10(std::max(s.head, 1e-6f)));
+        }
+        seen.clear();
+    }
+};
+VoiceMeter g_voice_meter;
+
 void MixVoice(Voice& v, float* out, float* send, uint32_t frames) {
     Place at = Locate(v);
     Gains g = Levels(v, at);
+    float src_peak = 0;
     bool ears = at.on && v.channels == 1;
     float itd = Itd(at.azimuth, audio::IsSurround());
     if (!v.has_gain) v.itd = itd;
@@ -407,6 +443,7 @@ void MixVoice(Voice& v, float* out, float* send, uint32_t frames) {
         bool more = v.stream ? StreamFrame(v, s) : BufferFrame(v, region, s);
         if (!more) break;
         s[kDry] = s[0];
+        if (g_voice_meter.on) src_peak = std::max({src_peak, std::fabs(s[0]), v.channels > 1 ? std::fabs(s[1]) : 0.0f});
         if (ears) {
             v.itd += itd_step;
             PushEar(v, s[0]);
@@ -418,6 +455,7 @@ void MixVoice(Voice& v, float* out, float* send, uint32_t frames) {
     }
     v.gain = g;
     v.itd = itd;
+    if (g_voice_meter.on) g_voice_meter.Add(v, g, src_peak);
 }
 
 // the device clips once, after the fold to stereo sums the speakers
@@ -431,6 +469,7 @@ void Render(float* out, uint32_t frames) {
         MixVoice(v, out, send.data(), frames);
     }
     g_reverb.Run(send.data(), out, frames);
+    if (g_voice_meter.on) g_voice_meter.Block(frames);
 }
 
 int64_t NowMs() {
@@ -505,6 +544,22 @@ void SetBinVolumes(Voice& v, uint32_t mixbins) {
     for (uint32_t i = 0; i < n; i++) {
         uint32_t pair = pairs + i * kMixBinPairSize;
         v.bin_mb[R32(pair) & 31] = int32_t(R32(pair + kMixBinPairVolume));
+    }
+}
+// MP-nx: XDK 3911's DSBUFFERDESC and DSSTREAMDESC hold a mix bin mask (bit n: bin n, every bin at full level: 3911
+// has no bin volumes) where 5849's hold a DSMIXBINS pointer. The library (0x375A6A) gives a 3D voice bins 6 to 10
+// whatever the mask (0x7C0: the crosstalk pairs, which the HRTF's ears feed, and the I3DL2 send), and a mask of 0
+// the default of the channel count (table 0x37F408: mono 0x3F, stereo 0x3, 4 channels 0x33, 6 0x3F). Max Payne
+// passes 0 everywhere. A 2D voice with 0 stays on the front pair as before: its 0x3F default puts a mono sound on all
+// six speakers, which the stereo fold (audio/output) would sum to 2.7 times its level; the 3D bins are what make the
+// game's positional sounds pan (on the front pair, as on the Xbox in stereo; the back pair joins in 5.1)
+void SetBinMask(Voice& v, uint32_t mask, bool is3d) {
+    if (is3d) mask = 0x7C0;
+    v.nbins = 0;
+    for (uint32_t b = 0; b < 32 && v.nbins < 8; b++) {
+        if (!(mask >> b & 1)) continue;
+        v.bin[v.nbins++] = uint8_t(b);
+        v.bin_mb[b] = 0;
     }
 }
 // 600 mB unless 3D or a mix in or effect in buffer

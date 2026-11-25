@@ -14,6 +14,16 @@
 #include "sound/reverb.h"
 #include "xdk/hle.h"
 
+// MP-nx: the XDK 3911 DirectSound (Max Payne): descriptors hold a mix bin mask (SetBinMask). Only a 3911 config names
+// D3DDevice_Present (the D3D layer's switch, d3d/d3d8.cpp), and that title's DirectSound is the same XDK's
+#ifndef SYM_D3DDevice_Present
+#define MP_DSOUND3911 0
+#elif HAS_D3DDevice_Present
+#define MP_DSOUND3911 1
+#else
+#define MP_DSOUND3911 0
+#endif
+
 namespace sound {
 using namespace kernel;
 
@@ -180,6 +190,8 @@ int64_t NowMs();
 void ReadFormat(Voice& v, uint32_t wfx);
 void SetBins(Voice& v, uint32_t mixbins);
 void SetBinVolumes(Voice& v, uint32_t mixbins);
+// MP-nx: XDK 3911's descriptors hold a mix bin mask, not a DSMIXBINS pointer (mixer.cpp)
+void SetBinMask(Voice& v, uint32_t mask, bool is3d);
 float DefaultHeadroom(uint32_t flags);
 
 }  // namespace sound

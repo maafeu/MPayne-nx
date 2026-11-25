@@ -229,6 +229,15 @@ skipped), plays at 60 fps with the game at about 2 ms a frame, walking, firing a
 - **The 3911 signatures**: `xbe_symbols --sign` over this config wrote `xdk/3925/signatures.toml` (127 functions,
   2 anchors, 12 data); a fresh `xbe_symbols` scan of the XBE with it reproduces every bound address of the config.
 
+## Sound: an output meter on both hosts (01:45, 03:05)
+
+Nobody listens to a test run, so both hosts can log the output's level: `MP_AUDIO_METER=1` on the PC
+(`host-pc/audio.cpp`), `audio_meter = 1` in the settings on the Switch (`host-switch/audio.cpp`, a test aid read but
+never written back): every 10 s the RMS and peak of each side and the share of silent 10 ms blocks. The Switch's line is
+taken after the 5.1-to-stereo fold, so it is what the speakers get, and its two sides show whether the game's mix is
+stereo (positional sounds pan) or the same on both sides.
+
 ## Open problems
 
-- Audio: not checked yet (the PC run's log shows the streams and buffers made; listening needs a person).
+- None known in what was tried. Not tried: a whole playthrough (the parts were reached through New Game and the game's
+  developer mode), and the console.

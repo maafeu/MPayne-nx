@@ -41,7 +41,11 @@ static uint32_t NewStream(uint32_t desc, uint32_t out) {
     ReadFormat(v, R32(desc + kStreamDescFormat));
     v.callback = R32(desc + kStreamDescCallback);
     v.context = R32(desc + kStreamDescContext);
+#if MP_DSOUND3911
+    SetBinMask(v, R32(desc + kStreamDescMixBins), flags & kCaps3d);
+#else
     SetBins(v, R32(desc + kStreamDescMixBins));
+#endif
     v.is3d = flags & kCaps3d;
     v.headroom = DefaultHeadroom(flags);
     W32(out, obj);
