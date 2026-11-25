@@ -57,8 +57,8 @@ On the PC the game's own code takes 1-4 ms a frame in play in most levels and at
   its falling snow (the particle system); the port's adaptive cap (`fps_adaptive`) holds 30 while frames average over
   20 ms, so a level that cannot keep 60 shows a steady 30 in the log rather than a ragged rate.
 - **The renderer's heaviest level**: Part II's `p2_l2b-2` (the developer menu's ninth Part II entry), about 200 draws
-  and 2 MB of uploads a frame by the renderer's own count, a third more than MP2-nx's heaviest scene that held 60 on
-  this console. The `dk:` lines' renderer times there.
+  and 2 MB of uploads a frame by the renderer's own count, a third more than MP2-nx's chapter 1 (about 150), which held
+  60 on this console with the same renderer. The `dk:` lines' renderer times there.
 - **The firefights** (Part II's Hotel: up to eight shots sounding at once; the prologue's alley).
 
 ## Frame rate
