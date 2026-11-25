@@ -11,6 +11,8 @@
 
 namespace game {
 
+void FormatUtilityDrive();  // src/game/mp.cpp
+
 namespace {
 
 // port 0 has the touch controls, the keyboard and mouse; the game sees no input while the panel is open
@@ -60,6 +62,7 @@ void Load(const void* table) {
 
 // after the settings load, before boot
 void Init() {
+    FormatUtilityDrive();  // MP-nx: the XBE's init flag 2 (src/game/mp.cpp)
     BootLanguage();  // latched before the options can change the setting
     input::LoadBindings();
     audio::SetOutputMode(Opt().audio_output);

@@ -1,5 +1,6 @@
 // Max Payne 2: what src/common needs from the game. No hooks on the game's functions yet: each one goes here (or in
 // its own file in this folder) with the address, what the function does and how that was found (docs/MP2-notes.md).
+#include <filesystem>
 #include <string>
 
 #include "app/app.h"
@@ -37,6 +38,23 @@ bool OledBoost() {
 #else
     return false;
 #endif
+}
+
+// Max Payne's XBE init flags are 3: mount the utility drive Z: and FORMAT it, at every start of the title. The game copies
+// sounds from the disc into Z: and reads them back from there (data\database\sounds\...). The runtime mounts Z: but keeps
+// it between runs; a copy cut short (the game closed while it was writing) would then be read at the next start as if it
+// were whole. So, as the Xbox does, Z: starts empty: its host folder (hdd/Z beside the NRO or exe, the port's own cache)
+// is emptied here, before the boot. About 5 MB of sounds are copied again in a session.
+void FormatUtilityDrive() {
+    std::error_code ec;
+    std::filesystem::path z = app::ExeDir() / "hdd" / "Z";
+    if (!std::filesystem::is_directory(z, ec)) return;
+    uint32_t removed = 0;
+    for (const auto& e : std::filesystem::directory_iterator(z, ec)) {
+        std::error_code rec;
+        removed += uint32_t(std::filesystem::remove_all(e.path(), rec));
+    }
+    LOGI("mp: utility drive Z: formatted as the XBE asks (init flag 2), %u entries removed", removed);
 }
 
 }  // namespace game
