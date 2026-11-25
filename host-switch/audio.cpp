@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "audio/limiter.h"
 #include "audio/output.h"
 #include "core/log.h"
 
@@ -24,6 +25,8 @@ constexpr int kBuffers = 6;               // 60 ms queued at most
 
 std::atomic<uint32_t> g_mode{kOutputAuto};
 std::atomic<bool> g_paused{false};
+std::atomic<bool> g_limit{false};  // audio_limiter (the game's option, SetLimiter)
+Limiter g_limiter;                  // the output thread's only
 
 AudioDriver g_drv;
 AudioDriverWaveBuf g_wave[kBuffers];
@@ -31,12 +34,14 @@ int16_t* g_pool = nullptr;  // kBuffers stereo blocks, the renderer's memory poo
 
 // L = FL + kCentreFold C + BL and R = FR + kCentreFold C + BR without the sub; mono hears the average of the two
 void Fold(const float* in, int16_t* out, bool mono) {
+    bool limit = g_limit.load(std::memory_order_relaxed);
     for (uint32_t i = 0; i < kBlock; i++) {
         const float* f = in + size_t(i) * kChannels;
         float c = f[Centre] * kCentreFold;
         float l = f[FrontLeft] + c + f[BackLeft];
         float r = f[FrontRight] + c + f[BackRight];
         if (mono) l = r = (l + r) * 0.5f;
+        if (limit) g_limiter.Process(l, r);  // MP-nx: lowers the gain where the clamp below would clip
         out[i * 2] = int16_t(std::clamp(l, -1.0f, 1.0f) * 32767.0f);
         out[i * 2 + 1] = int16_t(std::clamp(r, -1.0f, 1.0f) * 32767.0f);
     }
@@ -64,6 +69,12 @@ struct Meter {
         double n = double(blocks) * kBlock;
         LOGI("audio: level rms %.4f / %.4f, peak %.3f / %.3f, %u of %u blocks silent, %u of %.0f samples clamped",
              std::sqrt(sum[0] / n), std::sqrt(sum[1] / n), peak[0], peak[1], silent, blocks, clipped, n * 2);
+        if (g_limit) {
+            LOGI("audio: limiter lowered %u of %.0f frames, deepest %.1f dB", g_limiter.frames_lowered, n,
+                 20.0 * std::log10(std::max(double(g_limiter.deepest), 1e-6)));
+            g_limiter.frames_lowered = 0;
+            g_limiter.deepest = 1.0f;
+        }
         bool keep = on;
         *this = Meter{};
         on = keep;
@@ -106,6 +117,10 @@ void SetOutputMode(uint32_t mode) {
 }
 
 void SetPaused(bool paused) { g_paused = paused; }
+
+void SetLimiter(bool on) {
+    if (g_limit.exchange(on) != on) LOGI("audio: limiter %s", on ? "on" : "off");
+}
 
 void StartOutput(std::function<void(float*, uint32_t)> render) {
     static const AudioRendererConfig cfg = {

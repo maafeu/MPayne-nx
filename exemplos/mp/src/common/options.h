@@ -71,6 +71,9 @@ struct Options {
     float left_sensitivity = 1.0f;
     float right_sensitivity = 1.0f;
     uint32_t audio_output = 0;  // audio::kOutputAuto, kOutputStereo, kOutputSurround or kOutputMono
+    // MP-nx: 1 puts a peak limiter on the output (audio/limiter.h) where stacked gunshots would clip; a change to
+    // the sound, so 0 here (the game's own) and on in the shipped settings (the user's decision, 2026-11-25)
+    uint32_t audio_limiter = 0;
     std::string language = "int";  // one of kLanguages
     bool infinite_ammo = false;  // cheat: the player's magazine and reserve never go down
     uint32_t rapid_fire = 1;  // cheat: times the player's rate of fire, 1 the game's

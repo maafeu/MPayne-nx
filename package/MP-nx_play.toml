@@ -1,6 +1,7 @@
 # MP-nx for play: the shipped settings with every diagnostic off (no FPS counter, no profile, no A/B, no captures:
 # those are only ever on when a file or a line asks for them). Copy over MP-nx.toml.
 anisotropic_filtering = 0
+audio_limiter = 1
 audio_output = 0
 brightness = 5
 cpu_clock = 0
@@ -24,7 +25,7 @@ render_wide = 0
 right_stick_deadzone = 0
 right_stick_sensitivity = 1.0
 screen_filter = 0
-stretch_wide = 0
+stretch_wide = 1
 thread_cores = 0
 touch_sensitivity = 1.0
 vsync = true

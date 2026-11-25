@@ -66,6 +66,7 @@ void Init() {
     BootLanguage();  // latched before the options can change the setting
     input::LoadBindings();
     audio::SetOutputMode(Opt().audio_output);
+    audio::SetLimiter(Opt().audio_limiter != 0);
 }
 
 void Save(void* table) {
@@ -112,7 +113,8 @@ const app::GameInfo app::kGame = {
                 {"oled_screen", nullptr, &game::Opt().oled},
                 {"left_stick_deadzone", nullptr, &game::Opt().left_deadzone},
                 {"right_stick_deadzone", nullptr, &game::Opt().right_deadzone},
-                {"audio_output", nullptr, &game::Opt().audio_output}},
+                {"audio_output", nullptr, &game::Opt().audio_output},
+                {"audio_limiter", nullptr, &game::Opt().audio_limiter}},
     .load = game::Load,
     .save = game::Save,
     .init = game::Init,

@@ -1,6 +1,7 @@
 # MP-nx in-run A/B: the shipped settings plus 30 s halves of the control target "none" (both halves the same: the
 # spread of the ab: lines between A and B halves is the console's own noise). Copy over MP-nx.toml for an A/B run.
 anisotropic_filtering = 0
+audio_limiter = 1
 audio_output = 0
 brightness = 5
 cpu_clock = 0
@@ -24,7 +25,7 @@ render_wide = 0
 right_stick_deadzone = 0
 right_stick_sensitivity = 1.0
 screen_filter = 0
-stretch_wide = 0
+stretch_wide = 1
 thread_cores = 0
 touch_sensitivity = 1.0
 vsync = true
