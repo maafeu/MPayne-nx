@@ -48,7 +48,9 @@ On the PC the game's own code takes 1-4 ms a frame in play in most levels and at
   The `longest` figure of the first `d3d: Swap` lines after a load shows it; a console profile of that moment
   (below) shows where it goes.
 - **The heaviest levels in play**: Part Ib's `p1_l4-1` and `p1_l4-3`, Part II's `p2_l2b-1` (4.3-6.1 ms a frame on
-  the PC): the `d3d: Swap` lines' fps and `game` there.
+  the PC): the `d3d: Swap` lines' fps and `game` there. On the PC a quarter to a third of `p1_l4-1`'s game time is
+  its falling snow (the particle system); the port's adaptive cap (`fps_adaptive`) holds 30 while frames average over
+  20 ms, so a level that cannot keep 60 shows a steady 30 in the log rather than a ragged rate.
 - **The firefights** (Part II's Hotel: up to eight shots sounding at once; the prologue's alley).
 
 ## Frame rate
