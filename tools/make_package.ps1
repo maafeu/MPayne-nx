@@ -9,7 +9,10 @@
 param(
     [string]$Version = '0.1.0',
     [string]$Out = "$PSScriptRoot\..\..\out\package",
-    [switch]$WithNro
+    [switch]$WithNro,
+    # the commit the NRO in build\mp-dk was built from, when HEAD moved on since (later commits only outside the
+    # Switch build: the README says so, with the files they touched)
+    [string]$NroCommit = ''
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..").Path
@@ -30,6 +33,12 @@ Copy-Item (Join-Path $root 'docs\TESTING.md') $out -Force
 Copy-Item $elf (Join-Path $out 'analysis\MP-nx.elf') -Force
 $snap = Join-Path $out "analysis\MP-nx-src-$commit.zip"
 git -C $root archive --format=zip -o $snap HEAD
+$nroLine = ''
+if ($NroCommit) {
+    $touched = @(git -C $root diff --name-only "$NroCommit..HEAD")
+    $dirs = ($touched | ForEach-Object { ($_ -split '/')[0] } | Sort-Object -Unique) -join ', '
+    $nroLine = "- the NRO and the ELF were built from commit $NroCommit; the snapshot's later commits touch only: $dirs`n"
+}
 $h = @{}
 foreach ($f in @('sd\switch\MP-nx\MP-nx.nro', 'sd\switch\MP-nx\MP-nx.toml', 'analysis\MP-nx.elf')) {
     $h[$f] = (Get-FileHash (Join-Path $out $f) -Algorithm SHA256).Hash.ToLower()
@@ -44,7 +53,7 @@ foreach ($f in @('sd\switch\MP-nx\MP-nx.nro', 'sd\switch\MP-nx\MP-nx.toml', 'ana
 - settings ``MP-nx.toml``: SHA-256 $($h['sd\switch\MP-nx\MP-nx.toml'])
 - source: MP-nx commit $commit, ``MP-nx-src-$commit.zip`` (``git archive`` of HEAD; no game files, no generated code:
   recompile from your own ``default.xbe`` with ``ferramentas\recompilar.ps1 exemplos\mp``)
-- package version $Version, made $(Get-Date -Format 'yyyy-MM-dd HH:mm')
+$nroLine- package version $Version, made $(Get-Date -Format 'yyyy-MM-dd HH:mm')
 "@ | Set-Content (Join-Path $out 'analysis\README.md') -Encoding utf8
 # the installer page: the repo's copy, its release manifest (and the NRO only for a private release)
 $inst = Join-Path $out 'installer'

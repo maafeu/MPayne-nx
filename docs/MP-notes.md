@@ -305,6 +305,17 @@ worth hand work, and the recompiled code's cost depends on how it is compiled. T
 -O2, tuned for the A57 by devkitPro's toolchain. The two levers left are LTO and PGO (`PORT_LTO`, `PORT_PGO`, from
 MP2-nx), which wait for the user's word. Hand-written functions wait for a console profile.
 
+**Candidates for the console profile** (PC samples only, nothing changed):
+
+- The C runtime's float control: `_control87` (0x2D2164: `fnstcw`, mask, `fldcw`) is 1.9 % self of all samples.
+  Its callers are runtime math functions of the floor / ceil kind (0x2C85AB: save the control word, check for NaN or
+  infinity, error path code 0xB, restore; 0x2D1E6E / 0x2D1FFF: the math error path). Each call does two or three
+  control word round trips. With the callers, about 4 % of the game thread's work in `p1_l4-1`. The generator's
+  `fldcw` is only a store (`ctx.fcw`), so the cost is the guest calls themselves. A host replacement with the same
+  results is the kind of hand work the console profile should confirm first.
+- A 36-byte copy (0x11630, 1.8 % self) and the vector helpers beside it (0x11770-0x119CC): the game's own small
+  routines, called very often. LTO would let them inline into their callers (MP2-nx's reason for `PORT_LTO`).
+
 ## The task's ReXGlue checks, as they apply here
 
 - **CG-13 (float flush mode)**: the ReXGlue Switch build runs Xenon float code in the host's flush-to-zero mode. This
