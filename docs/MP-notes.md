@@ -504,8 +504,7 @@ First found blocked: no .NET SDK on this PC (only the 8.0 runtime) and no NuGet 
 `Desktop\Ryujinx` asks for SDK 10.0.301 (`global.json`). With the user's word: the SDK as Microsoft's portable zip
 (`dotnet-sdk-10.0.301-win-x64.zip`, 297 MB, from builds.dotnet.microsoft.com; its SHA-512 checked against Microsoft's
 .NET 10 release list), unpacked into `Max Payne\ext\dotnet` (no installer, nothing system-wide); packages restored
-from nuget.org and the fork's LibHac feed into `Max Payne\ext
-uget` (`NUGET_PACKAGES`), telemetry off, the CLI's
+from nuget.org and the fork's LibHac feed into `Max Payne\ext\nuget` (`NUGET_PACKAGES`), telemetry off, the CLI's
 home in `ext\clihome`. Built as the fork's CI publishes (`dotnet publish -c Release -r win-x64 -p:DebugType=embedded
 -p:ExtraDefineConstants=DISABLE_UPDATER src/Ryujinx --self-contained`) into **`Desktop\Ryujinx\publish-fork`**, about
 4 minutes. The shared `publish\Ryujinx.exe` is left as it was (the other ports' runs use it).
