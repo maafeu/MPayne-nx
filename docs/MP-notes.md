@@ -203,6 +203,18 @@ Also seen in that emulator run: "Unable to load saved game" on Resume Game. The 
 second the previous emulator run was stopped by the test script (2:39:40, the end of its 200 s): a save cut short by
 the harness, which the game reports with its own message. Resume Game works on the PC.
 
+## Reaching every part: the game's developer mode (03:00-03:10)
+
+The game probes `T:\EnableDeveloperMode.txt` at boot. With that file in the port's save folder
+(`hdd/E/TDATA/54540003/`, a test aid only: it adds a `[developer]` entry to the main menu, so it is renamed `.off`
+after testing because it shifts the menu for the other scripts), the entry offers God Mode, Get Bullet Time, Get All
+Weapons, Display FPS, gamma / contrast / brightness and **Preview Levels**: Intro, Part Ia, Ib, II, IIIa, IIIb, each with
+its levels. `tools/scripts/make_dev_level.py PART LEVEL out.txt` writes a script that loads one and plays a little.
+
+Checked on the PC (the archives each part reads): Part I (`x_level1.ras`, through New Game: the prologue), Part II's
+Hotel (`x_level2.ras`, `p2_l1-2`), Part IIIb's Aesir building (`x_level3.ras`, `p3_l5-3`): each loads (its replay
+skipped), plays at 60 fps with the game at about 2 ms a frame, walking, firing and taking damage drawn as expected.
+
 ## The task's ReXGlue checks, as they apply here
 
 - **CG-13 (float flush mode)**: the ReXGlue Switch build runs Xenon float code in the host's flush-to-zero mode. This

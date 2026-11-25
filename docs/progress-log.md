@@ -22,3 +22,8 @@ Times are the PC's local time (Alberta), 2026-11-25.
 | 02:18 | Switch NRO rebuilt with the fix. |
 | 02:20-02:40 | Ryujinx: New Game -> `startup_level` -> Part 1's prologue on the Switch build too (runs 7-8); the in-run A/B (`ab_seconds`, `ab_target = none`) added and checked on both builds; settings parse errors now logged; installer page (`installer/`), test sheet, package settings, package script; first package 0.1.0 (`out/package`). |
 | 02:43 | Z: starts empty at each boot (the XBE's init flag 2), checked on the PC. |
+| 02:45 | Handoff patch for the base (`out/mp-nx-base-fixes.patch`, applies after MP2's) and package 0.1.1. |
+| 02:50 | Prologue play on the PC: walking, firing, bullet time, the in-engine cutscene. |
+| 02:55 | Max Payne draws 4:3 whatever the TV: shown at 4:3 over black bars (`stretch_wide` option, off), checked in Ryujinx. |
+| 03:00-03:10 | The game's developer mode (`T:\EnableDeveloperMode.txt`): Preview Levels; Part II and Part IIIb levels load and play on the PC. |
+| 03:12 | Ten-minute unattended PC soak (attract loop) started. |

@@ -47,6 +47,8 @@ struct Settings {
     // "none" is the control: both halves the same, so its spread is the console's own noise. 0 off
     uint32_t ab_seconds = 0;
     std::string ab_target = "none";
+    // MP-nx, a test aid read but never written back: 1 logs the sound output's level every 10 s (the Switch host)
+    uint32_t audio_meter = 0;
 };
 
 // MP-nx: true in the B half of an in-run A/B (ab_seconds), for the code of the setting ab_target names

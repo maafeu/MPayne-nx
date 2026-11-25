@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <thread>
 #include <vector>
 
+#include "app/app.h"
 #include "audio/output.h"
 #include "core/log.h"
 
@@ -40,8 +42,35 @@ void Fold(const float* in, int16_t* out, bool mono) {
     }
 }
 
+// MP-nx test aid: audio_meter = 1 in the settings logs the output's level every 10 s (RMS and peak of each side, the
+// share of silent blocks), so a run with nobody listening still shows whether the game makes sound
+struct Meter {
+    bool on = app::Get().audio_meter != 0;
+    double sum[2] = {}, peak[2] = {};
+    uint32_t blocks = 0, silent = 0;
+    void Add(const int16_t* pcm) {
+        if (!on) return;
+        bool any = false;
+        for (uint32_t i = 0; i < kBlock * 2; i++) {
+            double v = pcm[i] / 32768.0;
+            sum[i & 1] += v * v;
+            peak[i & 1] = std::max(peak[i & 1], v < 0 ? -v : v);
+            any |= pcm[i] != 0;
+        }
+        silent += !any;
+        if (++blocks < 1000) return;
+        double n = double(blocks) * kBlock;
+        LOGI("audio: level rms %.4f / %.4f, peak %.3f / %.3f, %u of %u blocks silent", std::sqrt(sum[0] / n),
+             std::sqrt(sum[1] / n), peak[0], peak[1], silent, blocks);
+        bool keep = on;
+        *this = Meter{};
+        on = keep;
+    }
+};
+
 void Run(std::function<void(float*, uint32_t)> render) {
     std::vector<float> mix(size_t(kBlock) * kChannels);
+    Meter meter;
     for (;;) {
         for (int i = 0; i < kBuffers; i++) {
             AudioDriverWaveBuf& w = g_wave[i];
@@ -53,6 +82,7 @@ void Run(std::function<void(float*, uint32_t)> render) {
                 render(mix.data(), kBlock);
                 Fold(mix.data(), pcm, g_mode == kOutputMono);
             }
+            meter.Add(pcm);
             armDCacheFlush(pcm, size_t(kBlock) * 2 * sizeof(int16_t));
             audrvVoiceAddWaveBuf(&g_drv, 0, &w);
         }
