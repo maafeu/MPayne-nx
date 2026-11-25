@@ -325,10 +325,34 @@ MP2-nx), which wait for the user's word. Hand-written functions wait for a conso
   So about a quarter to a third of that level's game time is its falling snow. The game's particle data has detail
   levels (`AvailableInDetailLevels` 0-2, checked by the shared database). Lowering the detail would change the
   picture: a separate setting and the user's decision, not done.
-- What a level asks of the Switch renderer is similar across the levels run in Ryujinx (`tools/emu_draws.py`, from the
-  deko3d renderer's 300-frame lines; these are what the game submits, not timings): 33-122 draws and 0.2-1.1 MB of
-  uploads a frame, the snowy street at about 122 draws. MP2-nx's chapter 1, at about 150 draws, held 60 fps on the
-  console with the same renderer. So the risk for 60 fps is the game's CPU time, not the renderer's load.
+- What a level asks of the Switch renderer (`tools/emu_draws.py`, from the deko3d renderer's 300-frame lines in
+  Ryujinx; these are what the game submits, not timings): 33-155 draws and 0.2-1.3 MB of uploads a frame over the 17
+  levels counted. The most is `p1_l4-3` (about 153 draws, 1.3 MB), then the snowy street `p1_l3-1` / `p1_l4-1` (about
+  125) and `p3_l7-3` (110). MP2-nx's chapter 1, at about 150 draws, held 60 fps on the console with the same renderer,
+  so the renderer's load is within what has been seen to work. The risk for 60 fps is the game's CPU time.
+
+## The Switch build in Ryujinx, level by level (06:29-07:00, then the rest)
+
+`tools/sweep_ryujinx.ps1` runs chosen levels on the Switch build in Ryujinx, one emulator run each, through the
+developer menu with the Ryujinx timing of `make_dev_level.py`. The emulator SD has had no `MP-nx.toml` since 03:07 (an
+earlier run found none and left it so), so these runs use the built-in defaults. In what matters these equal the
+shipped settings: 60 cap, vsync, adaptive cap, render thread, cores, stock clocks. The one warning in each log says
+so. Emulator frame rates are not kept.
+
+The first 12, chosen for weight and variety:
+
+- the heaviest levels on the PC (`p1_l4-1`, `p1_l4-3`, `p2_l2b-1`)
+- the longest chapter start (`p3_l3-1`)
+- the first and last levels (`p1_l1-1`, `p3_l7-3`)
+- the red dream scene (`p3_l2b-3`)
+- five others (`p1_l3-1`, `p1_l2b-1`, `p2_l4-1`, `p3_l2-1`, `p3_l6-1`)
+
+Results:
+
+- Every one loaded and kept running, with no errors.
+- Their last frame captures beside the PC's: where the two show the same view (`p1_l1-1`, `p1_l2b-1`, `p1_l4-3`,
+  `p2_l4-1`, `p3_l7-3`) the pictures match, with the same textures, lighting, fog and HUD. The others are different
+  moments of the same level (the emulator's timing puts Max elsewhere), with nothing drawn wrong.
 
 ## The task's ReXGlue checks, as they apply here
 
