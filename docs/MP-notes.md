@@ -315,6 +315,20 @@ MP2-nx), which wait for the user's word. Hand-written functions wait for a conso
   results is the kind of hand work the console profile should confirm first.
 - A 36-byte copy (0x11630, 1.8 % self) and the vector helpers beside it (0x11770-0x119CC): the game's own small
   routines, called very often. LTO would let them inline into their callers (MP2-nx's reason for `PORT_LTO`).
+- **Particles make the snowy street heavy**. In `p1_l4-1` the game thread did about 1,720 working samples, outside
+  its present and pacing:
+  - The particle system (0x280000-0x284000, `PS_ParticleSystem`: its file loader's message is referenced at 0x2806AC)
+    is in 380 of them, about 22 %.
+  - The particle vertex buffer fill (0x2E8000-0x2EB000, `P_XboxParticlePrimitive`: "particle vb fill" at 0x2EA707) is
+    in 190, about 11 %, partly the same samples.
+
+  So about a quarter to a third of that level's game time is its falling snow. The game's particle data has detail
+  levels (`AvailableInDetailLevels` 0-2, checked by the shared database). Lowering the detail would change the
+  picture: a separate setting and the user's decision, not done.
+- What a level asks of the Switch renderer is similar across the levels run in Ryujinx (`tools/emu_draws.py`, from the
+  deko3d renderer's 300-frame lines; these are what the game submits, not timings): 33-122 draws and 0.2-1.1 MB of
+  uploads a frame, the snowy street at about 122 draws. MP2-nx's chapter 1, at about 150 draws, held 60 fps on the
+  console with the same renderer. So the risk for 60 fps is the game's CPU time, not the renderer's load.
 
 ## The task's ReXGlue checks, as they apply here
 

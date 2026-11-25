@@ -71,7 +71,9 @@ def main():
     ap.add_argument('--timeline', action='store_true', help='runs of samples with the same frames, in time order')
     a = ap.parse_args()
     base = a.log[:-4] if a.log.endswith('.log') else a.log
-    pdb = a.pdb or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(a.log))), 'MP-nx_pc.pdb')
+    exe_dir = os.path.dirname(os.path.dirname(os.path.abspath(a.log)))  # logs/ is beside the exe
+    pdbs = [os.path.join(exe_dir, f) for f in os.listdir(exe_dir) if f.endswith('_pc.pdb')]
+    pdb = a.pdb or (pdbs[0] if len(pdbs) == 1 else sys.exit('name the PDB with --pdb (found %d *_pc.pdb)' % len(pdbs)))
     t_on = None
     for l in open(a.log, errors='replace'):
         m = re.match(r'\[\s*([0-9.]+)\].*pcprof: on', l)
