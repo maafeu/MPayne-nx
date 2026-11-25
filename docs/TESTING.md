@@ -26,7 +26,12 @@ vsync on, the deko3d renderer on its own thread.
    between the speakers as Max turns (fixed in 0.1.2: before it, every 3D sound played centred). Worth a listen:
    heavy gunfire (several shots at once reach full scale; the emulator's output clamps about 0.5 % of the samples of
    such a stretch); whether it crackles on the console's speakers or TV.
-6. Close with HOME, then X. Send `logs/` (the newest `mp_NNN.log` and `stderr.log`).
+6. **The hit flash's colour**: let an enemy hit Max in play and watch the screen. It should flash **red** for a
+   moment, as on the PC. In Ryujinx this NRO flashes it **blue** (red and blue exchanged; the cause isn't known).
+   Please note which you see: red means the emulator is wrong and nothing changes; blue means the port has a fault
+   to find. A photo helps, or captures: a file named `capture` beside the NRO, holding a number of seconds (for
+   example `2`), saves the frame to `shots/` that often; rename it afterwards.
+7. Close with HOME, then X. Send `logs/` (the newest `mp_NNN.log` and `stderr.log`).
 
 ## Reaching the later parts quickly (optional)
 
@@ -34,8 +39,8 @@ The game has a developer menu of its own: put an empty file named `EnableDevelop
 `sdmc:/switch/MP-nx/hdd/E/TDATA/54540003/` (the port's save folder) and the main menu gains a `[developer]` entry
 first: God Mode, Get Bullet Time, Get All Weapons, Display FPS, and **Preview Levels** (every level of Intro, Parts
 Ia, Ib, II, IIIa, IIIb). Rename the file (for example to `EnableDeveloperMode.txt.off`) to hide the entry again.
-Checked through it: on the PC every level of every part (67 entries) loads and plays; in Ryujinx one level each of
-Parts Ib, II, IIIa and IIIb (Part I through New Game).
+Checked through it: every level of every part loads and plays, on the PC and on this NRO in Ryujinx (67 entries; Intro's
+two are the same level, so 66 levels).
 
 ## Where to look first for frame rate
 
@@ -51,6 +56,9 @@ On the PC the game's own code takes 1-4 ms a frame in play in most levels and at
   the PC): the `d3d: Swap` lines' fps and `game` there. On the PC a quarter to a third of `p1_l4-1`'s game time is
   its falling snow (the particle system); the port's adaptive cap (`fps_adaptive`) holds 30 while frames average over
   20 ms, so a level that cannot keep 60 shows a steady 30 in the log rather than a ragged rate.
+- **The renderer's heaviest level**: Part II's `p2_l2b-2` (the developer menu's ninth Part II entry), about 200 draws
+  and 2 MB of uploads a frame by the renderer's own count, a third more than MP2-nx's heaviest scene that held 60 on
+  this console. The `dk:` lines' renderer times there.
 - **The firefights** (Part II's Hotel: up to eight shots sounding at once; the prologue's alley).
 
 ## Frame rate

@@ -10,8 +10,10 @@ Direct3D 8 and DirectSound are rewritten over the host's GPU (deko3d on the Swit
 
 See `docs/MP-notes.md` (every decision and fix) and `docs/progress-log.md`.
 
-- PC test build: boots, plays the intro film, the menus and the attract scenes, and reaches gameplay.
-- Switch build (deko3d renderer): see the notes for the current state in Ryujinx and on the console.
+- PC test build: boots, plays the films, menus and attract scenes; New Game, the Tutorial, and every level of every
+  part (through the game's developer menu) load and play.
+- Switch build (deko3d renderer): every level loads and plays in Ryujinx. One open difference: the hit flash is blue
+  there, red on the PC. Not yet run on a console.
 
 ## Game version
 
