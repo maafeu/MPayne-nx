@@ -169,7 +169,25 @@ from the archives as before. Checked on the PC: New Game -> graphic novel -> Par
 Jersey, three years ago"), autosave, play at 60 fps; the level loads in about 3 s.
 
 Found on the way: the XBE's init flags are 3 (mount **and format** the utility drive Z:), but the runtime keeps Z: between
-runs. Not the cause here; recorded for the base (a title that relies on an empty cache could misbehave).
+runs (MP2-nx chose not to format: its level cache is large and the title overwrites it). Not the cause here, but Max
+Payne copies sounds from the disc into Z: and reads them back, and a copy cut short (the game closed mid-load) would be
+read whole at the next start. **Decision (02:43)**: as the Xbox does, Z: starts empty — `game::FormatUtilityDrive`
+(`src/game/mp.cpp`, called from `game::Init`) empties the port's own `hdd/Z` folder before boot (PC: 78 entries, about
+5 MB of sounds copied again in a session). The base keeps its behaviour; the handoff names it as an option.
+
+## Settings and test aids added (02:30-02:45)
+
+- **Stock clocks by default** (`host-switch/main.cpp`): MP2-nx shipped `cpu_clock = 1581`, `mem_clock = 1600`; the
+  user's target is 60 fps at stock clocks, so both are 0 (the system's). Also needed for Ryujinx, which stops at the
+  clock service's SetClockRate.
+- **In-run A/B** (`ab_seconds`, `ab_target` in the settings; test aids, never written back): every `ab_seconds` the
+  run switches between half A and half B of the named target and logs the half (`ab: half N A|B target T: fps, frame,
+  game, longest`). `none` is the control (nothing changes between halves). `package/MP-nx_ab.toml`: 30 s halves of
+  `none`. Checked on the PC and in Ryujinx.
+- **A malformed settings file is reported** (both hosts): it used to leave every setting at its default silently (a
+  missing newline in the first A/B file did exactly that).
+- **Package settings** (`package/`): `MP-nx.toml` (shipped), `MP-nx_play.toml` (the same, every diagnostic off: they are
+  only ever on when a file or line asks), `MP-nx_ab.toml`.
 
 ## The task's ReXGlue checks, as they apply here
 

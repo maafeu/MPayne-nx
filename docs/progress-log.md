@@ -20,3 +20,5 @@ Times are the PC's local time (Alberta), 2026-11-25.
 | 01:45 | PC: 60 fps cap; the audio meter shows sound throughout (RMS ~0.015, no silent blocks in play). |
 | 01:50-02:15 | New Game stopped at Part 1's first load: `_except_handler3` missing as a function (fixed), then `S_LoaderException_InvalidFile`: the game's file-access replay served another sound's bytes. Replay not started (`MpStartReplay`): **New Game -> graphic novel -> the prologue level plays on the PC at 60 fps**. |
 | 02:18 | Switch NRO rebuilt with the fix. |
+| 02:20-02:40 | Ryujinx: New Game -> `startup_level` -> Part 1's prologue on the Switch build too (runs 7-8); the in-run A/B (`ab_seconds`, `ab_target = none`) added and checked on both builds; settings parse errors now logged; installer page (`installer/`), test sheet, package settings, package script; first package 0.1.0 (`out/package`). |
+| 02:43 | Z: starts empty at each boot (the XBE's init flag 2), checked on the PC. |
