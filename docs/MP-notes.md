@@ -233,6 +233,14 @@ on the PC and 15-18 ms on this console at 1020 MHz, about five times; by that ra
 frame of its 16.7, and the level-start frame could be a hitch of 100 ms or more. An estimate from a proxy: the console
 decides (TESTING.md says where to look).
 
+## The PC log lost its end (fixed 04:15)
+
+The log is buffered (64 KB, `core/log.cpp`, MP2-nx's choice: flushing every line cost the console frames); warnings and
+errors flush at once and the Switch host's 5 s heartbeat flushes the rest. The PC host's heartbeat did not, so a PC run
+stopped from outside (every scripted test run ends with a kill) lost up to 64 KB of its end: the 10-minute soak's log
+stopped about 100 s early, and the first level sweep's Nightmare run kept nothing after its load. `host-pc/main.cpp`
+flushes with the heartbeat now. The Switch build was never affected.
+
 ## The task's ReXGlue checks, as they apply here
 
 - **CG-13 (float flush mode)**: the ReXGlue Switch build runs Xenon float code in the host's flush-to-zero mode. This
