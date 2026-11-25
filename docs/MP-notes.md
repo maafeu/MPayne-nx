@@ -231,7 +231,8 @@ No errors in any log; 60 fps in every window of play on both. Each part has one 
 after the level starts (first use of its sounds and textures). For the console: MP2-nx's heaviest level took 3.5 ms
 on the PC and 15-18 ms on this console at 1020 MHz, about five times; by that ratio Max Payne needs roughly 8-12 ms a
 frame of its 16.7, and the level-start frame could be a hitch of 100 ms or more. An estimate from a proxy: the console
-decides (TESTING.md says where to look).
+decides (TESTING.md says where to look). **The level sweep below has the whole picture**: these windows were measured
+from the load line, and most of them missed each chapter's longest frame (up to 626 ms on the PC).
 
 ## The PC log lost its end (fixed 04:15)
 
@@ -240,6 +241,69 @@ errors flush at once and the Switch host's 5 s heartbeat flushes the rest. The P
 stopped from outside (every scripted test run ends with a kill) lost up to 64 KB of its end: the 10-minute soak's log
 stopped about 100 s early, and the first level sweep's Nightmare run kept nothing after its load. `host-pc/main.cpp`
 flushes with the heartbeat now. The Switch build was never affected.
+
+## Every level on the PC: the level sweep (04:20-06:05)
+
+`tools/sweep_levels.ps1` loads every level of every part through Preview Levels, one PC run each with the same short
+script (wait for the load, press A through the opening, walk, fire, take a shot), and `tools/sweep_play.py` splits each
+run's frame times into the level's start and the play after it. 67 entries over the six parts (Intro 2, Ia 14, Ib 12,
+II 14, IIIa 14, IIIb 11; the Intro's two load the same level):
+
+- **Every level loads and plays**: alive at the end, no errors and no warnings in any of the 67 logs. A contact sheet of
+  the last shots shows each level's scene drawn as expected; a few end on the death screen (no God Mode in the walk),
+  one on a graphic novel panel.
+- **Steady play** (the 300-frame windows after the start): the game's own code at most 6.1 ms a frame over a window
+  (Part Ib's `p1_l4-1`, the snowy street; most levels 1-4 ms). Every window holds 60 fps, but five levels have one
+  longer frame: 189 ms in `p2_l4-3`, in a window with an A press and the PC harness's screenshot (not looked into
+  further), and 41-62 ms in four others.
+- **Level start**: each level has one long frame in its first seconds, median 151 ms, 49 of 67 over 100 ms, at most
+  626 ms (`p3_l3-1`), 300-610 ms in seven levels. There are two kinds:
+  - The level's first frames, once the 3D scene starts for good. A level can open in 3D, go back to 2D for the graphic
+    novel's panels and start at the last Reset with a depth buffer.
+  - The longest ones: a frame just before the chapter's autosave. The save starts with the time zone query that dates
+    it, then writes `T:\LastSave.txt` and `U:\<save>\SaveMeta.xbx`, `SaveImage.xbx` and `SaveData.Mps` (254 KB).
+- **Not the disk**: no file transfer took over 8 ms anywhere (the kernel logs slower ones).
+- **Profiled** (the PC profiler below, every thread sampled), `p3_l3-1`:
+  - The long frame is 737 ms of the game thread busy in the game's own code: 163 samples, none waiting, none in the
+    runtime's or the layers' code.
+  - It runs under the game's frame routine (0x19CB0, from the main loop) across many of the game's subsystems
+    (0x286310, 0x95F90, 0x15F690, 0x176080, 0x1B3C70 ...).
+  - It ends 0.4 s before the save's time zone query, and the save's file code (0x42000-0x44000) is not in it.
+  - The game's frame timer (0x17A30) caps a step at 0.1 s and averages the last frames, so this is not a catch-up of
+    lost time.
+
+  What the game computes there was not found. It is the game's own work, the same on any host, so the console will show
+  it longer: by MP2-nx's PC-to-console ratio (about 5×), up to about 3 s once per chapter start and 0.5-1 s typically.
+  A console profile (TESTING.md) is how to see it there. Removing it would change the game's behaviour: a decision.
+
+## A profiler for the PC test build (06:30)
+
+How it works:
+
+- `MP_PC_PROF=1` (`host-pc/prof.cpp`). Every millisecond, each of the process's threads that ran over a quarter of the
+  last one is paused, its stack walked with the unwind data (seven exe frames kept) and resumed.
+- `MP_PC_PROF_ALL=1` samples every thread, to see where one waits.
+- Records go to `logs/mp_NNN.prof` beside the log.
+- `tools/pcprof_report.py logs/mp_NNN.log --from S --to S [--guest] [--timeline]` names the frames from the run's PDB:
+  recompiled functions are `sub_<Xbox address>`.
+- The PDB names only public symbols, so a sample in a file's static function shows under the public function before it
+  (`gpu::CreateThreadedBackend` is the D3D layer's hand-off code, `kernel::InitKernelData` the kernel's exports).
+- It shows what a stretch is made of. The PC's costs are not the console's.
+
+Steady play in `p1_l4-1` (the sweep's heaviest window, 32 s): of the game thread's working samples, the runtime and the
+layers are a few percent:
+
+| Where | Share |
+| --- | --- |
+| The D3D layer's hand-off to the render thread | about 2.6 % |
+| The PC harness's command file, polled under `input::Poll` (not in the Switch build) | about 3 % |
+| Indirect-call lookup (`x86_icall`) | 1.5 % |
+| `mem::Query`, reached every frame through GlobalMemoryStatus and MmQueryStatistics | under 0.1 % |
+
+The rest is the game's own recompiled code, spread over many functions (none over 3.5 % self). No host function is
+worth hand work, and the recompiled code's cost depends on how it is compiled. The Switch build already compiles it at
+-O2, tuned for the A57 by devkitPro's toolchain. The two levers left are LTO and PGO (`PORT_LTO`, `PORT_PGO`, from
+MP2-nx), which wait for the user's word. Hand-written functions wait for a console profile.
 
 ## The task's ReXGlue checks, as they apply here
 
@@ -297,5 +361,10 @@ nothing else (0x2B358E, 0x2B60B7), so the layer's reading of other values never 
 
 ## Open problems
 
-- None known in what was tried. Not tried: a whole playthrough (the parts were reached through New Game and the game's
-  developer mode), and the console.
+- No failures in what was tried (every level of every part loads and plays on the PC; one level of each part in
+  Ryujinx).
+- **One long frame at each level's start**: the game's own work just before the chapter's autosave, or its first
+  frames. Up to 626 ms on the PC; the console will show it longer. Not changed: it is the game's own work, and a console
+  measurement should decide whether anything is done about it.
+- Not tried: a whole playthrough (the levels were reached through New Game and the game's developer mode), and the
+  console.

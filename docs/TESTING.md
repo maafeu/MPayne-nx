@@ -34,18 +34,22 @@ The game has a developer menu of its own: put an empty file named `EnableDevelop
 `sdmc:/switch/MP-nx/hdd/E/TDATA/54540003/` (the port's save folder) and the main menu gains a `[developer]` entry
 first: God Mode, Get Bullet Time, Get All Weapons, Display FPS, and **Preview Levels** (every level of Intro, Parts
 Ia, Ib, II, IIIa, IIIb). Rename the file (for example to `EnableDeveloperMode.txt.off`) to hide the entry again.
-Checked through it on the PC and in Ryujinx: Parts Ib, II, IIIa and IIIb load and play (Part I through New Game).
+Checked through it: on the PC every level of every part (67 entries) loads and plays; in Ryujinx one level each of
+Parts Ib, II, IIIa and IIIb (Part I through New Game).
 
 ## Where to look first for frame rate
 
-On the PC the game's own code takes 1.6-2.3 ms a frame in play in every part tried (the prologue, Ib, II, IIIb). MP2-nx
-on this console at 1020 MHz took about five times its PC time, so Max Payne should need roughly 8-12 ms of its 16.7:
-an estimate only. Two things to watch:
-- **The firefights** (Part II's Hotel: up to eight shots sounding at once; the prologue's alley): the `d3d: Swap`
-  lines' fps and `game` there.
-- **The first seconds of a level**: on the PC a frame of 17-28 ms just after a level starts (sounds and textures met
-  for the first time). Five times that would be a visible hitch on the console; the `longest` figures of the first
-  `d3d: Swap` lines after a load show it.
+On the PC the game's own code takes 1-4 ms a frame in play in most levels and at most 6.1 ms (Part Ib's snowy street,
+`p1_l4-1`). MP2-nx on this console at 1020 MHz took about five times its PC time, so Max Payne should need roughly
+5-20 ms of its 16.7 depending on the level: an estimate only. Three things to watch:
+- **The start of each chapter**: within its first seconds, just before the game's "Auto saving", every level has one
+  long frame of the game's own work: on the PC 151 ms typically and up to 626 ms (Part IIIa's `p3_l3-1`, the
+  developer menu's ninth IIIa entry). On the console expect a freeze of roughly half a second to three seconds there.
+  The `longest` figure of the first `d3d: Swap` lines after a load shows it; a console profile of that moment
+  (below) shows where it goes.
+- **The heaviest levels in play**: Part Ib's `p1_l4-1` and `p1_l4-3`, Part II's `p2_l2b-1` (4.3-6.1 ms a frame on
+  the PC): the `d3d: Swap` lines' fps and `game` there.
+- **The firefights** (Part II's Hotel: up to eight shots sounding at once; the prologue's alley).
 
 ## Frame rate
 
