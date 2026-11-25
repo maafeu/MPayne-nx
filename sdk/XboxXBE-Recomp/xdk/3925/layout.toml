@@ -1,0 +1,38 @@
+# XDK 3911 / 3925 library data layouts the runtime reads or writes (MP-nx, from Max Payne's default.xbe: D3D8 and
+# DSOUND 3925, XAPI and the rest 3911). Each value is proven by the Max Payne code at the address given. The device is
+# a static object (D3D_Device 0x356990, D3D_pDevice 0x359520) and several fields differ from 5849 in kind, not only in
+# offset: the back and front buffers are surfaces embedded in the device, not pointers (see the notes).
+[layout]
+# D3D8 CDevice
+CDevice_Push          = 0x0     # SetRenderState_Simple 0x3498A0 stores the pushed pair at [0x356990] = device + 0
+CDevice_PushThreshold = 0x4     # 0x3498A8 compares the push pointer with [0x356994]; the reserve 0x34C010 with [ecx + 4]
+CDevice_Flags         = 0xC     # DrawVerticesUP 0x354772 and DrawIndexedVertices 0x354930 or 0x800 into it (5849 keeps it at +8)
+CDevice_Time          = 0x1C    # BlockOnTime 0x34BC9F compares its time with it; SetFence 0x34BBEF pushes it
+CDevice_RenderTarget  = 0x40C   # MultiSampleType 0x349855 passes it to SetRenderTarget; GetDepth 0x348345 reads +0x410 beside it
+CDevice_Depth         = 0x410   # GetDepthStencilSurface 0x348345 returns it
+CDevice_PixelShader   = 0x414   # SetPixelShaderConstant 0x34B67A reads the current shader; TextureFactor 0x349B17 tests it
+CDevice_VertexShader  = 0x470   # SetVertexShader 0x34B306 stores the current one, the device init 0x34F47A the FVF object 0x3563A8
+CDevice_BaseVertex    = 0x478   # SetIndices 0x348973 stores BaseVertexIndex
+CDevice_IndexBuffer   = 0x47C   # SetIndices 0x34891A reads the old one, 0x34896C stores the new one
+CDevice_Transforms    = 0x880   # SetTransform 0x347AF1 copies 16 dwords to + (type + 0x22) * 64
+CDevice_Viewport      = 0xB00   # SetViewport 0x34846D to 0x348491 stores X, Y, Width, Height, MinZ, MaxZ
+CDevice_Material      = 0xB18   # SetMaterial 0x347BFB copies 17 dwords there (not a 5849 key; the layer uses it)
+CDevice_Textures      = 0xBA0   # SetTexture 0x34879E reads, 0x3487D3 stores [stage]
+CDevice_BackBuffer    = 0x2150  # GetBackBuffer 0x3480BE: device + 0x2150 + 24 * n, n = 0 back buffer 0 (an embedded surface)
+CDevice_FrontBuffer   = 0x2168  # the same table's entry 1 (-1, the front buffer); Present 0x34789C reads +0x217C beside it
+CDevice_SwapCount     = 0x2B60  # Present 0x34786C increments it; SetGammaRamp 0x3479EB picks the ramp by its low bit
+CDevice_Size          = 0x2B90  # D3DDevice_Release 0x347C3B clears 0xAE4 dwords of the device
+# D3D8 globals
+DirtyFlags_Texture    = 0x408   # SetTexture 0x348802 ors it into the dirty flags (device + 8 = 0x356998)
+TextureState_Stage    = 32      # the deferred texture state store 0x349950: [stage * 32 + type] dwords at 0x356548
+Stream_Size           = 12      # SetStreamSource 0x34AF1B indexes the stream table by n * 12
+Stream_Stride         = 0x0     # SetStreamSource 0x34AF7A stores Stride at 0x3562E8 + n * 12
+Stream_Buffer         = 0x8     # SetStreamSource 0x34AF74 stores the vertex buffer at 0x3562F0 + n * 12
+PixelShader_Definition = 0x8    # CreatePixelShader 0x34B461 stores the definition pointer (the copy at +0xC)
+# DSOUND: the host's stream objects carry the media-object vtable first (what the game's interface pointer reaches)
+CDirectSoundStream_Vtable  = 0x0   # IDirectSound_CreateSoundStream 0x37723F hands out an interface whose vtable is 0x3D1B70
+CDirectSoundStream_Vtable2 = 0x4   # the class vtable 0x3D1B58, kept beside it (nothing reads it on the host)
+# XAPI XPP device type record
+XPP_Current           = 0x0     # XGetDevices 0x3ACC7F returns it
+XPP_Changed           = 0x4     # XGetDevices 0x3ACC81 clears it
+XPP_Previous          = 0x8     # XGetDevices 0x3ACC87 copies Current into it
