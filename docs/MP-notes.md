@@ -89,9 +89,20 @@ and LLVM's `llvm-objdump` (the PC has LLVM 23). Each name in `config/game.toml` 
   SampleAlpha, unused by the game), YuvEnable (the control word), OcclusionCullEnable / StencilCullEnable (0x1D84),
   RopZCmpAlwaysRead, RopZRead, DoNotCullUncompressed. `src/d3d/d3d8.cpp` maps 3911 indices to the renderer's (5849)
   ones (`RsFrom3911`, checked by static_asserts) wherever it reads or writes `D3D__RenderState`.
-- **Texture stage states** keep 5849's numbering (deferred 0x00-0x15 through the fastcall store 0x349950 into
-  0x356548, 32 per stage; BumpEnv 0x16-0x1B, TexCoordIndex 0x1C, BorderColor 0x1D, ColorKeyColor 0x1E: each writes the
-  matching hardware method).
+- **Texture stage states**: 32 per stage at 0x356548, the deferred ones 0x00-0x15 through the fastcall store
+  0x349950. 3911 orders the deferred ones **combiner first**: COLOROP 0, COLORARG0-2 1-3, ALPHAOP 4, ALPHAARG0-2 5-7,
+  RESULTARG 8, TEXTURETRANSFORMFLAGS 9, then ADDRESSU/V/W 10-12, MAG/MIN/MIPFILTER 13-15, MIPMAPLODBIAS 16,
+  MAXMIPLEVEL 17, MAXANISOTROPY 18, COLORKEYOP 19, COLORSIGN 20, ALPHAKILL 21 (5849 has the sampler states first).
+  Found from the first picture: the intro film was white (stage 0's "COLOROP" read 1, DISABLE) and the next screen
+  blocky (its "MAXMIPLEVEL" was an argument). D3D_InitDefaultState proves the order: its byte table 0x355328 holds
+  WRAP for 10-12, POINT for 13-14, TEXTURE for 2 and 6, CURRENT for 3, 7, 8, and it then sets stage 0's state 0 to
+  MODULATE and state 4 to SELECTARG1. BumpEnv 0x16-0x1B, TexCoordIndex 0x1C, BorderColor 0x1D, ColorKeyColor 0x1E are
+  as in 5849 (each writes the matching hardware method). `TssFromGuest` in `src/d3d/d3d8.cpp` maps them.
+- The render state defaults in the same function's table 0x355348 (states 0x39-0x8F) confirm the render state map:
+  FOGEND / FOGDENSITY 1.0 at 0x55 / 0x56, LIGHTING TRUE at 0x5C, LOCALVIEWER and COLORVERTEX TRUE, the material
+  sources COLOR2 / COLOR1 / MATERIAL at 0x60-0x67, POINTSIZE 1.0, POINTSIZE_MAX 64.0 at 0x71, PATCHSEGMENTS 1.0 at
+  0x73; FillMode SOLID 0x77-0x78, StencilFail KEEP 0x7D, FrontFace CW 0x7E, CullMode CCW 0x7F, TextureFactor white,
+  MultiSampleMask all ones, ShadowFunc NEVER 0x87, LineWidth 1.0 0x88, OcclusionCull and StencilCull TRUE.
 - **Nothing may wait for the GPU**: KickOff (0x34BB30) writes PFIFO and spins, BlockOnTime (0x34BC80), SetFence
   (0x34BBE0), KickOffAndWaitForIdle (0x34BF60), BlockOnResource (0x34BF80) and MakeSpace (0x34BD70, reached through
   the reserve helper 0x34C010) are hooked. Every other routine that touches the GPU's registers (through the pointers
@@ -110,6 +121,39 @@ and LLVM's `llvm-objdump` (the PC has LLVM 23). Each name in `config/game.toml` 
 - Resource creation, locking (Lock2DSurface 0x34FF30, the vertex buffer lock 0x354C20), the IDirect3D8 queries
   (0x354280-0x3546D0), XGraphics and the shader assembler stay recompiled.
 
+### DirectSound: streams, not buffers
+
+The first PC run stopped in the game's sound code (0x2B3280) after "buffers" whose size read as an address: the
+function I had taken for DirectSoundCreateBuffer (0x377431) gets a stream description from the game (0x2B29A3:
+flags 0x10 or 0, 3 packets, the format of a WAV media object). So 0x377431 is DirectSoundCreateStream, 0x377263
+IDirectSound_CreateSoundStream (its object's constructor 0x376FDE stores the media-object vtable 0x3D1B70 at +0 and
+0x3D1B64 at +4) and 0x37723F IDirectSound_CreateSoundBuffer. Music and speech come from `data/database/music` WAV
+files through XWaveFile-style media objects (0x377A6D, software, left recompiled) into those streams.
+
+## The PC build
+
+- Build: `ferramentas\build_pc.bat exemplos\mp` (LLVM clang, `build\mp-pc\MP-nx_pc.exe`); run: `tools\run_pc.ps1`
+  (`-Seconds`, `-Shots`, `-Script` with `TRACE` / `SHOT` / button steps; scripts in `tools\scripts`); shots:
+  `tools\shots.py` (PNG and a contact sheet).
+- 2026-11-25 01:20: the intro film (`intro.bik`), the legal screen, the main menu and the attract scenes draw
+  correctly. 01:24: **gameplay** (`tools/scripts/newgame.txt`: the menu's DOWN from the first entry lands on
+  Tutorial, so it is the tutorial level): Max in the snowy alley with the HUD and the tutorial's prompts, 30 fps with
+  the game taking 2.3-2.5 ms a frame (the PC caps at 30 by the base's default).
+
+## The task's ReXGlue checks, as they apply here
+
+- **CG-13 (float flush mode)**: the ReXGlue Switch build runs Xenon float code in the host's flush-to-zero mode. This
+  kit never touches the host's mode: `ldmxcsr` only stores the guest's MXCSR in the context (`codegen_fp.cpp`), the
+  PC and the Switch both run with denormals kept (FPCR.FZ off on the A57, the C runtimes' default on the PC), and
+  Max Payne's code has no `ldmxcsr` at all (its 0x1F80 default: no FTZ / DAZ, like the Xbox's). The x87 code's
+  precision control (`fldcw`, about 40 sites) is followed by the generator. So there is nothing to count: the
+  Switch build computes denormals as the Xbox does.
+- **Calling-convention censuses** (`cc_entry_census.py`, `cc_exit_census.py`): they check ReXGlue's PPC register
+  liveness claims for its machine-optimised copies. XboxXBE-Recomp keeps every x86 register in the context across
+  calls and has no liveness-based copies, so there is no claim to check.
+- **The 3911 signatures**: `xbe_symbols --sign` over this config wrote `xdk/3925/signatures.toml` (127 functions,
+  2 anchors, 12 data); a fresh `xbe_symbols` scan of the XBE with it reproduces every bound address of the config.
+
 ## Open problems
 
-- First PC build in progress (01:01).
+- Audio: not checked yet (the PC run's log shows the streams and buffers made; listening needs a person).

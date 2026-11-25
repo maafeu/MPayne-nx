@@ -1,6 +1,6 @@
-# MP2-nx: one emulator run of the NRO in the user's Ryujinx with this port's own data folder (Ryujinx\MP2, made from
+# MP-nx (from MP2-nx's): one emulator run of the NRO in the user's Ryujinx with this port's own data folder (Ryujinx\MP, made from
 # the SSX port's system folders: bis firmware and system keys, no sdcard). Refuses to start while any Ryujinx runs or
-# when the free commit memory is under -MinCommitGB; stops only the process it started; puts the SD's mp2-nx.toml back
+# when the free commit memory is under -MinCommitGB; stops only the process it started; puts the SD's MP-nx.toml back
 # as it was after the run. Based on katamari-nx's tools/run_ryujinx.ps1.
 #   powershell -File tools/run_ryujinx.ps1 -Seconds 240 -Name emu1 [-Toml <an mp2-nx.toml for this run>]
 param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$MinCommitGB = 8,
@@ -20,15 +20,15 @@ param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$M
 $root = Split-Path -Parent $PSScriptRoot
 $ryuDir = (Resolve-Path $Ryujinx).Path
 $ryu = Join-Path $ryuDir "publish\Ryujinx.exe"
-$data = Join-Path $ryuDir "MP2"
-$sd = Join-Path $data "sdcard\switch\mp2-nx"
-$sdNro = Join-Path $sd "mp2-nx.nro"
+$data = Join-Path $ryuDir "MP"
+$sd = Join-Path $data "sdcard\switch\MP-nx"
+$sdNro = Join-Path $sd "MP-nx.nro"
 $out = Join-Path $root "build\emu_runs\$Name"
 if (Get-Process -Name Ryujinx -ErrorAction SilentlyContinue) { Write-Output "a Ryujinx is running (another port's?): not starting"; exit 2 }
 $os = Get-CimInstance Win32_OperatingSystem
 $freeCommit = $os.FreeVirtualMemory / 1MB
 if ($freeCommit -lt $MinCommitGB) { Write-Output ("free commit memory {0:N1} GB < {1} GB: not starting" -f $freeCommit, $MinCommitGB); exit 3 }
-if (-not $Nro) { $Nro = Join-Path $root "build\mp2\mp2-nx.nro" }
+if (-not $Nro) { $Nro = Join-Path $root "build\mp-dk\MP-nx.nro" }
 if (-not (Test-Path $Nro)) { Write-Output "no NRO at $Nro"; exit 4 }
 New-Item -ItemType Directory -Force $sd | Out-Null
 # the disc files: a junction to the extracted game, not a 4 GB copy
@@ -41,12 +41,12 @@ Copy-Item $Nro $sdNro -Force
 Set-Content -Path (Join-Path $sd "capture") -Value $Capture -NoNewline
 # the game's scripted presses for this run (host-switch/input.cpp reads input_script.txt beside the NRO)
 $sdScript = Join-Path $sd "input_script.txt"
-if ($Script) { Copy-Item $Script $sdScript -Force } elseif (Test-Path $sdScript) { Remove-Item $sdScript }
+# MP-nx: files no run asks for are made inert (a comment, "none"), never deleted`nif ($Script) { Copy-Item $Script $sdScript -Force } elseif (Test-Path $sdScript) { Set-Content -Path $sdScript -Value "# no presses" }
 $sdFlags = Join-Path $sd "gl_flags.txt"
-if ($GlFlags) { Set-Content -Path $sdFlags -Value $GlFlags -NoNewline } elseif (Test-Path $sdFlags) { Remove-Item $sdFlags }
+if ($GlFlags) { Set-Content -Path $sdFlags -Value $GlFlags -NoNewline } elseif (Test-Path $sdFlags) { Set-Content -Path $sdFlags -Value "none" -NoNewline }
 $sdDkFlags = Join-Path $sd "dk_flags.txt"
-if ($DkFlags) { Set-Content -Path $sdDkFlags -Value $DkFlags -NoNewline } elseif (Test-Path $sdDkFlags) { Remove-Item $sdDkFlags }
-$sdToml = Join-Path $sd "mp2-nx.toml"
+if ($DkFlags) { Set-Content -Path $sdDkFlags -Value $DkFlags -NoNewline } elseif (Test-Path $sdDkFlags) { Set-Content -Path $sdDkFlags -Value "none" -NoNewline }
+$sdToml = Join-Path $sd "MP-nx.toml"
 $savedToml = $null
 if (Test-Path $sdToml) { $savedToml = Get-Content $sdToml -Raw }
 if ($Toml) { Copy-Item $Toml $sdToml -Force }
@@ -133,19 +133,19 @@ if (Test-Path $logs) {
 }
 Get-ChildItem $sd -Include "*.png","*.bmp" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $started } |
     Move-Item -Destination $out -Force
-if ($GlFlags -and (Test-Path $sdFlags)) { Remove-Item $sdFlags }
-if ($DkFlags -and (Test-Path $sdDkFlags)) { Remove-Item $sdDkFlags }
+if ($GlFlags -and (Test-Path $sdFlags)) { Set-Content -Path $sdFlags -Value "none" -NoNewline }
+if ($DkFlags -and (Test-Path $sdDkFlags)) { Set-Content -Path $sdDkFlags -Value "none" -NoNewline }
 # the SD's toml as it was before the run
 # (2026-11-22: once the removal failed silently while the stopped emulator still held the file, and every later run
 # then "restored" that run's test settings: so retried, and a failure said out loud)
 for ($try = 0; $try -lt 10; $try++) {
     try {
         if ($null -ne $savedToml) { Set-Content -Path $sdToml -Value $savedToml -NoNewline -ErrorAction Stop }
-        elseif ($Toml -and (Test-Path $sdToml)) { Remove-Item $sdToml -ErrorAction Stop }
+        elseif ($Toml -and (Test-Path $sdToml)) { Move-Item $sdToml "$sdToml.lastrun" -Force -ErrorAction Stop }
         break
     } catch { Start-Sleep -Seconds 1 }
 }
-if ($try -ge 10) { Write-Output "WARNING: the SD's mp2-nx.toml could not be put back as it was" }
+if ($try -ge 10) { Write-Output "WARNING: the SD's MP-nx.toml could not be put back as it was" }
 $rlog = Get-ChildItem (Join-Path $data "Logs") -Filter "*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 if (-not $rlog) { $rlog = Get-ChildItem (Split-Path $ryu) -Recurse -Filter "*.log" -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $started } | Sort-Object LastWriteTime | Select-Object -Last 1 }
 if ($rlog) { Copy-Item $rlog.FullName (Join-Path $out "ryujinx.log") -Force }
