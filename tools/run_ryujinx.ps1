@@ -16,10 +16,13 @@ param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$M
       # seconds between the port's captures (the "capture" file's text; empty: the renderer's 15)
       [string]$Capture = "",
       # the Ryujinx folder beside the port's parent folder (Desktop\Ryujinx next to Desktop\Max Payne 2)
-      [string]$Ryujinx = "$PSScriptRoot\..\..\..\Ryujinx")
+      [string]$Ryujinx = "$PSScriptRoot\..\..\..\Ryujinx",
+      # MP-nx (2026-11-25): another build's exe, relative to that folder (publish-fork\Ryujinx.exe: the banjo-nx fork
+      # built from its own source, with the vertex BGRA fix); the default is the shared publish\Ryujinx.exe
+      [string]$Exe = "publish\Ryujinx.exe")
 $root = Split-Path -Parent $PSScriptRoot
 $ryuDir = (Resolve-Path $Ryujinx).Path
-$ryu = Join-Path $ryuDir "publish\Ryujinx.exe"
+$ryu = Join-Path $ryuDir $Exe
 $data = Join-Path $ryuDir "MP"
 $sd = Join-Path $data "sdcard\switch\MP-nx"
 $sdNro = Join-Path $sd "MP-nx.nro"

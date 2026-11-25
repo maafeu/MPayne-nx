@@ -498,17 +498,28 @@ the settings file; 0 in code), applied at start through `audio::SetLimiter`; wit
   10 s, deepest -4.1 dB, 0 clamped; the settings log shows `audio_limiter = 1` and `stretch_wide = 1`, and the
   renderer's screen capture fills 1280x720 with no bars.
 
-### Ryujinx rebuilt: blocked (a download)
+### Ryujinx rebuilt from the fork's source (17:15-17:30; the user: "download SDK 10.0.301 plus its packages")
 
-This PC has no .NET SDK (only the 8.0 runtime) and no NuGet package cache; the source in `Desktop\Ryujinx` asks for
-SDK 10.0.301 (`global.json`) and its packages. Building it means downloading and installing the SDK and the packages:
-not done without the user's word (no downloads, no system changes).
+First found blocked: no .NET SDK on this PC (only the 8.0 runtime) and no NuGet cache, while the source in
+`Desktop\Ryujinx` asks for SDK 10.0.301 (`global.json`). With the user's word: the SDK as Microsoft's portable zip
+(`dotnet-sdk-10.0.301-win-x64.zip`, 297 MB, from builds.dotnet.microsoft.com; its SHA-512 checked against Microsoft's
+.NET 10 release list), unpacked into `Max Payne\ext\dotnet` (no installer, nothing system-wide); packages restored
+from nuget.org and the fork's LibHac feed into `Max Payne\ext
+uget` (`NUGET_PACKAGES`), telemetry off, the CLI's
+home in `ext\clihome`. Built as the fork's CI publishes (`dotnet publish -c Release -r win-x64 -p:DebugType=embedded
+-p:ExtraDefineConstants=DISABLE_UPDATER src/Ryujinx --self-contained`) into **`Desktop\Ryujinx\publish-fork`**, about
+4 minutes. The shared `publish\Ryujinx.exe` is left as it was (the other ports' runs use it).
 
-Found while checking, and it weakens the conclusion of the section on the hit flash above: that source **does** have
-the vertex BGRA fix (`StateUpdater.UpdateVertexAttribState`, banjo-nx's of 2026-10-20), and `publish\Ryujinx.exe` is
-dated six minutes after the source files (11-14 02:07 against 02:01), with no `bin` or `obj` left in the tree. Either
-the exe came from another tree (it shows the swap, as the fix was meant to remove) or the fix does not reach this NRO's
-attributes. The console decides: a screenshot of the HUD's hourglass in play is enough (pale blue right, pinkish wrong).
+The fork's `BANJO-NX.md` says its test build was `dotnet build ... -o build`, a folder; the shared exe is a 73 MB
+single-file publish, so it was evidently not that build, which fits the swap.
+
+**The vertex colours, same NRO, same level and script (`p2_l1-2`), old exe against the rebuilt one** (runs emu_limiter
+and emu_fork, capture 0006, the HUD's hourglass): old exe mean RGB (122, 115, 106), red over blue by 16, pinkish;
+rebuilt (110, 115, 119), blue over red by 9, the pale blue the PC shows; the health figure loses its warm cast too.
+**The rebuilt Ryujinx honours deko3d's `isBgra`, and the port's colours are right**: the swap was the shared exe's.
+`tools/run_ryujinx.ps1 -Exe publish-fork\Ryujinx.exe` runs it. The newer build migrates the data folder's
+`Config.json` (version 70 to 73); the original is put back after each such run (copies in `out/old/ryujinx_mp_config`),
+so the shared exe still reads it.
 
 ### The console: asleep during the upload (16:55)
 
@@ -538,8 +549,8 @@ that, and PGO needs instrumented console training runs and a new profile after e
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in
   Ryujinx.
-- **Vertex colours are red/blue swapped in the Ryujinx build in use** (the hit flash shows blue there, red on the PC):
-  the emulator ignores deko3d's `isBgra` bit, which the console honours (above). Worth one look on the console.
+- Vertex colours: settled. The shared Ryujinx exe swaps red and blue; the fork rebuilt from its source
+  (`Desktop\Ryujinx\publish-fork`) does not, and shows this NRO's colours as the PC does (above).
 - **One long frame at each level's start**: the game's own work just before the chapter's autosave, or its first
   frames. Up to 626 ms on the PC; the console will show it longer. Not changed: it is the game's own work, and a console
   measurement should decide whether anything is done about it.
