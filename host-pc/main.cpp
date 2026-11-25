@@ -427,6 +427,9 @@ int main(int argc, char** argv) {
         if (std::chrono::steady_clock::now() - alive > std::chrono::seconds(5)) {
             alive = std::chrono::steady_clock::now();
             LOGI("app: alive");
+            // MP-nx: the lines since the last one reach the file, as the Switch host does (the log is buffered,
+            // core/log.cpp): a run stopped from outside (the test scripts) kept up to 64 KB of its end unwritten
+            logx::Flush();
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
