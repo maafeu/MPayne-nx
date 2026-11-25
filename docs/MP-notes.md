@@ -464,6 +464,76 @@ The voice meter's state line shows why: 0 buffers playing, one stream the game p
 stopped feeding, none held by the layer. DirectSound 3911's `Pause` honours 1 and 0 only (0x37CBE2), and Max Payne passes
 nothing else (0x2B358E, 0x2B60B7), so the layer's reading of other values never matters here.
 
+## The user's decisions of the afternoon (2026-11-25 16:42-)
+
+The user: a console run ("go ahead and arrange it"), `stretch_wide` on, the gunfire limiter on, Ryujinx rebuilt, and
+the question whether to turn on PGO and LTO.
+
+### Stretched to the screen (`stretch_wide = 1`, shipped)
+
+On in the three shipped settings files (`MP-nx.toml`, `_play`, `_ab`); the code's default stays 0, the game's own 4:3
+between black bars, so the choice lives in the settings and `stretch_wide = 0` gives the original proportions back.
+No other change: the frame is drawn as before and only shown wider (`src/common/aspect.h`).
+
+### The limiter (`audio_limiter = 1`, shipped)
+
+Before it, heavy gunfire (up to eight 3D gunshots at full level) made the stereo fold clamp about 0.45 % of a 10 s
+window's samples (above: hard clipping). `src/audio/limiter.h`, used by both hosts' `Fold` just before the 16-bit
+clamp: a stereo-linked peak limiter with a 1 ms look-ahead. For each frame the gain it needs to stay under the
+ceiling (0.99, -0.09 dB) is known 48 frames ahead; the gain played is the mean, over 48 frames, of the window's lowest
+need, released back towards 1 with a 60 ms time constant. That mean never rises above the need of the frame it scales,
+so the ceiling holds without clipping, and the gain moves in steps of about 1 % a frame at most. Where nothing reaches
+the ceiling the gain is exactly 1: the samples pass unchanged, 1 ms later. A game option (`audio_limiter`, written to
+the settings file; 0 in code), applied at start through `audio::SetLimiter`; with `audio_meter` (Switch) or
+`MP_AUDIO_METER` (PC) the meter adds a line: `audio: limiter lowered N of M frames, deepest X dB`.
+
+- Synthetic check (a 3 s test signal with a burst of peaks to 2.5): output peak 0.990, no sample changed more than
+  0.6 s away from the burst, largest gain step 0.012 a frame.
+- PC, Part II's `p2_l1-2` firefight, the same script as the run that clamped 4331 samples (log mp_130): **0 samples
+  clamped** in the heaviest 10 s window, 128,291 of its 480,000 frames lowered, deepest -4.5 dB; the next window 57,252
+  frames, -1.3 dB; every quiet window 0 frames lowered. A ceiling of 1.0 was tried first (mp_129): 34 samples landed
+  exactly on the 16-bit limit and the meter counts those as clamped, hence 0.99.
+- Cost: a few operations a frame on the audio thread; the window scan (48 values) only near a peak.
+- Ryujinx, the Switch build (run emu_limiter, the same level and script): 154,022 frames lowered in the heaviest
+  10 s, deepest -4.1 dB, 0 clamped; the settings log shows `audio_limiter = 1` and `stretch_wide = 1`, and the
+  renderer's screen capture fills 1280x720 with no bars.
+
+### Ryujinx rebuilt: blocked (a download)
+
+This PC has no .NET SDK (only the 8.0 runtime) and no NuGet package cache; the source in `Desktop\Ryujinx` asks for
+SDK 10.0.301 (`global.json`) and its packages. Building it means downloading and installing the SDK and the packages:
+not done without the user's word (no downloads, no system changes).
+
+Found while checking, and it weakens the conclusion of the section on the hit flash above: that source **does** have
+the vertex BGRA fix (`StateUpdater.UpdateVertexAttribState`, banjo-nx's of 2026-10-20), and `publish\Ryujinx.exe` is
+dated six minutes after the source files (11-14 02:07 against 02:01), with no `bin` or `obj` left in the tree. Either
+the exe came from another tree (it shows the swap, as the fix was meant to remove) or the fix does not reach this NRO's
+attributes. The console decides: a screenshot of the HUD's hourglass in play is enough (pale blue right, pinkish wrong).
+
+### The console: asleep during the upload (16:55)
+
+No other port session was running (ListAgents: none), so the console was free. It was on the Home menu, the
+full-memory tile (Arkanoid - Eternal Battle) selected, sys-botbase 2.5 answering. `sdmc:/switch/MP-nx` did not exist:
+made (`mkdir`), and the game folder (1,389 files, 1.66 GB) went up through sys-ftpd-light at about 1 MB/s (MP2's
+receiver did 2.4). After four of the large archives the console stopped answering: sys-botbase and the file server
+both timed out from 16:55, through five minutes of retries. The console, handheld and on the Home menu, had had no
+press since about 16:44: the system's auto-sleep, which nothing over the network can undo. A press on the console wakes
+it; the upload then goes on where it stopped (`put-tree` keeps whole files and redoes the cut ones), with a harmless
+press every few minutes so the Home menu does not sleep again.
+
+`tools/switch_remote.py` here is MP2-nx's, plus `mv`: a rename inside the port's folder, refused when the new name is
+taken. The developer menu's file is needed on the card for the level runs and must be switched back off after (as on
+the PC and the emulator's card, by renaming it `.off`); the tool still has no delete.
+
+### PGO and LTO: the advice
+
+MP2-nx measured both on this console with this kit, compiler (GCC 16.1) and renderer: PGO within the noise (12.70 ms
+against 12.50 in chapter 1, 20.35 against 20.60 in level 27), LTO no difference beyond the noise of the scenes. Both are
+kept as build options there and here, neither shipped. A console comparison of two builds is two NROs, not an in-run
+A/B, so a small gain could not be shown anyway. Advice: leave both off; decide after the console's figures. If a level
+falls short of 60, removing work from what a console profile names comes first; LTO is a 3-minute build to try after
+that, and PGO needs instrumented console training runs and a new profile after every change.
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in

@@ -12,7 +12,9 @@ The console decides frame rate; please read the numbers from the port's own log 
 
 The shipped settings ask for no clock (the stock 1020 MHz CPU and the stock memory rate: the target is 60 fps at stock
 clocks), cap at 60 fps with the adaptive cap (30 while frames average over 20 ms, back to 60 when they are quick again),
-vsync on, the deko3d renderer on its own thread.
+vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
+stretched over the whole screen (`stretch_wide = 1`; `0` shows it at 4:3 between black bars, the game's own
+proportions) and a limiter on the sound (`audio_limiter = 1`; `0` lets stacked gunshots clip as before).
 
 ## What to try, in order
 
@@ -24,8 +26,9 @@ vsync on, the deko3d renderer on its own thread.
 4. **Saving**: the game saves by itself at checkpoints ("Auto saving"); the menu's Resume Game / Load then.
 5. **Sound**: music in the menu and the graphic novel, voices, gunshots, footsteps. Positional sounds should move
    between the speakers as Max turns (fixed in 0.1.2: before it, every 3D sound played centred). Worth a listen:
-   heavy gunfire (several shots at once reach full scale; the emulator's output clamps about 0.5 % of the samples of
-   such a stretch); whether it crackles on the console's speakers or TV.
+   heavy gunfire (Part II's hotel: up to eight shots at full level at once). Without the limiter about 0.5 % of such
+   a stretch's samples clipped; with it (0.1.3) none do, and the volume dips by up to about 4.5 dB for a moment
+   instead. Does gunfire sound clean, and does the background (music, voices) duck audibly when shooting starts?
 6. **Vertex colours**: let an enemy hit Max in play and watch the screen. It should flash **red** for a moment, as
    on the PC, and the bullet-time hourglass beside the health figure should be pale blue. In Ryujinx this NRO shows
    both with red and blue exchanged (a blue flash, a pinkish hourglass): the emulator build in use ignores the GPU's
