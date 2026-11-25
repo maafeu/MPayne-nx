@@ -39,6 +39,8 @@ foreach ($f in @('sd\switch\MP-nx\MP-nx.nro', 'sd\switch\MP-nx\MP-nx.toml', 'ana
 
 - NRO ``sd/switch/MP-nx/MP-nx.nro``: SHA-256 $($h['sd\switch\MP-nx\MP-nx.nro'])
 - ELF ``analysis/MP-nx.elf`` (the same build: for ``tools/prof_report.py`` and ``ferramentas/endereco_crash.sh``): SHA-256 $($h['analysis\MP-nx.elf'])
+  (its debug information keeps the build machine's source paths: for your own analysis, not for publishing; the NRO
+  has none)
 - settings ``MP-nx.toml``: SHA-256 $($h['sd\switch\MP-nx\MP-nx.toml'])
 - source: MP-nx commit $commit, ``MP-nx-src-$commit.zip`` (``git archive`` of HEAD; no game files, no generated code:
   recompile from your own ``default.xbe`` with ``ferramentas\recompilar.ps1 exemplos\mp``)
