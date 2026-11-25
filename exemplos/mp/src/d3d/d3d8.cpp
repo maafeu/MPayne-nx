@@ -102,6 +102,21 @@ static_assert(RsFrom3911(0x76) == gpu::kRsFogColor && RsFrom3911(0x7F) == gpu::k
 // the guest D3D__RenderState slot of a renderer index
 uint32_t GuestRs(uint32_t rs) { return kXdk3911 ? RsTo3911(rs) : rs; }
 
+// Texture stage states: 3911 puts the combiner states first (COLOROP 0, COLORARG0-2 1-3, ALPHAOP 4, ALPHAARG0-2 5-7,
+// RESULTARG 8, TEXTURETRANSFORMFLAGS 9) and the sampler states after (ADDRESSU 10 ... ALPHAKILL 21); 5849 the other
+// way round. Proven by D3D_InitDefaultState (0x34EAB0): its byte table 0x355328 gives each state's default (WRAP for
+// 10-12, POINT for 13-14, TEXTURE for 2 and 6, CURRENT for 3, 7 and 8), and it then sets stage 0's state 0 to
+// MODULATE (4) and state 4 to SELECTARG1 (2). 22 and up (bump, coordinate index, border, colour key) are the same.
+constexpr uint32_t kTss3911Deferred = 22;
+constexpr uint32_t kTssFrom3911[kTss3911Deferred] = {
+    gpu::kTssColorOp,   gpu::kTssColorArg0,  gpu::kTssColorArg1,  gpu::kTssColorArg2,  gpu::kTssAlphaOp,
+    gpu::kTssAlphaArg0, gpu::kTssAlphaArg1,  gpu::kTssAlphaArg2,  gpu::kTssResultArg,  gpu::kTssTextureTransformFlags,
+    gpu::kTssAddressU,  gpu::kTssAddressV,   gpu::kTssAddressW,   gpu::kTssMagFilter,  gpu::kTssMinFilter,
+    gpu::kTssMipFilter, gpu::kTssMipLodBias, gpu::kTssMaxMipLevel, gpu::kTssMaxAnisotropy, gpu::kTssColorKeyOp,
+    gpu::kTssColorSign, gpu::kTssAlphaKill};
+// the renderer's index of a guest texture stage state
+constexpr uint32_t TssFromGuest(uint32_t t) { return kXdk3911 && t < kTss3911Deferred ? kTssFrom3911[t] : t; }
+
 // A/B switch: 0 draws on the title's thread, as before
 #ifndef XBE_RENDER_THREAD
 #define XBE_RENDER_THREAD 1
@@ -277,7 +292,7 @@ void SyncDeferred() {
     }
     for (int s = 0; s < 4; s++) {
         uint32_t stage = kTextureState + s * kStageStates * 4;
-        for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][i] = R32(stage + i * 4);
+        for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][TssFromGuest(i)] = R32(stage + i * 4);
     }
 }
 
@@ -1083,7 +1098,7 @@ HLE_STDCALL(D3DDevice_SetTextureStageStateNotInline, 3) {
     uint32_t type = a[1];
     uint32_t v = a[2];
     if (type < gpu::kTssCount) {
-        g_state.tss[stage][type] = v;
+        g_state.tss[stage][TssFromGuest(type)] = v;
         W32(kTextureState + (stage * kStageStates + type) * 4, v);
     }
     return 0;

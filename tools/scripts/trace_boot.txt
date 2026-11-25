@@ -1,0 +1,3 @@
+# trace one frame of the intro film and one of the screen after it
+10 TRACE
+70 TRACE
