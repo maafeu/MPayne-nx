@@ -276,7 +276,7 @@ II 14, IIIa 14, IIIb 11; the Intro's two load the same level):
   it longer: by MP2-nx's PC-to-console ratio (about 5×), up to about 3 s once per chapter start and 0.5-1 s typically.
   A console profile (TESTING.md) is how to see it there. Removing it would change the game's behaviour: a decision.
 
-## A profiler for the PC test build (06:30)
+## A profiler for the PC test build (06:10)
 
 How it works:
 
