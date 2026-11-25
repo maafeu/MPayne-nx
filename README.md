@@ -51,5 +51,8 @@ local copies of glslang, toml++, Dear ImGui, the Vulkan headers, SPIRV-Cross, th
   the **bejeweled3-nx** / **zuma** ports. (Renut's Xenos renderer itself is not used here: this game is an original
   Xbox title, drawn through Direct3D 8.)
 - This repository's own code follows the base's licence (MIT, `LICENSE`, `NOTICE`).
+- **`installer/`**, the web installer page, is a copy of the renut-ultimate base's installer and stays under its
+  licence, **GPL-3.0** (`installer/LICENSE`, its third-party notices in `installer/NOTICES.md`); MP-nx's changes there
+  (`game.json`, `README_MP.md`) are GPL-3.0 too.
 
 Do not distribute the game files, the generated code or a built NRO / exe: they contain the game's recompiled code.
