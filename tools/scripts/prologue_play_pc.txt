@@ -1,0 +1,36 @@
+# PC: New Game (a save present), difficulty, the novel's pages, then walk, look, fire and dodge in the prologue
+6 A
+9 A
+20 DOWN
+21.5 DOWN
+23 A
+26 A
+29 A
+31.5 A
+34 A
+36.5 A
+39 A
+41.5 A
+44 A
+46.5 A
+49 A
+51.5 A
+54 A
+56.5 A
+59 A
+72 LS 120
+75 LSR 40
+77 LS 120
+80 ZR
+81 ZR
+82 ZR
+84 ZL
+85 ZR
+86 ZR
+88 LS 90
+90 LSL 30
+91 LS 120
+94 ZR
+95 ZR
+97 X
+100 LS 200

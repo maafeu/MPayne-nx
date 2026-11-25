@@ -1,0 +1,5 @@
+# skip the films, Resume Game (the first entry with a save), one gameplay shot
+6 A
+9 A
+20 A
+34 SHOT

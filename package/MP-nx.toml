@@ -1,5 +1,5 @@
 # MP-nx shipped settings: stock clocks (cpu_clock / mem_clock 0), 60 fps cap with the adaptive cap, vsync, the deko3d
-# renderer on its own thread, the picture as the game draws it (render_wide 0, oled_screen 1 = off, brightness 5 = the
+# renderer on its own thread, the picture as the game draws it (4:3 over black bars: stretch_wide 0; render_wide 0, oled_screen 1 = off, brightness 5 = the
 # game's own ramp). The port rewrites this file (without comments) when the options change.
 anisotropic_filtering = 0
 audio_output = 0
@@ -25,6 +25,7 @@ render_wide = 0
 right_stick_deadzone = 0
 right_stick_sensitivity = 1.0
 screen_filter = 0
+stretch_wide = 0
 thread_cores = 0
 touch_sensitivity = 1.0
 vsync = true

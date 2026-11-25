@@ -1,0 +1,4 @@
+# skip the films, one shot of the main menu
+6 A
+9 A
+20 SHOT

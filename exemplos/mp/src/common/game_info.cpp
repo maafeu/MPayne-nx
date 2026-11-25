@@ -108,6 +108,7 @@ const app::GameInfo app::kGame = {
                 {"screen_filter", nullptr, &game::Opt().screen_filter},
                 {"brightness", nullptr, &game::Opt().brightness},
                 {"render_wide", nullptr, &game::Opt().render_wide},
+                {"stretch_wide", nullptr, &game::Opt().stretch_wide},
                 {"oled_screen", nullptr, &game::Opt().oled},
                 {"left_stick_deadzone", nullptr, &game::Opt().left_deadzone},
                 {"right_stick_deadzone", nullptr, &game::Opt().right_deadzone},

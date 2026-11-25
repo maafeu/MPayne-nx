@@ -1,0 +1,5 @@
+# Switch / Ryujinx with a save present: skip the films, Resume Game (the first entry) into play
+8 A
+12 A
+16 A
+40 A

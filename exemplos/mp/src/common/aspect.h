@@ -3,11 +3,16 @@
 #include <atomic>
 
 #include "app/app.h"
+#include "common/options.h"
 
 namespace game {
 
-// the output's shape, 4:3 at the narrowest: the frame is shown that wide
+// the shape the frame is shown at (the renderers letterbox or pillarbox it over black)
 inline float Aspect() {
+    // MP-nx: Max Payne draws a 4:3 picture whatever the console reports (the PC build's frames told widescreen and told
+    // 4:3 are identical, menus and play), so it is shown at 4:3: black bars on a wide screen, the game's own
+    // proportions. stretch_wide = 1 fills the screen instead (stretched: a picture change, the player's choice)
+    if (!Opt().stretch_wide) return 4.0f / 3.0f;
     // asked per HUD point: the desktop mode lookup only runs when the resolution setting changes
     static std::atomic<uint64_t> key{~0ull};
     static std::atomic<float> aspect{16.0f / 9.0f};

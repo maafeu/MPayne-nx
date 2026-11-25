@@ -22,6 +22,9 @@ struct Options {
     // MP2-nx, the GL renderer: 1 draws the game's targets at the output's full width as well as its height (MP2's
     // anamorphic 16:9 frame at 1280x720 instead of 960x720 stretched to 1280). Sharper, so a picture change: off
     uint32_t render_wide = 0;
+    // MP-nx: Max Payne draws 4:3 whatever the console reports (checked: the same frames told widescreen or 4:3), so the
+    // frame is shown at 4:3 over black bars; 1 stretches it over a wide screen (a picture change: the player's choice)
+    uint32_t stretch_wide = 0;
     // MP2-nx, a test aid read from the settings file but never written to it: 2..30 makes New Game start in level NN
     // (game\assets.txt's order: 2 04_Warehouse ... 30 21_The_Manor_B_split2) instead of 03_First_Hospital
     // (src/game/test_level.cpp). 0 (or 1) off. test_level_command: the game mode's script command that changes level

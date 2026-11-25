@@ -189,6 +189,20 @@ read whole at the next start. **Decision (02:43)**: as the Xbox does, Z: starts 
 - **Package settings** (`package/`): `MP-nx.toml` (shipped), `MP-nx_play.toml` (the same, every diagnostic off: they are
   only ever on when a file or line asks), `MP-nx_ab.toml`.
 
+## The picture's shape: 4:3 over black bars (02:55)
+
+The kit tells a title its TV is widescreen when the output is 3:2 or wider, and the renderers then show the frame at the
+output's shape — right for MP2, which draws anamorphic 16:9 when told so. **Max Payne ignores it**: on the PC, the
+main menu's frames told widescreen and told 4:3 (`MP_43=1`, a new PC test switch) are byte-identical, and a gameplay
+frame from the same save has the same field of view either way. So the Switch build was stretching a 4:3 picture
+over 16:9 (everything a third too wide). `src/common/aspect.h`: the frame is shown at 4:3 (960x720 in the middle of
+1280x720, black bars), the game's own proportions; **`stretch_wide = 1`** in the settings fills the screen instead (a
+picture change: the user's choice, off by default). Checked in Ryujinx (the renderer's `*_screen.bmp`).
+
+Also seen in that emulator run: "Unable to load saved game" on Resume Game. The save it loaded was written at the very
+second the previous emulator run was stopped by the test script (2:39:40, the end of its 200 s): a save cut short by
+the harness, which the game reports with its own message. Resume Game works on the PC.
+
 ## The task's ReXGlue checks, as they apply here
 
 - **CG-13 (float flush mode)**: the ReXGlue Switch build runs Xenon float code in the host's flush-to-zero mode. This

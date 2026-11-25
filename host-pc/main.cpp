@@ -217,6 +217,10 @@ Mode Desktop() { return ScreenMode(); }
 Mode Output() { return Desktop(); }
 
 bool Widescreen() {
+    // MP-nx test aid: MP_43=1 tells the game the TV is 4:3 whatever the desktop (to see whether a title draws
+    // anamorphic 16:9 when told widescreen)
+    static const bool force43 = std::getenv("MP_43") != nullptr;
+    if (force43) return false;
     Mode m = Output();
     return m.width * 2 >= m.height * 3;  // 3:2 or wider
 }
