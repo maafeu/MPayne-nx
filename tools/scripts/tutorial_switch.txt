@@ -1,12 +1,11 @@
-# Switch / Ryujinx (host-switch/input.cpp: second BUTTONS [frames]): skip the films, then the menu's second entry
-# (Tutorial) into the tutorial level; screenshots come from the renderer's captures
+# Switch / Ryujinx (host-switch/input.cpp: second BUTTONS [frames]): skip the films, then the menu's first live
+# entry (Tutorial) into the tutorial level. In Ryujinx the menu is up at about 35 s and starts its attract loop if idle
 8 A
 12 A
 16 A
-75 DOWN
-78 A
-84 A
-90 A
-100 A
-120 A
-140 A
+38 A
+44 A
+50 A
+60 A
+75 A
+95 A

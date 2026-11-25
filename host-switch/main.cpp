@@ -98,13 +98,16 @@ toml::table Table() {
 // longer on battery). The clocks (2026-11-23, the console survey): 1581 MHz with the memory at 1600 (the docked rate)
 // is the lowest pair measured that holds 60 in every level tested; 1428 or 1581 alone, or 1428 with memory 1600, left
 // the heaviest fights at 57-58.7 fps.
+// MP-nx (2026-11-25, the user's target: 60 fps locked at the stock CPU and memory clocks): no clock is asked for (0,
+// the system's own 1020 MHz CPU and its memory rate); cpu_clock / mem_clock stay settings for a test. Ryujinx also
+// stops at the clock service's SetClockRate (clkrst command 10), so an emulator run needs them at 0 anyway.
 Settings DefaultSettings() {
     Settings s;
     s.render_percent = 100;
     s.fps_cap = 60;
     s.fps_adaptive = 1;
-    s.cpu_clock = 1581;
-    s.mem_clock = 1600;
+    s.cpu_clock = 0;
+    s.mem_clock = 0;
     s.vsync = true;
     return s;
 }
