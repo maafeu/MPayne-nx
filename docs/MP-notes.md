@@ -140,6 +140,37 @@ files through XWaveFile-style media objects (0x377A6D, software, left recompiled
   Tutorial, so it is the tutorial level): Max in the snowy alley with the HUD and the tutorial's prompts, 30 fps with
   the game taking 2.3-2.5 ms a frame (the PC caps at 30 by the base's default).
 
+## The file-access replay (New Game stopped at the first level; fixed 02:15)
+
+**Symptom.** New Game showed the first graphic novel page; the next press (loading Part 1's prologue) ended in
+`KeBugCheck`. The runtime's throw log (now with the type, the object's strings and the guest call chain) showed
+`S_LoaderException_InvalidFile` for `weapons\reload_jackhammer.wav`, re-wrapped up to
+`X_AnimationMessagesException_MessageParsingFailed`, then the game's fatal path.
+
+**Before that**: the first C++ exception had also reached an address with no function: 0x2D29FC, the C runtime's
+`_except_handler3`, pushed as an SEH handler (0x2C89C8) but swallowed by a function the analysis decoded from its
+8-byte "VC20XC00" marker. `config/game.toml` now names it in `[functions]` and marks the marker as data
+(`tools/seh_scan.py` checks every pushed SEH handler: it was the only one).
+
+**Cause.** The sound loader (0x2B7420) read 4 KB through the game's file object and found no `RIFF` header: the bytes
+(`11 32 09 00 ...`, Xbox ADPCM blocks) are not in the loose WAV and are found only in `x_data.ras`. The game has a
+**file-access replay** (0xF3820 / 0xF3890 / 0xF3930): `StartReplay(name)` (0xF3FC0 -> 0xF3E60) opens `D:\<name>` —
+`sharedDB.max` at boot, `part0_level1.max` and so on per level, all inside the archives — and switches to replay mode
+(`[0x513354] = 2`); from then on every file that is not in the archives' index is served from that recording, in the
+recorded order, whatever name is asked for (the fake `FILE` 0x50B2F0). A seek optimisation for the DVD: any difference
+in the order or size of the game's requests shifts every later file. Something in the port's run differs from the
+recorded one (not the Z: cache: an empty one gave the same failure), and the first level's loader got another
+sound's bytes.
+
+**Fix** (`src/game/mp.cpp`, `MpStartReplay`): StartReplay does nothing, so replay mode never starts. The files the
+replay would have served are the disc's loose `data\database\sounds` and `music` WAVs (the archive lookup 0xEB170
+returns nothing for them, so the game opens them from the disc, as Max Payne's PC version does); everything else comes
+from the archives as before. Checked on the PC: New Game -> graphic novel -> Part 1's prologue (Max's house, "New
+Jersey, three years ago"), autosave, play at 60 fps; the level loads in about 3 s.
+
+Found on the way: the XBE's init flags are 3 (mount **and format** the utility drive Z:), but the runtime keeps Z: between
+runs. Not the cause here; recorded for the base (a title that relies on an empty cache could misbehave).
+
 ## The task's ReXGlue checks, as they apply here
 
 - **CG-13 (float flush mode)**: the ReXGlue Switch build runs Xenon float code in the host's flush-to-zero mode. This

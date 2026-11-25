@@ -15,3 +15,8 @@ Times are the PC's local time (Alberta), 2026-11-25.
 | 01:20 | Intro film, legal screen, main menu and attract scenes correct on the PC. |
 | 01:24 | **Gameplay on the PC** (the tutorial level through the menu): 30 fps (the PC host's default cap), game 2.4 ms a frame. |
 | 01:25 | Switch build (deko3d, `tools/build_switch.ps1`) started; `Ryujinx\MP` made from the SSX folder's firmware and keys. 3925 signatures signed from the config (a rescan reproduces it). |
+| 01:29 | Switch NRO built. Ryujinx run 1 stopped at the clock service (MP2's shipped 1581 MHz default): the defaults are now the stock clocks (the user's target). |
+| 01:33-01:41 | Ryujinx runs 2-4: films, menus, attract scenes, then the tutorial level in play, the same picture as the PC (deko3d renderer, render thread). |
+| 01:45 | PC: 60 fps cap; the audio meter shows sound throughout (RMS ~0.015, no silent blocks in play). |
+| 01:50-02:15 | New Game stopped at Part 1's first load: `_except_handler3` missing as a function (fixed), then `S_LoaderException_InvalidFile`: the game's file-access replay served another sound's bytes. Replay not started (`MpStartReplay`): **New Game -> graphic novel -> the prologue level plays on the PC at 60 fps**. |
+| 02:18 | Switch NRO rebuilt with the fix. |

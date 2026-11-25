@@ -171,6 +171,8 @@ void Load() {
     s.vsync = t["vsync"].value_or(s.vsync);
     s.aniso = t["anisotropic_filtering"].value_or(s.aniso);
     s.join_ip = t["join_ip"].value_or(s.join_ip);
+    s.ab_seconds = t["ab_seconds"].value_or(s.ab_seconds);  // MP-nx: test aids, never written back
+    s.ab_target = t["ab_target"].value_or(s.ab_target);
     for (const Option& o : kGame.options) {
         if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
         else *o.value = t[o.key].value_or(*o.value);

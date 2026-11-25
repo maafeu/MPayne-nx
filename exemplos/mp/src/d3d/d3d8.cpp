@@ -879,7 +879,46 @@ struct FrameTimes {
     }
 };
 FrameTimes g_times;
+
+// MP-nx: the in-run A/B (app::Settings ab_seconds, ab_target): halves of ab_seconds, A then B then A..., each logged at
+// its end with its frame rate, its average frame and game times and its longest frame. The first half starts at the
+// first presented frame; a frame belongs to the half it ends in
+struct AbHalves {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start{}, last{};
+    uint32_t half = 0, frames = 0;
+    double frame_ms = 0, game_ms = 0, longest = 0;
+    std::atomic<bool> b{false};
+    void Frame(Clock::time_point now, double game) {
+        uint32_t secs = app::Get().ab_seconds;
+        if (!secs) return;
+        if (start == Clock::time_point{}) {
+            start = last = now;
+            LOGI("ab: on, %u s halves of target %s (A first)", secs, app::Get().ab_target.c_str());
+            return;
+        }
+        double ms = std::chrono::duration<double, std::milli>(now - last).count();
+        last = now;
+        frames++;
+        frame_ms += ms;
+        game_ms += game;
+        longest = std::max(longest, ms);
+        double in = std::chrono::duration<double>(now - start).count();
+        if (in < secs) return;
+        LOGI("ab: half %u %c target %s: %.2f fps, frame %.2f ms, game %.2f ms, longest %.1f ms, %u frames", half,
+             b ? 'B' : 'A', app::Get().ab_target.c_str(), frames * 1000.0 / std::max(frame_ms, 1.0),
+             frame_ms / std::max(frames, 1u), game_ms / std::max(frames, 1u), longest, frames);
+        half++;
+        b = !b;
+        start = now;
+        frames = 0;
+        frame_ms = game_ms = longest = 0;
+    }
+};
+AbHalves g_ab;
 }  // namespace
+
+bool app::AbB() { return g_ab.b.load(std::memory_order_relaxed); }
 
 static uint32_t SwapFrame();
 HLE_STDCALL(D3DDevice_Swap, 1) { return SwapFrame(); }
@@ -926,6 +965,7 @@ static uint32_t SwapFrame() {
 #endif
     hle::g_trace = g_trace_frame;  // every hooked call of the traced frame (runtime/xdk/hle.h)
     FrameTimes::Clock::time_point t_swap = FrameTimes::Clock::now();
+    if (g_times.swap_end != FrameTimes::Clock::time_point{}) g_ab.Frame(t_swap, FrameTimes::Ms(g_times.swap_end, t_swap));
     g_times.Frame(t_swap, uint32_t(g_presents));
     // the kept display is shown until the title presents its own
     kernel::SetSavedDataAddress(0);

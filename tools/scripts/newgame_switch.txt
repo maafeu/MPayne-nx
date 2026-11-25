@@ -1,0 +1,14 @@
+# Switch / Ryujinx with a save present (Resume Game first): skip the films, DOWN, DOWN (3 s apart: closer ones
+# merged into one move) to New Game, then the graphic novel's pages into Part 1's prologue
+8 A
+12 A
+16 A
+26 DOWN
+30 DOWN
+34 A
+44 A
+54 A
+64 A
+76 A
+90 A
+110 A

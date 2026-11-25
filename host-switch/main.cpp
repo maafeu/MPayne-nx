@@ -145,6 +145,8 @@ void Load() {
     s.profile = t["profile"].value_or(s.profile);  // test aids: read, never written back (Table leaves them out)
     s.profile_after = t["profile_after"].value_or(s.profile_after);
     s.guest_quantum_ms = t["guest_quantum_ms"].value_or(s.guest_quantum_ms);
+    s.ab_seconds = t["ab_seconds"].value_or(s.ab_seconds);  // MP-nx: test aids, never written back
+    s.ab_target = t["ab_target"].value_or(s.ab_target);
     for (const Option& o : kGame.options) {
         if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
         else *o.value = t[o.key].value_or(*o.value);

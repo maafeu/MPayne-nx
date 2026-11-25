@@ -42,7 +42,15 @@ struct Settings {
     // that used its whole core is taken off it for a moment (host-switch/clocks.cpp), as the Xbox's kernel shares a core
     // between threads of one priority by quantum and Horizon does not; 0 off
     uint32_t guest_quantum_ms = 0;
+    // MP-nx, a test aid read but never written back: an in-run A/B. Every ab_seconds the run switches between half A
+    // and half B of the setting ab_target names, and logs each half's frame rate and times ("ab:" lines in the log).
+    // "none" is the control: both halves the same, so its spread is the console's own noise. 0 off
+    uint32_t ab_seconds = 0;
+    std::string ab_target = "none";
 };
+
+// MP-nx: true in the B half of an in-run A/B (ab_seconds), for the code of the setting ab_target names
+bool AbB();
 
 Settings& Get();
 void Load();
