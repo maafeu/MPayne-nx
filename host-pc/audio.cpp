@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -42,10 +44,35 @@ void Fold(const float* in, int16_t* out, bool mono) {
     }
 }
 
+// MP-nx test aid: MP_AUDIO_METER=1 logs the output's level every 10 s (RMS and peak of each side, the share of
+// silent blocks), so a run with nobody listening still shows whether the game makes sound
+struct Meter {
+    bool on = std::getenv("MP_AUDIO_METER") != nullptr;
+    double sum[2] = {}, peak[2] = {};
+    uint32_t blocks = 0, silent = 0;
+    void Add(const int16_t* pcm) {
+        if (!on) return;
+        bool any = false;
+        for (uint32_t i = 0; i < kBlock * 2; i++) {
+            double v = pcm[i] / 32768.0;
+            sum[i & 1] += v * v;
+            peak[i & 1] = std::max(peak[i & 1], v < 0 ? -v : v);
+            any |= pcm[i] != 0;
+        }
+        silent += !any;
+        if (++blocks < 1000) return;
+        double n = double(blocks) * kBlock;
+        LOGI("audio: level rms %.4f / %.4f, peak %.3f / %.3f, %u of %u blocks silent", std::sqrt(sum[0] / n),
+             std::sqrt(sum[1] / n), peak[0], peak[1], silent, blocks);
+        *this = Meter{};
+    }
+};
+
 void Run(std::function<void(float*, uint32_t)> render) {
     std::vector<float> mix(size_t(kBlock) * kChannels);
     std::vector<int16_t> pcm(size_t(kBlock) * 2 * kBuffers);
     int next = 0;
+    Meter meter;
     for (;;) {
         XAUDIO2_VOICE_STATE st{};
         g_voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
@@ -60,6 +87,7 @@ void Run(std::function<void(float*, uint32_t)> render) {
             render(mix.data(), kBlock);
             Fold(mix.data(), out, g_mode == kOutputMono);
         }
+        meter.Add(out);
         XAUDIO2_BUFFER b{};
         b.AudioBytes = kBlock * 2 * sizeof(int16_t);
         b.pAudioData = reinterpret_cast<const BYTE*>(out);

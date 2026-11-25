@@ -40,3 +40,50 @@ bool OledBoost() {
 }
 
 }  // namespace game
+
+// Remedy's file-access replay (MP-nx notes, "The file-access replay"). StartReplay(name), cdecl, 0xF3FC0 (-> 0xF3E60)
+// opens D:\<name> (sharedDB.max at boot, a level's own at each level load; both inside the archives) and sets replay
+// mode ([0x513354] = 2, [0x51334C] = 1): from then on every file the game opens that is not in the archives' index
+// (0xF3820 hands out the fake FILE 0x50B2F0) is served from that recording in the order it was recorded, whatever its
+// name (0xF3890 only reads the next recorded name, 0xF3930 the next bytes). A DVD seek optimisation; any change in the
+// order or size of the game's requests shifts every later file (Max Payne's first level loaded
+// weapons\reload_jackhammer.wav from the middle of another sound). Not started here: the game opens its loose files
+// (data\database\sounds, music) from the disc as its PC build does, and everything else from the archives as before.
+#include "xdk/hle.h"
+void MpStartReplay(X86Context& ctx, uint8_t*) {
+    LOG_FIRST(8, "mp: file-access replay of %s not started (the files are read directly)",
+              kernel::ReadCString(kernel::R32(ctx.esp + 4)).c_str());
+    kernel::Return(ctx, 0, 0);
+}
+X86_FUNC(sub_000F3FC0) { MpStartReplay(ctx, base); }
+
+// Diagnostic ([[hook]] at 0x2B7490 in config/game.toml): the sound loader 0x2B7420 has just read a WAV file's first
+// 4 KB into [ebp - 0x102C] through the game's file object ([ebx + 0xB8]) and checks for "RIFF....WAVEfmt". Logs
+// any header that is not a WAV, with the file object's first fields (MP-nx notes: "The invalid sound file").
+#include "kernel/kernel.h"
+void MpSoundHeader(X86Context& ctx, uint8_t* base) {
+    (void)base;
+    uint32_t buf = ctx.ebp - 0x102C;
+    uint32_t fo = kernel::R32(ctx.ebx + 0xB8), entry = kernel::R32(fo + 0x14);
+    auto dump = [&](const char* what) {
+        char e[16 * 9 + 1] = {};
+        for (int i = 0; i < 16; i++) std::snprintf(e + i * 9, 10, "%08X ", kernel::R32(entry + i * 4));
+        // the entry's bytes at +0x20 (compressed?), +0x21, +0x25 (FILE*), +0x29 as the read path uses them
+        LOGI("mp: %s entry %08X: %s| +20 %02X +21 %08X +25 %08X +29 %02X", what, entry, e, kernel::R32(entry + 0x20) & 0xFF,
+             kernel::R32(entry + 0x21), kernel::R32(entry + 0x25), kernel::R32(entry + 0x29) & 0xFF);
+    };
+    static int ok = 0;
+    if (kernel::R32(buf) == 0x46464952u) {  // "RIFF"
+        if (++ok <= 4 && entry) dump("sound header RIFF,");
+        return;
+    }
+    static int n = 0;
+    if (++n > 8) return;
+    if (entry) dump("sound header BAD,");
+    char hex[3 * 32 + 1] = {};
+    for (int i = 0; i < 32; i++) std::snprintf(hex + i * 3, 4, "%02X ", kernel::R32(buf + i) & 0xFF);
+    uint32_t file = kernel::R32(ctx.ebx + 0xB8);
+    LOGW("mp: sound header not RIFF: %s| file object %08X: %08X %08X %08X %08X %08X %08X", hex, file,
+         kernel::R32(file), kernel::R32(file + 4), kernel::R32(file + 8), kernel::R32(file + 12), kernel::R32(file + 16),
+         kernel::R32(file + 20));
+}

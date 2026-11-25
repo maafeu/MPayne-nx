@@ -21,6 +21,13 @@ namespace fs = std::filesystem;
 
 namespace kernel {
 
+// MP-nx: the first 200 misses, and the first 400 of sound files beyond them (a level's probes of loose folders use up
+// the general count before its sounds load)
+static void LogMissing(const std::string& name) {
+    static std::atomic<uint32_t> all{0}, sounds{0};
+    bool wav = name.size() > 4 && (name.compare(name.size() - 4, 4, ".wav") == 0 || name.compare(name.size() - 4, 4, ".WAV") == 0);
+    if (all++ < 200 || (wav && sounds++ < 400)) LOGI("missing %s", name.c_str());
+}
 namespace {
 
 std::mutex g_links_lock;
@@ -326,7 +333,7 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
 uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t handle_out, uint32_t iosb, uint32_t disposition,
                     uint32_t options) {
     if (!e && (disposition == 1 || disposition == 4)) {  // FILE_OPEN or FILE_OVERWRITE need an existing file
-        LOG_FIRST(200, "missing %s", name.c_str());
+        LogMissing(name);
         IoStatus(iosb, kObjectNameNotFound, 5);
         return kObjectNameNotFound;
     }
@@ -419,7 +426,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
             break;
         case 1:  // open
             if (!exists) {
-                LOG_FIRST(200, "missing %s", name.c_str());
+                LogMissing(name);
                 IoStatus(iosb, kObjectNameNotFound, 5);
                 return kObjectNameNotFound;
             }
@@ -487,7 +494,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     const std::string& host = t.host;
     std::error_code ec;
     if (host.empty() || !fs::exists(host, ec)) {
-        LOG_FIRST(200, "missing %s", name.c_str());
+        LogMissing(name);
         IoStatus(iosb, kObjectNameNotFound, 5);
         return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
     }
@@ -519,6 +526,7 @@ static uint32_t Finish(File& f, uint32_t status, uint32_t n, uint32_t event, uin
     Complete(event, apc, apc_ctx, iosb);
     return status;
 }
+
 
 static uint64_t Offset(File& f, uint32_t off) {
     int64_t o = off ? int64_t(R64(off)) : -1;
@@ -574,6 +582,15 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         if (done < chunk) break;
     }
     if (f->sync_io || !off || int64_t(R64(off)) < 0) f->pos = pos + n;
+    // MP-nx test aid (PC): MP_FILE_TRACE=<part of a path> logs every transfer on matching files
+    static const std::string trace = [] {
+        const char* t = std::getenv("MP_FILE_TRACE");
+        return std::string(t ? t : "");
+    }();
+    if (!trace.empty() && f->xbox.find(trace) != std::string::npos)
+        LOGI("files: %s %s at %llu (%s) %u bytes -> %u, sync %u, event %X apc %X", write ? "write" : "read",
+             f->xbox.c_str(), (unsigned long long)pos, off ? (int64_t(R64(off)) < 0 ? "current" : "given") : "none",
+             len, n, uint32_t(f->sync_io), event, apc);
     if (write && n < len) return Finish(*f, 0xC000007F, n, event, apc, apc_ctx, iosb);  // disk full
     if (!write && len && !n) return Finish(*f, kEndOfFile, 0, event, apc, apc_ctx, iosb);
     return Finish(*f, kSuccess, n, event, apc, apc_ctx, iosb);
@@ -778,7 +795,7 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
     Target t = Resolve(name, R32(a[0]));
     std::error_code ec;
     if (t.disc ? !t.entry : t.host.empty() || !fs::exists(t.host, ec)) {
-        LOG_FIRST(200, "missing %s", name.c_str());
+        LogMissing(name);
         return kObjectNameNotFound;
     }
     if (t.disc) FillNetworkInfo(a[1], *t.entry);

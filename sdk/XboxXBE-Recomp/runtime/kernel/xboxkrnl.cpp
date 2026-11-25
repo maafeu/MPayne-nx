@@ -1041,7 +1041,53 @@ KERNEL_EXPORT(302, RtlRaiseException, 1) {
             if (!c) break;
             text += c < 0x80 ? char(c) : '?';
         }
-        LOG_FIRST(64, "c++ throw: %s", text.c_str());
+        // MP-nx: the thrown type too (ThrowInfo +0xC: catchable types, the first one's TypeDescriptor name at +8) and
+        // who threw: not every title throws strings (Max Payne's text was garbage)
+        std::string type;
+        uint32_t info = R32(rec + 28), types = mem::IsCommitted(info) ? R32(info + 12) : 0;
+        uint32_t first = mem::IsCommitted(types) && R32(types) ? R32(types + 4) : 0;
+        uint32_t desc = mem::IsCommitted(first) ? R32(first + 4) : 0;
+        for (uint32_t p = desc + 8, n = 0; desc && mem::IsCommitted(p) && n < 96; n++, p++) {
+            uint8_t c = *static_cast<const uint8_t*>(HostPtr(p));
+            if (!c) break;
+            type += c >= 0x20 && c < 0x7F ? char(c) : '?';
+        }
+        LOG_FIRST(64, "c++ throw: %s, type %s, object %08X, from %08X", text.c_str(), type.c_str(), R32(rec + 24),
+                  R32(ctx.esp));
+        // and the strings the object (or what it points at) holds: an exception's message or file name
+        static int dumps = 0;
+        if (dumps < 8 && mem::IsCommitted(R32(rec + 24))) {
+            dumps++;
+            auto str = [](uint32_t p) {
+                std::string s;
+                for (uint32_t n = 0; mem::IsCommitted(p + n) && n < 160; n++) {
+                    uint8_t c = *static_cast<const uint8_t*>(HostPtr(p + n));
+                    if (!c) break;
+                    if (c < 0x20 || c >= 0x7F) return std::string();
+                    s += char(c);
+                }
+                return s.size() >= 4 ? s : std::string();
+            };
+            uint32_t obj = R32(rec + 24);
+            std::string chain;
+            for (uint32_t i = 0, n = 0; i < 256 && n < 14; i++) {
+                uint32_t v = R32(ctx.esp + i * 4);
+                if (v >= X86CodeBase && v < X86CodeEnd) {
+                    char b[16];
+                    std::snprintf(b, sizeof(b), " %08X", v);
+                    chain += b;
+                    n++;
+                }
+            }
+            LOGI("c++ throw:   stack%s", chain.c_str());
+            for (uint32_t i = 0; i < 16; i++) {
+                uint32_t v = R32(obj + i * 4);
+                for (uint32_t p : {v, mem::IsCommitted(v) ? R32(v) : 0u}) {
+                    std::string s = mem::IsCommitted(p) ? str(p) : std::string();
+                    if (!s.empty()) LOGI("c++ throw:   object +%02X -> \"%s\"", i * 4, s.c_str());
+                }
+            }
+        }
     }
     uint32_t esp = ctx.esp;
     ctx.esp = (ctx.esp - kContextBytes) & ~15u;
