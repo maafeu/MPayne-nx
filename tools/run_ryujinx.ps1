@@ -41,7 +41,8 @@ Copy-Item $Nro $sdNro -Force
 Set-Content -Path (Join-Path $sd "capture") -Value $Capture -NoNewline
 # the game's scripted presses for this run (host-switch/input.cpp reads input_script.txt beside the NRO)
 $sdScript = Join-Path $sd "input_script.txt"
-# MP-nx: files no run asks for are made inert (a comment, "none"), never deleted`nif ($Script) { Copy-Item $Script $sdScript -Force } elseif (Test-Path $sdScript) { Set-Content -Path $sdScript -Value "# no presses" }
+# MP-nx: files no run asks for are made inert (a comment, "none"), never deleted
+if ($Script) { Copy-Item $Script $sdScript -Force } elseif (Test-Path $sdScript) { Set-Content -Path $sdScript -Value "# no presses" }
 $sdFlags = Join-Path $sd "gl_flags.txt"
 if ($GlFlags) { Set-Content -Path $sdFlags -Value $GlFlags -NoNewline } elseif (Test-Path $sdFlags) { Set-Content -Path $sdFlags -Value "none" -NoNewline }
 $sdDkFlags = Join-Path $sd "dk_flags.txt"
