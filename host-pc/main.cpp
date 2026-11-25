@@ -39,6 +39,10 @@
 #include "image_symbols.h"
 #include "kernel/kernel.h"
 
+namespace pcprof {
+void Start();  // host-pc/prof.cpp
+}
+
 namespace {
 
 HWND g_hwnd = nullptr;
@@ -397,6 +401,7 @@ int main(int argc, char** argv) {
     app::Load();
     if (app::kGame.init) app::kGame.init();
     app::LogSystem();
+    pcprof::Start();  // MP-nx: the PC's sampling profiler, only with MP_PC_PROF=1 (host-pc/prof.cpp)
 
     app::GameFiles game;
     if (!app::FindGame(game)) {
