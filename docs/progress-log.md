@@ -27,4 +27,6 @@ Times are the PC's local time (Alberta), 2026-11-25.
 | 02:55 | Max Payne draws 4:3 whatever the TV: shown at 4:3 over black bars (`stretch_wide` option, off), checked in Ryujinx. |
 | 03:00-03:10 | The game's developer mode (`T:\EnableDeveloperMode.txt`): Preview Levels; Part II and Part IIIb levels load and play on the PC. |
 | 03:05-03:15 | Ten-minute unattended PC soak (boot, intro film, main menu, attract loop): alive at the end, no errors, 60 fps in menus and attract scenes, films at their own 30 fps, longest frame 18 ms outside films. Switch audio meter (`audio_meter = 1`) added and built. |
-| 03:16 | Ryujinx: Part II through developer mode, audio meter on (run emu10). |
+| 03:16 | Ryujinx: Part II through developer mode, audio meter on (run emu10): Part II loads and plays, sound throughout; both sides nearly equal in play. |
+| 03:20-03:40 | The stereo check: XDK 3911 DirectSound takes mix bin masks, the layer read them as pointers, so 3D sounds never went through the HRTF. Fixed (3D voices on bins 6-10); checked on the PC (sides now differ up to 2:1). Meters count clamped samples; `MP_VOICE_METER` added: stacked full-level gunshots clamp 0.45 % of a 10 s window (unchanged, noted). |
+| 03:42 | Switch NRO rebuilt with the sound fix. |

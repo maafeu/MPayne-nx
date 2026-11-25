@@ -412,6 +412,21 @@ struct VoiceMeter {
     void Block(uint32_t n) {
         if ((frames += n) < uint64_t(audio::kRate) * 10) return;
         frames = 0;
+        // every voice the game holds, by state: what a silent stretch is made of
+        uint32_t buffers = 0, playing = 0, streams = 0, paused = 0, waiting = 0, held = 0;
+        for (auto& [obj, v] : g_voices) {
+            if (v.stream) {
+                streams++;
+                paused += v.paused;
+                waiting += !v.paused && v.packets.empty();
+            } else {
+                buffers++;
+                playing += v.playing && !v.paused;
+            }
+            held += v.sync;
+        }
+        LOGI("voices: %u buffers (%u playing), %u streams (%u paused, %u with no packet), %u held for SynchPlayback",
+             buffers, playing, streams, paused, waiting, held);
         for (auto& [obj, s] : seen) {
             if (s.src <= 0) continue;
             LOGI("voices: %08X %s%s %u Hz, source peak %.3f x gain %.3f = %.3f (volume %.1f dB, headroom %.1f dB)", obj,

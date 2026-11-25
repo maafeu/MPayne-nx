@@ -235,7 +235,33 @@ Nobody listens to a test run, so both hosts can log the output's level: `MP_AUDI
 (`host-pc/audio.cpp`), `audio_meter = 1` in the settings on the Switch (`host-switch/audio.cpp`, a test aid read but
 never written back): every 10 s the RMS and peak of each side and the share of silent 10 ms blocks. The Switch's line is
 taken after the 5.1-to-stereo fold, so it is what the speakers get, and its two sides show whether the game's mix is
-stereo (positional sounds pan) or the same on both sides.
+stereo (positional sounds pan) or the same on both sides. Both lines also count the samples the fold clamped.
+`MP_VOICE_METER=1` (the PC) logs every 10 s each voice that played: its source peak, its largest speaker gain, its
+volume and headroom.
+
+## The stereo check: 3D sounds did not pan (fixed 03:40)
+
+The first Switch run with the meter (Part II, run emu10) showed the two sides within 1-6 % of each other through play.
+Cause: **XDK 3911's DirectSound takes a mix bin mask** in `DSBUFFERDESC` / `DSSTREAMDESC` (offset 16 / 20; bit n is
+bin n), where 5849's takes a `DSMIXBINS` pointer. The library (0x375A6A, reached from 0x376801 for buffers and
+0x376BE3 for streams) gives a 3D voice bins 6-10 whatever the mask (0x7C0: the crosstalk pairs, which the HRTF's two
+ears feed, and the I3DL2 send) and a mask of 0 the default of its channel count (table 0x37F408: mono 0x3F, stereo
+0x3, 3: 0x7, 4: 0x33, 5: 0x37, 6: 0x3F). Max Payne zeroes both descriptors (`rep stosd` at 0x2AF671 and 0x2B2995),
+so it always gets the defaults. The layer read the 0 as "no bins" and put every voice on the front pair: the 3D
+voices played dry and centred, never through the ears.
+
+Fix (`sound/mixer.cpp` `SetBinMask`, `MP_DSOUND3911` in `sound/sound.h`): a 3D voice gets bins 6-10 as on the Xbox, so
+the mixer's existing HRTF path places it (the front crosstalk pair on a stereo output, the back pair joins in 5.1;
+bin 10, the I3DL2 send, is dropped, and the game never sets an I3DL2 listener). A 2D voice with mask 0 stays on the front
+pair: its 0x3F default (a mono sound on all six speakers) would come out 2.7 times as loud through the stereo fold
+(`L = FL + 0.707 C + BL`), and how the Xbox's own stereo output treats the centre and back bins is not known here.
+Checked on the PC, same script before and after: off-axis sounds now differ by up to 2:1 between the sides (0.0098 /
+0.0049 RMS) where they were equal.
+
+**Observed, not changed**: firing in Part II's Hotel stacks up to eight 3D gunshot voices at full level (source peaks
+about 1.0, gain up to 1.0, 0 dB headroom, which 3911 also gives 3D voices: 0x376801), and the fold clamps about 0.45 %
+of the samples of that 10 s window (4331 of 960000); the same before the fix. Whether the Xbox clips there too is
+unknown. A limiter would change the sound: the user's decision, not done.
 
 ## Open problems
 
