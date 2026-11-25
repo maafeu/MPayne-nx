@@ -215,6 +215,24 @@ Checked on the PC (the archives each part reads): Part I (`x_level1.ras`, throug
 Hotel (`x_level2.ras`, `p2_l1-2`), Part IIIb's Aesir building (`x_level3.ras`, `p3_l5-3`): each loads (its replay
 skipped), plays at 60 fps with the game at about 2 ms a frame, walking, firing and taking damage drawn as expected.
 
+## Every part on both builds, and the PC's game time (03:50-04:05)
+
+Through developer mode, the same scripts on the PC and in Ryujinx (`tools/scripts/dev_part*.txt`, `*_switch.txt`):
+
+| Part (level) | Switch build, Ryujinx | PC: the game's own code a frame in play |
+| --- | --- | --- |
+| I, prologue (New Game) | plays (runs 7-8) | 2.0-2.1 ms |
+| Ib, Tenement Buildings B-2 (`p1_l3b-2`) | plays, autosave, run emu13 | 1.0-1.1 ms |
+| II, Hotel (`p2_l1-2`) | plays, runs emu10-11 | 1.6-1.9 ms |
+| IIIa, Drug Trip (`p3_l1-2`) | plays, run emu14 (no HUD: the PC has none there either, a dream level) | 1.8-1.9 ms |
+| IIIb, Aesir building (`p3_l5-3`) | plays until Max dies, run emu12 | 2.1-2.3 ms |
+
+No errors in any log; 60 fps in every window of play on both. Each part has one frame of 17-28 ms of game time just
+after the level starts (first use of its sounds and textures). For the console: MP2-nx's heaviest level took 3.5 ms
+on the PC and 15-18 ms on this console at 1020 MHz, about five times; by that ratio Max Payne needs roughly 8-12 ms a
+frame of its 16.7, and the level-start frame could be a hitch of 100 ms or more. An estimate from a proxy: the console
+decides (TESTING.md says where to look).
+
 ## The task's ReXGlue checks, as they apply here
 
 - **CG-13 (float flush mode)**: the ReXGlue Switch build runs Xenon float code in the host's flush-to-zero mode. This
@@ -262,6 +280,12 @@ Checked on the PC, same script before and after: off-axis sounds now differ by u
 about 1.0, gain up to 1.0, 0 dB headroom, which 3911 also gives 3D voices: 0x376801), and the fold clamps about 0.45 %
 of the samples of that 10 s window (4331 of 960000); the same before the fix. Whether the Xbox clips there too is
 unknown. A limiter would change the sound: the user's decision, not done.
+
+**Silence after Max dies is the game's**: in Part IIIb (no God mode) Max is shot and the death camera circles him under
+"Press A to load the last saved game"; the output is silent there on the Switch build (Ryujinx, run emu12) and the PC.
+The voice meter's state line shows why: 0 buffers playing, one stream the game paused itself (`Pause(1)`) and one it
+stopped feeding, none held by the layer. DirectSound 3911's `Pause` honours 1 and 0 only (0x37CBE2), and Max Payne passes
+nothing else (0x2B358E, 0x2B60B7), so the layer's reading of other values never matters here.
 
 ## Open problems
 

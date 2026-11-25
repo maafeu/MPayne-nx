@@ -22,8 +22,30 @@ vsync on, the deko3d renderer on its own thread.
 3. **New Game**: the graphic novel's pages (A turns them; the narration plays), then Part 1's prologue (Max's house,
    "New Jersey, three years ago"). Walk through it to the next scene.
 4. **Saving**: the game saves by itself at checkpoints ("Auto saving"); the menu's Resume Game / Load then.
-5. **Sound**: music in the menu and the graphic novel, voices, gunshots, footsteps.
+5. **Sound**: music in the menu and the graphic novel, voices, gunshots, footsteps. Positional sounds should move
+   between the speakers as Max turns (fixed in 0.1.2: before it, every 3D sound played centred). Worth a listen:
+   heavy gunfire (several shots at once reach full scale; the emulator's output clamps about 0.5 % of the samples of
+   such a stretch); whether it crackles on the console's speakers or TV.
 6. Close with HOME, then X. Send `logs/` (the newest `mp_NNN.log` and `stderr.log`).
+
+## Reaching the later parts quickly (optional)
+
+The game has a developer menu of its own: put an empty file named `EnableDeveloperMode.txt` in
+`sdmc:/switch/MP-nx/hdd/E/TDATA/54540003/` (the port's save folder) and the main menu gains a `[developer]` entry
+first: God Mode, Get Bullet Time, Get All Weapons, Display FPS, and **Preview Levels** (every level of Intro, Parts
+Ia, Ib, II, IIIa, IIIb). Rename the file (for example to `EnableDeveloperMode.txt.off`) to hide the entry again.
+Checked through it on the PC and in Ryujinx: Parts Ib, II, IIIa and IIIb load and play (Part I through New Game).
+
+## Where to look first for frame rate
+
+On the PC the game's own code takes 1.6-2.3 ms a frame in play in every part tried (the prologue, Ib, II, IIIb). MP2-nx
+on this console at 1020 MHz took about five times its PC time, so Max Payne should need roughly 8-12 ms of its 16.7:
+an estimate only. Two things to watch:
+- **The firefights** (Part II's Hotel: up to eight shots sounding at once; the prologue's alley): the `d3d: Swap`
+  lines' fps and `game` there.
+- **The first seconds of a level**: on the PC a frame of 17-28 ms just after a level starts (sounds and textures met
+  for the first time). Five times that would be a visible hitch on the console; the `longest` figures of the first
+  `d3d: Swap` lines after a load show it.
 
 ## Frame rate
 

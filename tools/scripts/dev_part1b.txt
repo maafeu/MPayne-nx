@@ -1,0 +1,33 @@
+# developer mode: Preview Levels, part 2, level 1
+6 A
+9 A
+18 A
+20.5 DOWN
+22 DOWN
+23.5 DOWN
+25 DOWN
+26.5 DOWN
+28 DOWN
+29.5 DOWN
+31 A
+33.5 DOWN
+35 DOWN
+36.5 A
+39 SHOT
+39 DOWN
+40.5 A
+46.5 A
+49 A
+51.5 A
+54 A
+56.5 A
+59 A
+61.5 A
+64 A
+66.5 SHOT
+68.5 LS 120
+71.5 ZR
+72.5 ZR
+73.5 LSR 40
+75.5 LS 120
+78.5 SHOT
