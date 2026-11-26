@@ -734,6 +734,33 @@ Estimate for stock clocks meanwhile (the title's thread scaled by the CPU clock,
 about 32 ms a frame, about 31 fps free, a steady 30 with the adaptive cap; by the PC's per-level figures about half the
 levels at 60. Part Ib's street well under 30.
 
+### The heaviest levels at 1581 / 1600 on the console (00:13-01:10; the user: "Yes, measure them")
+
+Package 0.1.6's NRO, Horizon-OC's 1581 MHz CPU and 1600 memory, the shipped settings with the cap off and the
+do-nothing control's halves; each level a launch of its own through the developer menu, the menus driven over
+sys-botbase with a screenshot checked at each step (the scripted presses had gone astray twice: **the main menu starts
+an attract film after about 14 s without a press**, here at 109 s, so a script's first press at 110-130 s lands in the
+film). Each level measured from about 40 s after it was chosen, standing at its start.
+
+| Level | What was on screen | fps free | ms a frame | Draws a frame |
+| --- | --- | --- | --- | --- |
+| `p2_l2b-2` (Docks B-2, run N1) | play | 47.7 | 20.9 | 202 |
+| `p2_l2b-1` (Docks B-1) | play | 50.2 | 19.9 | 92 |
+| `p1_l4-3` (Rooftops and Alleys-3) | play | 56.4 | 17.7 | 151 |
+| `p3_l3-1` (Military Bunker-1) | a cutscene at 40 s, then play | 60.0 (one 1.8 s frame at the start) | 16.7 | 58 |
+| `p1_l4-1` (Rooftops and Alleys-1) | the chapter's graphic novel page | (46.6, not play) | | 130 |
+| `p1_l3-1` (Tenements A-1) | the chapter's graphic novel page | (not play) | | 121 |
+
+**60 locked at 1581 / 1600: not yet in the heaviest play.** Docks B-2 needs about 20 % less work a frame, Docks B-1
+about 17 %, Rooftops-3 about 6 %; the Bunker holds 60. With the CPU at 1785 MHz (the official boost rate; Horizon-OC's
+profile would have to say so) the title's thread would take about 11 % less: Rooftops-3 at 60, Docks B-1 about 56,
+Docks B-2 about 54 (estimates from the clock ratio).
+
+**A graphic novel page left open slows down on the console:** on `p1_l3-1`'s page the title's thread went 19.4, 23.7,
+28.1, 33.7, 40.2, 48.2, 57.6 ms a frame over about 70 s (10 s lines), the GPU steady at 4.17 ms and the draws steady
+(121 a frame): some work on the game's side grows the longer a page is shown (52 fps down to 17). Not looked into yet:
+the PC check (the same page left open) gave nothing, the PC window being in the background (the PC host pauses there).
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in
