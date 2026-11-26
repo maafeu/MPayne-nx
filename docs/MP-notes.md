@@ -700,6 +700,27 @@ inlining 21.63, plus the natives 20.94: **-10.8 %, 42.6 to 47.7 fps free.** At s
 1.9 times too slow for 60 there. The remaining cost is spread thin across the game's code; the next routines down the
 profile each hold 1-3 %.
 
+### The 16-bit float conversions, and a try at stock clocks (22:20-23:10)
+
+Next down the profile: 0xE3390 (a 16-bit float at [ecx] pushed on the x87 stack as a float: zero, denormals, exponent
+31) and 0xE3300 (a float stored as a 16-bit float, the mantissa rounded by adding 0x1000), 2.8 % and 1.4 % of the
+title's thread. Natives in `native_math.cpp`, each x86 path with the registers and stack slots it leaves. PC shadow
+check: Docks B-2 54 / 35 million calls, Part Ib's `p1_l4-1` 305 / 124 million (3 million conversions a second there):
+0 differences. Package 0.1.6 (NRO 2c54c84f).
+
+**Stock clocks could not be measured.** Run S1 (23:02, the shipped settings with the cap off, `cpu_clock = 1020`,
+`mem_clock = 1331`, the native A/B, Docks B-2): the port set the CPU 1581 -> 1020 MHz and the memory 1600 -> 1065 (the
+step the clock service took for 1331), and Horizon-OC put both back within the second, four times in the log; every
+census from 20 s on measured the CPU at 1575-1583 MHz. Horizon-OC's profile for the full-memory tile wins over the
+port's own request, so a stock-clock figure needs that profile changed (the console's configuration, the user's
+decision). The run's halves are not comparable with the earlier runs (about 1.2 ms slower, likely the memory clock
+pulled back and forth), but its in-run A/B still is: all natives 22.09 ms, none 22.77 (-3.0 %, as N1's -3.0 % with the
+six math routines alone): the conversions add little in this scene.
+
+Estimate for stock clocks meanwhile (the title's thread scaled by the CPU clock, from N1's 20.94 ms at 1581): Docks B-2
+about 32 ms a frame, about 31 fps free, a steady 30 with the adaptive cap; by the PC's per-level figures about half the
+levels at 60. Part Ib's street well under 30.
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in
