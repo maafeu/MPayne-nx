@@ -681,6 +681,25 @@ Done:
 - **`x86_icall`'s cache in the context**: `X86Context::icache` (512 entries, zeroed with the context) instead of a
   `thread_local`, which devkitA64 reaches through a call to `__aarch64_read_tp` on every indirect call.
 
+Console, run N1 (22:01, NRO a0a3cbcc: LTO with inlining, the natives, the cache in the context; Docks B-2 through
+Resume Game, 1581 MHz, cap off, **an in-run A/B with `ab_target = "native"`: the same NRO both ways**):
+
+| Halves | Routines | Frame | fps |
+| --- | --- | --- | --- |
+| A (5 halves) | native | 20.92-20.97 ms | 47.69-47.78 |
+| B (5 halves) | the recompiled originals | 21.57-21.59 ms | 46.32-46.35 |
+
+**The natives: 0.64 ms a frame less (-3.0 %), +3.1 % frame rate**, about ten times the halves' spread. No error line,
+`Exit (0)`. The B halves (21.58 ms) against 0.1.4's two runs (21.63): the cache in the context makes no measurable
+difference (0.05 ms, inside the drift between runs); kept, as harmless. Less than the routines' share suggested: of
+their 12 % of the thread, about a quarter went; the rest is the calls into them and their memory traffic, which a
+native body does not remove.
+
+**The day's steps on the console, Docks B-2 at 1581 MHz, the title's thread a frame:** plain 23.47 ms, LTO with
+inlining 21.63, plus the natives 20.94: **-10.8 %, 42.6 to 47.7 fps free.** At stock 1020 MHz that is still roughly
+1.9 times too slow for 60 there. The remaining cost is spread thin across the game's code; the next routines down the
+profile each hold 1-3 %.
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in
