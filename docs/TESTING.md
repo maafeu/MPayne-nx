@@ -18,6 +18,12 @@ proportions) and a limiter on the sound (`audio_limiter = 1`; `0` lets stacked g
 The NRO of 0.1.6 is the link-time-optimised build (LTO with inlining) with native versions of the game's six hottest
 math routines and its 16-bit float conversions: on this console, in Part II's Docks B-2, 20.9 ms of the game's thread a frame against 23.5 for the plain
 build of the morning (47.7 fps free against 42.6). It has an icon in hbmenu (your picture).
+**0.1.7 (a candidate, 2026-11-26: checked on the PC and in Ryujinx, not yet on the console)** adds: the memory fix
+(the port no longer tells the game it has no free memory: the snow and the cars' wheel spray are drawn again, as on the
+Xbox, and the slowdown that grew the longer a level was left standing is gone); native versions of the skinning loop
+(7.9 % of the game's thread in Docks B-2) and of the bounding-sphere loops (2.3 %), each compared with the original on
+the PC with no difference; and the setting `cpu_clock_levels` / `cpu_clock_level_mhz` (empty: nothing changes) for a
+higher CPU rate in listed levels only, which works only once no Horizon-OC profile pins the tile's CPU.
 On this console (2026-11-25) anything started from the full-memory Arkanoid tile runs at 1581 MHz CPU and 1600
 memory whatever the port asks: Horizon-OC holds a profile for that tile's title ID (placed for Max Payne 2). The log's
 first `clock:` line shows the CPU rate a run started at; measure stock clocks only with that profile out of the way.
