@@ -727,6 +727,9 @@ read of that log while the game wrote it; the clocks had been pulled back every 
 minutes. **The read froze the console**: sys-ftpd-light does not survive reading a file the game has open for writing. From now on: stock measured with `cpu_clock` and `mem_clock` both 0 (the system's own rates), and no log
 read during a run.
 
+Why: Horizon-OC's config.ini, read with the user's word (only read, `switch_remote.py hoc-read`), still has the tile's
+section: `handheld_cpu=1581`, `docked_cpu=1581`, `handheld_mem=1600`, and since the user's change `handheld_gpu=460`.
+
 Estimate for stock clocks meanwhile (the title's thread scaled by the CPU clock, from N1's 20.94 ms at 1581): Docks B-2
 about 32 ms a frame, about 31 fps free, a steady 30 with the adaptive cap; by the PC's per-level figures about half the
 levels at 60. Part Ib's street well under 30.

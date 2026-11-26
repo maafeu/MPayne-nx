@@ -32,6 +32,7 @@ commands for tools/console_recv, a receiver that runs in the foreground and serv
   mkdir [PATH]               a folder in the port's folder (or the port's folder itself); one already there is kept
   put-tree LOCAL REMOTE      a PC folder uploaded with its subfolders; a file already on the card at its size is kept
   mv OLD NEW                 MP-nx: a file renamed inside the port's folder; refused if NEW exists (nothing overwritten)
+  hoc-read [LOCAL]           MP-nx: Horizon-OC's /config/horizon-oc/config.ini read (only read; the owner's word, 2026-11-26)
   netload LOCAL.nro          hbmenu's netloader (TCP 28280, after Y in hbmenu): the NRO saved as <port folder>/<its
                              name> under hbmenu's /switch and started. hbmenu does not make folders: with the port's
                              folder missing it reports an error and writes nothing
@@ -638,6 +639,12 @@ def main():
                 print('config.ini now', r.hoc_append(rest[0], int(rest[1])), 'bytes')
         finally:
             r.close()
+    elif cmd == 'hoc-read':
+        # MP-nx (2026-11-26, the console owner's word: "Yes, read it"): Horizon-OC's settings file, read only, through
+        # the file server, to see which profile holds the CPU at 1581 MHz. One fixed path, no argument reaches anything
+        # else, nothing is written on the card; only while no game runs (a read of a file in use froze the console).
+        local = rest[0] if rest else 'hoc_config.ini'
+        print(local, ftp_get_file(host, '/config/horizon-oc/config.ini', local), 'bytes')
     elif cmd in ('album-ls', 'album-get'):
         # sasrt-nx (2026-11-09): the Album, read only (album_path above).
         if cmd == 'album-ls':
