@@ -717,6 +717,10 @@ decision). The run's halves are not comparable with the earlier runs (about 1.2 
 pulled back and forth), but its in-run A/B still is: all natives 22.09 ms, none 22.77 (-3.0 %, as N1's -3.0 % with the
 six math routines alone): the conversions add little in this scene.
 
+Run S2 (23:34, after the user switched the tile's profile off, the same request): the same picture, the CPU at 1581 MHz
+before the port asked anything and reset to 1581 / 1600 within the second; a profile still applies (a global one, or the
+change not saved). Its halves 22.0-22.1 ms (45.3 fps): the memory pulled between 1065 and 1600 costs about 1.1 ms.
+
 Estimate for stock clocks meanwhile (the title's thread scaled by the CPU clock, from N1's 20.94 ms at 1581): Docks B-2
 about 32 ms a frame, about 31 fps free, a steady 30 with the adaptive cap; by the PC's per-level figures about half the
 levels at 60. Part Ib's street well under 30.
