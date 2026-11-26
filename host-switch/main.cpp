@@ -33,10 +33,24 @@ namespace {
 constexpr const char* kDir = "sdmc:/switch/" PORT_NAME;
 
 std::atomic<uint32_t> g_surface_epoch{0};
-AppletOperationMode g_op_mode = AppletOperationMode_Handheld;
+// written by the applet loop (main), read by the title's thread in Pace
+std::atomic<AppletOperationMode> g_op_mode{AppletOperationMode_Handheld};
 
-app::Mode ScreenMode() {
-    return g_op_mode == AppletOperationMode_Console ? app::Mode{1920, 1080} : app::Mode{1280, 720};
+bool Docked() { return g_op_mode.load(std::memory_order_relaxed) == AppletOperationMode_Console; }
+
+app::Mode ScreenMode() { return Docked() ? app::Mode{1920, 1080} : app::Mode{1280, 720}; }
+
+// MP-nx (2026-11-26): the frame cap and the CPU rate for the mode the console is in (fps_cap_handheld / _docked,
+// cpu_clock_handheld / _docked), fps_cap / cpu_clock where the mode's own is 0
+uint32_t ModeFpsCap() {
+    const app::Settings& s = app::Get();
+    const uint32_t own = Docked() ? s.fps_cap_docked : s.fps_cap_handheld;
+    return own ? own : s.fps_cap;
+}
+uint32_t ModeCpuMhz() {
+    const app::Settings& s = app::Get();
+    const uint32_t own = Docked() ? s.cpu_clock_docked : s.cpu_clock_handheld;
+    return own ? own : s.cpu_clock;
 }
 
 }  // namespace
@@ -80,6 +94,10 @@ toml::table Table() {
                   {"thread_cores", int64_t(s.thread_cores)},
                   {"fps_adaptive", int64_t(s.fps_adaptive)},
                   {"fps_adaptive_ms", int64_t(s.fps_adaptive_ms)},
+                  {"fps_cap_handheld", int64_t(s.fps_cap_handheld)},
+                  {"fps_cap_docked", int64_t(s.fps_cap_docked)},
+                  {"cpu_clock_handheld", int64_t(s.cpu_clock_handheld)},
+                  {"cpu_clock_docked", int64_t(s.cpu_clock_docked)},
                   {"render_thread", int64_t(s.render_thread)}};
     for (const Option& o : kGame.options) {
         if (o.flag) t.insert(o.key, *o.flag);
@@ -146,6 +164,10 @@ void Load() {
     s.thread_cores = t["thread_cores"].value_or(s.thread_cores);
     s.fps_adaptive = t["fps_adaptive"].value_or(s.fps_adaptive);
     s.fps_adaptive_ms = t["fps_adaptive_ms"].value_or(s.fps_adaptive_ms);
+    s.fps_cap_handheld = t["fps_cap_handheld"].value_or(s.fps_cap_handheld);
+    s.fps_cap_docked = t["fps_cap_docked"].value_or(s.fps_cap_docked);
+    s.cpu_clock_handheld = t["cpu_clock_handheld"].value_or(s.cpu_clock_handheld);
+    s.cpu_clock_docked = t["cpu_clock_docked"].value_or(s.cpu_clock_docked);
     s.render_thread = t["render_thread"].value_or(s.render_thread);
     s.profile = t["profile"].value_or(s.profile);  // test aids: read, never written back (Table leaves them out)
     s.profile_after = t["profile_after"].value_or(s.profile_after);
@@ -187,7 +209,7 @@ void LogSystem() {
          appletGetAppletType() == AppletType_Application ? "application (full memory)" : "applet",
          (unsigned long long)(total >> 20), (unsigned long long)(used >> 20));
     Mode desk = Desktop();
-    LOGR("Display: %ux%u (%s)", desk.width, desk.height, g_op_mode == AppletOperationMode_Console ? "docked" : "handheld");
+    LOGR("Display: %ux%u (%s)", desk.width, desk.height, Docked() ? "docked" : "handheld");
     LogSettings();
 }
 
@@ -266,7 +288,7 @@ void Pace() {
     static clock::time_point next = clock::now();
     static clock::time_point last_end = clock::now();
     g_last_frame_tick.store(armGetSystemTick(), std::memory_order_relaxed);
-    uint32_t cap = Get().fps_cap;
+    uint32_t cap = ModeFpsCap();  // MP-nx: the mode's own cap, else fps_cap
     auto now = clock::now();
     // MP2-nx: adaptive 60. The frame's work is the title's thread's CPU time since the last Pace; while its average
     // stays over 16 ms (60 cannot be held, vsync would show 40-57 fps with uneven frames) the cap drops to 30, and it
@@ -428,6 +450,7 @@ void Apply(uint32_t cpu_mhz, uint32_t gpu_mhz, uint32_t mem_mhz);  // clocks.cpp
 void Log();
 void StartQuantum(uint32_t ms);
 void LevelCpu(uint32_t mhz);
+void ModeCpu(uint32_t mhz);
 }  // namespace clocks
 namespace app {
 void LevelCpuClock(uint32_t mhz) { clocks::LevelCpu(mhz); }
@@ -465,8 +488,11 @@ int main(int, char**) {
     app::Load();
     if (app::kGame.init) app::kGame.init();
     app::LogSystem();
-    clocks::Apply(app::Get().cpu_clock, app::Get().gpu_clock, app::Get().mem_clock);
+    // MP-nx: the CPU rate of the mode the console starts in (cpu_clock_handheld / _docked, else cpu_clock)
+    clocks::Apply(ModeCpuMhz(), app::Get().gpu_clock, app::Get().mem_clock);
     clocks::Log();
+    LOGI("app: %s: frame cap %u, CPU %u MHz (0: the system's)", Docked() ? "docked" : "handheld", ModeFpsCap(),
+         ModeCpuMhz());
     kernel::g_thread_cores = int(app::Get().thread_cores);
     LOGI("app: guest threads on %s", kernel::g_thread_cores ? "the application's three cores" : "the process's core");
     if (app::Get().profile) prof::Start(app::Get().profile_after);
@@ -507,7 +533,10 @@ int main(int, char**) {
         if (m != g_op_mode) {
             g_op_mode = m;
             g_surface_epoch++;
-            LOGI("app: %s", m == AppletOperationMode_Console ? "docked" : "handheld");
+            // MP-nx: the new mode's frame cap applies at the next frame (Pace); its CPU rate here
+            LOGI("app: %s: frame cap %u, CPU %u MHz (0: the system's)", Docked() ? "docked" : "handheld", ModeFpsCap(),
+                 ModeCpuMhz());
+            clocks::ModeCpu(ModeCpuMhz());
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

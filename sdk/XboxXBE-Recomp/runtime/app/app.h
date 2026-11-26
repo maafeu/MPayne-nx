@@ -25,6 +25,11 @@ struct Settings {
     std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
     // MP2-nx, the Switch: the console's clocks for the run in MHz, 0 the system's (host-switch/clocks.cpp)
     uint32_t cpu_clock = 0, gpu_clock = 0, mem_clock = 0;
+    // MP-nx (2026-11-26, the user's profile "30 locked handheld, 60 locked docked"), the Switch: the frame cap and the
+    // CPU rate in handheld and docked, each 0 for fps_cap / cpu_clock; applied at boot and whenever the console is
+    // docked or taken out (host-switch/main.cpp). A change of MAX FRAME RATE in the options panel clears both caps.
+    uint32_t fps_cap_handheld = 0, fps_cap_docked = 0;
+    uint32_t cpu_clock_handheld = 0, cpu_clock_docked = 0;
     // MP2-nx, the Switch: 1 lets every guest thread run on the application's three cores (kernel/threads.cpp)
     uint32_t thread_cores = 0;
     // MP2-nx, the Switch: with fps_cap 60, 1 locks to 30 while frames take over fps_adaptive_ms on average and goes

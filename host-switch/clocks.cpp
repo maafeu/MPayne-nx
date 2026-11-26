@@ -383,7 +383,10 @@ void TestGpu(uint32_t mhz) {
 // MP-nx (2026-11-26), cpu_clock_levels (src/common/options.h): the CPU at mhz while a listed level is loaded, kept by
 // the keeper as cpu_clock is; 0 goes back to cpu_clock, or without one to the rate the system had (and stops keeping
 // it). The rate read back and measured, for the log.
+uint32_t g_level_mhz = 0;  // the listed level's rate while one is loaded (LevelCpu), else 0
+
 void LevelCpu(uint32_t mhz) {
+    g_level_mhz = mhz;
     if (!Up()) return;
     Clock& c = g_clk[0];
     if (mhz) {
@@ -397,6 +400,18 @@ void LevelCpu(uint32_t mhz) {
     }
     svcSleepThread(20000000ull);  // the regulator's settle
     LOGI("clock: CPU for the level %u MHz asked, measured at %.0f MHz", mhz ? mhz : g_run_cpu_mhz, MeasureMhz());
+}
+
+// MP-nx (2026-11-26), cpu_clock_handheld / cpu_clock_docked: the console docked or taken out; mhz is the new mode's
+// rate (0: the system's). It becomes the run's rate that a level not listed goes back to; while a listed level is
+// loaded its rate stays (the keeper holds it through the system's own change of mode).
+void ModeCpu(uint32_t mhz) {
+    g_run_cpu_mhz = mhz;
+    if (g_level_mhz) {
+        LOGI("clock: the mode's CPU %u MHz waits: the level's %u MHz holds", mhz, g_level_mhz);
+        return;
+    }
+    LevelCpu(0);  // to the run's rate, or the system's (and logged as measured)
 }
 
 // guest_quantum_ms (a test aid, 0 off): the quantum thread above, beside the keeper

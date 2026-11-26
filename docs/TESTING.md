@@ -14,9 +14,15 @@ The console decides frame rate; please read the numbers from the port's own log 
    starts the NRO on the card: a new NRO needs no new forwarder. Starting from **hbmenu while holding R on an
    installed game** works too (title mode: the game needs all the memory), with that game's title ID.
 
-The shipped settings ask for no clock (the stock 1020 MHz CPU and the stock memory rate: the target is 60 fps at stock
-clocks), cap at 60 fps with the adaptive cap (30 while frames average over 20 ms, back to 60 when they are quick again),
-vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
+**The shipped settings are your profile (0.1.8): 30 fps locked in handheld, 60 docked.** In handheld a steady 30
+(`fps_cap_handheld = 30`) at the system's CPU (1020 MHz), except Part II's Docks B-1 and B-2, which take 33-35 ms a
+frame at that rate and get 1785 MHz while they are loaded (`cpu_clock_levels`, `cpu_clock_level_mhz`; 1785 is the
+highest rate Nintendo's firmware uses). Docked: 60 (`fps_cap_docked = 60`) with the CPU at 1785 MHz
+(`cpu_clock_docked`); a scene that still cannot hold 60 drops to a steady 30 at once (`fps_adaptive_ms = 16`) and
+comes back to 60 when it can. Docking or undocking switches both while the game runs (the log's `app: docked: frame
+cap 60, CPU 1785 MHz` line). `configs/MP-nx_stock.toml` is the earlier shipped settings: no clock asked in either mode,
+60 with the adaptive cap. An emulator stops at the clock requests: there, set `cpu_clock_docked = 0` and
+`cpu_clock_levels = ''`. Vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
 stretched over the whole screen (`stretch_wide = 1`; `0` shows it at 4:3 between black bars, the game's own
 proportions) and a limiter on the sound (`audio_limiter = 1`; `0` lets stacked gunshots clip as before).
 The NRO of 0.1.6 is the link-time-optimised build (LTO with inlining) with native versions of the game's six hottest

@@ -415,6 +415,8 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
             return true;
         case kMaxFps: {
             uint32_t cap = kFpsCaps[StepTable(kFpsCaps, s.fps_cap, step)];
+            // MP-nx (2026-11-26): a cap chosen here holds in both modes: the handheld and docked ones step aside
+            if (step) s.fps_cap_handheld = s.fps_cap_docked = 0;
             if (cap == kFpsCapRefresh) std::snprintf(text, sizeof(text), "REFRESH RATE");
             else if (cap) std::snprintf(text, sizeof(text), "%u", cap);
             else std::snprintf(text, sizeof(text), "UNLIMITED (DEFAULT)");

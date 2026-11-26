@@ -1,17 +1,28 @@
-# MP-nx shipped settings: stock clocks (cpu_clock / mem_clock 0), 60 fps cap with the adaptive cap, vsync, the deko3d
-# renderer on its own thread. The user's choices (2026-11-25): the 4:3 picture stretched over the whole screen
-# (stretch_wide 1; 0 is the game's own 4:3 over black bars) and the peak limiter on the sound (audio_limiter 1;
-# 0 clamps stacked gunshots as they come). Otherwise the picture as the game draws it (render_wide 0, oled_screen
-# 1 = off, brightness 5 = the game's own ramp). The port rewrites this file (without comments) when the options change.
+# MP-nx shipped settings, the user's profile (2026-11-26): 30 fps locked in handheld, 60 docked.
+# Handheld: a steady 30 (fps_cap_handheld 30: vsync shows each frame for two refreshes) at the system's CPU (1020 MHz),
+# except in Part II's Docks B-1 and B-2, which take 33-35 ms a frame there and are raised to 1785 MHz (cpu_clock_levels;
+# 1785 is the highest rate Nintendo's firmware uses). Docked: 60 (fps_cap_docked 60) with the CPU at 1785 MHz
+# (cpu_clock_docked); a scene that still cannot hold 60 drops to a steady 30 at once (fps_adaptive with
+# fps_adaptive_ms 16) instead of showing uneven frames. cpu_clock_docked 0 and an empty cpu_clock_levels leave every
+# clock to the system (configs/MP-nx_stock.toml: those clocks and the earlier 60 with the adaptive cap in both modes).
+# Picture and sound as chosen (2026-11-25): the 4:3 picture stretched over the whole screen (stretch_wide 1; 0 is the
+# game's own 4:3 over black bars) and the peak limiter on the sound (audio_limiter 1). The port rewrites this file
+# (without comments) when the options change; MAX FRAME RATE in the options panel replaces both modes' caps.
 anisotropic_filtering = 0
 audio_limiter = 1
 audio_output = 0
 brightness = 5
 cpu_clock = 0
+cpu_clock_docked = 1785
+cpu_clock_handheld = 0
+cpu_clock_level_mhz = 1785
+cpu_clock_levels = 'p2_l2b-1, p2_l2b-2'
 display_mode = 'borderless'
 fps_adaptive = 1
-fps_adaptive_ms = 20
+fps_adaptive_ms = 16
 fps_cap = 60
+fps_cap_docked = 60
+fps_cap_handheld = 30
 fps_counter = false
 gpu_clock = 0
 height = 0

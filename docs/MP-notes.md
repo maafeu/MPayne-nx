@@ -851,6 +851,33 @@ port asks none, so it opens no clock session and logs none).
 - The card afterwards: 0.1.7's NRO (kept: these runs are its console check), the shipped settings, `input_script.txt`
   with no steps, the developer file `.off` (all read back). `out\package` is 0.1.7 now; 0.1.6 in `out\old`.
 
+### The user's profile: 30 locked in handheld, 60 docked (2026-11-26 16:30-; the user: "Can we create a profile and have it set to 30 locked handheld and 60 locked on docking station?")
+
+The port does both halves itself; no Horizon-OC profile is needed (none covers the forwarder). New settings, each 0
+for the old behaviour: `fps_cap_handheld` / `fps_cap_docked` (the cap in each mode, else `fps_cap`) and
+`cpu_clock_handheld` / `cpu_clock_docked` (the CPU in each mode, else `cpu_clock`). `app::Pace` takes the mode's cap
+every frame; the applet loop, which already saw docking, logs `app: docked: frame cap 60, CPU 1785 MHz` and hands the
+mode's CPU to `clocks::ModeCpu`, which makes it the run's rate (a listed level keeps its own rate until the next
+level). MAX FRAME RATE in the options panel clears both modes' caps, so a cap chosen there holds everywhere.
+
+Decisions (written down, the user's request being "locked"):
+- **Handheld: a steady 30** (vsync every second refresh). At stock the measured levels take 20-35 ms a frame, so 30
+  holds except in Docks B-1 (34.7) and B-2 (33.2, no margin): those two are listed at 1785 MHz (`cpu_clock_levels`),
+  21 ms there. Other levels as heavy would need adding to the list: only four levels are measured at stock.
+- **Docked: 60 with the CPU at 1785 MHz** (the highest rate Nintendo's firmware uses; above it is overclocking, the
+  user's call). At stock the docked CPU is the handheld's 1020 MHz, so 60 would hold in almost no level in play; at
+  1785 the measured scaling (x1.64) gives Tenements A-1 about 12 ms and Rooftops-3 about 16, the Docks about 21.
+- **Docked below 60: a steady 30 at once** (`fps_adaptive_ms = 16` in place of 20): either a steady 60 or a steady 30,
+  never the uneven 45-58 between. The Docks will show 30 docked.
+- The profile is the shipped `MP-nx.toml` (and `MP-nx_play.toml`); `package/MP-nx_stock.toml` keeps the earlier
+  shipped settings (no clocks, 60 with the adaptive cap at 20 ms in both modes). Ryujinx stops at the clock requests, so
+  an emulator run takes the profile without its clocks (`build/MP-nx_emu_profile.toml`).
+
+Checked: the LTO NRO (99629831 after `tools/patch_gcs.py`) in Ryujinx docked (`app: docked: frame cap 60`, the
+boot's loads at 30 then 60.0 fps in the menu) and handheld (`app: handheld: frame cap 30`, 30.0 fps in the menu), no
+error lines, the emulator's Config.json back as it was. Not yet on the console: a handheld run of a listed and an
+unlisted level, and a docked run, which needs the console in its dock.
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in

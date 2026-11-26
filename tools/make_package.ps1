@@ -1,7 +1,8 @@
 # MP-nx: the console package in ..\out\package (outside the repo: it holds the recompiled game, never published).
 #   powershell -ExecutionPolicy Bypass -File tools\make_package.ps1 [-Version 0.1.0] [-Out ..\out\package] [-Build mp-dk-lto]
 # sd\switch\MP-nx\   the NRO and the shipped settings, for the card
-# configs\           MP-nx_play.toml (diagnostics off), MP-nx_ab.toml (in-run A/B, 30 s halves, the control target)
+# configs\           MP-nx_play.toml (diagnostics off), MP-nx_ab.toml (in-run A/B, 30 s halves, the control target),
+#                    MP-nx_stock.toml (the system's clocks in both modes, 60 with the adaptive cap)
 # analysis\          the ELF of this NRO (for console profiles and crash addresses), a source snapshot (git archive of
 #                    HEAD, no game files), README.md with the hashes and the commit
 # installer\         the web installer page with release\manifest.json (the NRO only in a private release: -WithNro)
@@ -30,7 +31,8 @@ $commit = (git -C $root rev-parse --short HEAD).Trim()
 foreach ($d in 'sd\switch\MP-nx', 'configs', 'analysis', 'installer') { New-Item -ItemType Directory -Force (Join-Path $out $d) | Out-Null }
 Copy-Item $nro (Join-Path $out 'sd\switch\MP-nx\MP-nx.nro') -Force
 Copy-Item (Join-Path $root 'package\MP-nx.toml') (Join-Path $out 'sd\switch\MP-nx\MP-nx.toml') -Force
-Copy-Item (Join-Path $root 'package\MP-nx_play.toml'), (Join-Path $root 'package\MP-nx_ab.toml') (Join-Path $out 'configs') -Force
+Copy-Item (Join-Path $root 'package\MP-nx_play.toml'), (Join-Path $root 'package\MP-nx_ab.toml'),
+          (Join-Path $root 'package\MP-nx_stock.toml') (Join-Path $out 'configs') -Force
 Copy-Item (Join-Path $root 'docs\TESTING.md') $out -Force
 Copy-Item $elf (Join-Path $out 'analysis\MP-nx.elf') -Force
 $snap = Join-Path $out "analysis\MP-nx-src-$commit.zip"
