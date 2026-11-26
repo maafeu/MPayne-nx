@@ -814,13 +814,52 @@ decision. MP2's run 3 also once read CPU-only work no faster at a reported 1785,
 whether a rate took. The order that follows: the console survey again with this build at 1581, then at 1785 if the
 user changes the profile, then decide per level.
 
+### Stock clocks on the console, through the forwarder (2026-11-26 14:50-16:00; the user: "Yes, I'll make it")
+
+The user made the Sphaira forwarder (its title ID came out as computed, `051CF0FC0E6CD000`); Horizon-OC's
+`config.ini` (read only) holds the Arkanoid section and nothing else, so nothing sets clocks for the forwarder. Package
+0.1.7's NRO (6bff28dd, read back from the card identical), the shipped settings with the adaptive cap off and the
+A/B's 30 s halves, `input_script.txt` with one empty step (the port turns auto-sleep off for a scripted run), the
+developer menu driven over sys-botbase with a screenshot at each step, the tile read before each A and the title ID
+checked after (`051CF0FC0E6CD000` every launch). Every log: `Display: 1280x720 (handheld)`, **`clock: CPU measured at
+1020 MHz before any change`**, 0 error lines, `Exit (0)`. The memory and GPU rates are the system's handheld ones (the
+port asks none, so it opens no clock session and logs none).
+
+| Run | Level | Setting | ms a frame (steady halves) | fps free |
+| --- | --- | --- | --- | --- |
+| F1 | Docks B-2 (`p2_l2b-2`) | `ab_target = "skin"` | A (natives) 33.15-33.22, B (skin and bounds natives off) 34.92-34.95 | 30.1 / 28.6 |
+| F2 | Docks B-2 | control (`none`) | A 33.18-33.24, B 33.14-33.23 | 30.1 |
+| F3 | Docks B-1 (`p2_l2b-1`) | control | 34.67-34.74 | 28.8 |
+| F4 | Rooftops and Alleys-3 (`p1_l4-3`) | control | 26.73-26.76 | 37.4 |
+| F5 | Tenements A-1 (`p1_l3-1`), 5 min in play | control | 20.23-20.26, no growth | 49.4 |
+| F6 | Docks B-1 | control, `cpu_clock_levels = 'p2_l2b-1'`, 1785 MHz | 21.16-21.26 | 47.2 |
+
+- **The skinning and bounding-sphere natives: -5.0 % in Docks B-2** (1.76 ms of 34.94), against a control spread of
+  0.05 ms in the same session.
+- **The slowdown is gone on the console**: Tenements A-1, where 0.1.6 went 19.4 -> 57.6 ms in 70 s (at 1581), holds
+  20.25 ms for five minutes with the snow drawn.
+- **Stock against 1581**: Docks B-2 without the new natives 34.94 ms here against 20.94 at 1581 (x1.67 for a clock ratio
+  of 1.55: the stock handheld memory rate and the work the memory fix gave back). Docks B-1 is now the heaviest (19.9 ms
+  at 1581 with 0.1.6, 34.7 here).
+- **What 60 locked at stock needs**: the game's thread 2.1 times faster in Docks B-1, 2.0 in B-2, 1.6 in Rooftops-3,
+  1.2 in Tenements A-1. With the shipped adaptive cap (`fps_adaptive_ms = 20`) all four show a steady 30.
+- **The per-level clock works on the console** (F6): at the level's load `clock: CPU 1020 -> 1785 MHz`, measured 1784;
+  the system set it back to 1020 once 0.4 s later and the keeper put it back. 1785 MHz takes Docks B-1 from 34.7 to
+  21.2 ms (x1.64 for 1.75 in clock): 47 fps free, still short of 60 there. It stays off by default (the target is stock).
+- `tools/switch_remote.py` now refuses button names sys-botbase does not know: it presses an unknown name as A ("click
+  LEFT" opened the Home menu's close dialog over the Max Payne tile twice before the series; cancelled each time).
+- The card afterwards: 0.1.7's NRO (kept: these runs are its console check), the shipped settings, `input_script.txt`
+  with no steps, the developer file `.off` (all read back). `out\package` is 0.1.7 now; 0.1.6 in `out\old`.
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in
   Ryujinx.
 - Vertex colours: settled. The shared Ryujinx exe swaps red and blue; the fork rebuilt from its source
   (`Desktop\Ryujinx\publish-fork`) does not, and shows this NRO's colours as the PC does (above).
-- **60 fps at stock clocks is far off** (the console, 2026-11-25): Docks B-2 needs 23.7 ms of the title's thread a
+- **60 fps at stock clocks is far off**, measured (2026-11-26, the forwarder, 1020 MHz): Docks B-1 34.7 ms of the
+  title's thread a frame, Docks B-2 33.2, Rooftops-3 26.8, Tenements A-1 20.3 (above). The earlier figure
+  (2026-11-25): Docks B-2 needs 23.7 ms of the title's thread a
   frame at 1581 MHz (41.6 fps free), and by the PC's figures about two thirds of the levels would miss 60 at 1020 MHz.
   The title's thread is the limit (the GPU 4.3 ms, the render thread 3.0). Levers, in order: LTO (the user's word), the
   recompiler's code for small functions and x87, hand-written natives from the console profile. A stock-clock

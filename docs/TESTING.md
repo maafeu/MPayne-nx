@@ -1,6 +1,6 @@
 # MP-nx on the console: what to test, and how
 
-Nothing in this package has run on a console yet: everything was checked on the PC test build and in Ryujinx.
+This package's NRO has run on this console (2026-11-26: six runs through its forwarder at stock clocks, no errors).
 The console decides frame rate; please read the numbers from the port's own log (`logs/mp_NNN.log`).
 
 ## Setting up
@@ -8,7 +8,11 @@ The console decides frame rate; please read the numbers from the port's own log 
 1. Copy `sd/switch/MP-nx/` to the card's `sdmc:/switch/MP-nx/` (the NRO and the shipped settings `MP-nx.toml`).
 2. Put the disc's files in `sdmc:/switch/MP-nx/game/` (`default.xbe`, the `x_*.ras` archives, the `.bik` films,
    `sound.bin`, and the `data/` folder), or the disc image as one `.iso` there.
-3. Start it from **hbmenu while holding R on an installed game** (title mode: the game needs all the memory).
+3. Start it from its **forwarder**: in Sphaira, MP-nx in the list, X, Options, Install Forwarder, Address Space
+   39-bit, Create Forwarder; then the Max Payne tile on the Home menu. The forwarder is a title of its own
+   (`051CF0FC0E6CD000` for `sdmc:/switch/MP-nx/MP-nx.nro`), so no other game's clock profile applies to it, and it
+   starts the NRO on the card: a new NRO needs no new forwarder. Starting from **hbmenu while holding R on an
+   installed game** works too (title mode: the game needs all the memory), with that game's title ID.
 
 The shipped settings ask for no clock (the stock 1020 MHz CPU and the stock memory rate: the target is 60 fps at stock
 clocks), cap at 60 fps with the adaptive cap (30 while frames average over 20 ms, back to 60 when they are quick again),
@@ -18,15 +22,27 @@ proportions) and a limiter on the sound (`audio_limiter = 1`; `0` lets stacked g
 The NRO of 0.1.6 is the link-time-optimised build (LTO with inlining) with native versions of the game's six hottest
 math routines and its 16-bit float conversions: on this console, in Part II's Docks B-2, 20.9 ms of the game's thread a frame against 23.5 for the plain
 build of the morning (47.7 fps free against 42.6). It has an icon in hbmenu (your picture).
-**0.1.7 (a candidate, 2026-11-26: checked on the PC and in Ryujinx, not yet on the console)** adds: the memory fix
-(the port no longer tells the game it has no free memory: the snow and the cars' wheel spray are drawn again, as on the
-Xbox, and the slowdown that grew the longer a level was left standing is gone); native versions of the skinning loop
-(7.9 % of the game's thread in Docks B-2) and of the bounding-sphere loops (2.3 %), each compared with the original on
-the PC with no difference; and the setting `cpu_clock_levels` / `cpu_clock_level_mhz` (empty: nothing changes) for a
-higher CPU rate in listed levels only, which works only once no Horizon-OC profile pins the tile's CPU.
-On this console (2026-11-25) anything started from the full-memory Arkanoid tile runs at 1581 MHz CPU and 1600
-memory whatever the port asks: Horizon-OC holds a profile for that tile's title ID (placed for Max Payne 2). The log's
-first `clock:` line shows the CPU rate a run started at; measure stock clocks only with that profile out of the way.
+**0.1.7 (2026-11-26)** adds: the memory fix (the port no longer tells the game it has no free memory: the snow and the
+cars' wheel spray are drawn again, as on the Xbox, and the slowdown that grew the longer a level was left standing is
+gone); native versions of the skinning loop (7.9 % of the game's thread in Docks B-2) and of the bounding-sphere loops
+(2.3 %), each compared with the original on the PC with no difference; and the setting `cpu_clock_levels` /
+`cpu_clock_level_mhz` (empty: nothing changes) for a higher CPU rate in listed levels only.
+**Measured on this console at stock clocks** (handheld, started from the forwarder: the CPU measured at 1020 MHz, no
+Horizon-OC profile for the forwarder's title), standing at each level's start, the game's thread a frame:
+
+| Level | ms a frame | fps free |
+| --- | --- | --- |
+| Part II's Docks B-1 (`p2_l2b-1`) | 34.7 | 28.8 |
+| Part II's Docks B-2 (`p2_l2b-2`) | 33.2 | 30.1 |
+| Part Ib's Rooftops and Alleys-3 (`p1_l4-3`) | 26.8 | 37.4 |
+| Part Ia's Tenements A-1 (`p1_l3-1`), flat over five minutes | 20.3 | 49.4 |
+
+The two new natives take 5.0 % off Docks B-2 (34.9 ms without them, in-run A/B; the control's halves within 0.05 ms).
+With the shipped adaptive cap all four show a steady 30: 60 locked there at stock needs the game's thread 1.2
+(Tenements A-1) to 2.1 times (Docks B-1) faster. With `cpu_clock_levels = "p2_l2b-1"` and `cpu_clock_level_mhz = 1785`
+(the highest rate Nintendo's firmware uses) the CPU was measured at 1784 MHz in Docks B-1: 21.2 ms (47.2 fps free).
+Started from the Arkanoid tile instead, Horizon-OC's profile for that tile's title ID holds 1581 MHz CPU and 1600
+memory whatever the port asks. The log's first `clock:` line shows the CPU rate a run started at.
 
 ## What to try, in order
 

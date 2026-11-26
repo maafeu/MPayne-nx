@@ -73,6 +73,18 @@ RAW_ALLOWED = ('click', 'press', 'release', 'setStick', 'pixelPeek', 'getTitleID
                # the wake); detaching makes the next press attach a new one. No memory, no files.
                'detachController')
 
+# sys-botbase presses a button name it does not know as A: on 2026-11-26 "click LEFT" (for DLEFT) pressed A on a Home
+# menu tile twice. Every name is checked here before anything is sent.
+BUTTONS = ('A', 'B', 'X', 'Y', 'L', 'R', 'ZL', 'ZR', 'PLUS', 'MINUS', 'HOME', 'CAPTURE', 'DUP', 'DDOWN', 'DLEFT',
+           'DRIGHT', 'LSTICK', 'RSTICK')
+
+
+def check_buttons(names):
+    bad = [n for n in names if n.upper() not in BUTTONS]
+    if bad or not names:
+        sys.exit('refused: unknown button %s (sys-botbase would press it as A); the names: %s'
+                 % (', '.join(bad) or '(none)', ' '.join(BUTTONS)))
+
 
 def root_of(args):
     """The port's folder on the card (/switch/<something>), from --root, SWITCH_SD_ROOT or out/switch_sd_root.txt."""
@@ -536,6 +548,14 @@ def main():
         sys.exit(__doc__)
     cmd, rest = args[0], args[1:]
     if cmd in ('shot', 'click', 'hold', 'chord', 'stick', 'title', 'version', 'heap', 'peek', 'raw', 'launch-r'):
+        if cmd == 'click':
+            check_buttons(rest)
+        elif cmd == 'hold':
+            check_buttons(rest[:1])
+        elif cmd == 'chord':
+            check_buttons([r for r in rest if not r.isdigit()])
+        elif cmd == 'raw' and rest and rest[0].split(' ')[0] in ('click', 'press', 'release'):
+            check_buttons((' '.join(rest).split(' ') + [''])[1:2])
         b = Bot(host)
         try:
             if cmd == 'shot':
