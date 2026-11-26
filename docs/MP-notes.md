@@ -858,3 +858,23 @@ user changes the profile, then decide per level.
   0x192590 / 0x192690 (a cache that stores a new entry only with 5 MB free: before, every lookup of a new key missed and
   was built again). With 10.6 MB free in play both now work as the game meant; any scene that leaned on them may be
   faster on the console as well.
+- **`cpu_clock_levels` / `cpu_clock_level_mhz` (09:20, commit 7ac05e9)**: the mechanism for the user's question, off by
+  default. At each level's load (the game's `.max` name through the file-access replay hook) a listed level sets the
+  CPU to `cpu_clock_level_mhz` (capped at 1785, kept every second like `cpu_clock`); the next level not listed goes
+  back to `cpu_clock`, or the system's rate. Saved with the settings. PC: the hook fires at Tenements A-1. On the
+  console it only works once Horizon-OC's profile for the tile no longer pins the CPU (the user's setting).
+- **The skinning loop as a native (09:30-10:00, commit cace7e1, `src/game/native_skin.cpp`)**: 0x2E8850, Max Payne's
+  CPU skinning ("P_XboxMeshImplementation - skinning vb fill"), 7.9 % of the title's thread in the console's Docks B-2
+  profile (3 % in the loop, the rest in the vector routines it calls per influence). Counted on the PC first: every
+  call in Docks B-2 takes one path (the output flags' low nibble 1, bit 5 set, bits 6, 7, 11, 12 clear), two
+  influences, about 300 vertices a call. That path is one native function: the position (`v * M + t`) and normal
+  (`v * M`) per influence, scaled by the weight packed with the bone index in its low byte, summed; the normal's
+  squared length and 0xCC5D0's table inverse square root (0 for 0, its fcomp's status bits kept); the vertex written
+  (position, normal, the texture pair). Same arithmetic, same order, each x87 operation rounded as the precision
+  control says, no fused multiply-adds; the lock and unlock calls are the game's own with the original's return
+  addresses; the frame, the third argument's slot (the last batch's size), the temporaries at 0x534A94 / 0x534AA0 /
+  0x534AAC and the registers at the unlock call as the original leaves them. Other paths run the original.
+  PC checks: the loop against the original from the same inputs (Docks B-2, 51,068 calls) and the whole routine both
+  ways, registers, control and status words, temporaries, frame, arguments and vertices compared (Docks B-2 45,000
+  calls, Part II's `p2_l1-2` firefight 25,000; the locked buffer the same address each time): **0 differences**.
+  `ab_target = "skin"` turns it alone off in an A/B's B halves, for the console's in-run measurement.
