@@ -15,6 +15,9 @@ clocks), cap at 60 fps with the adaptive cap (30 while frames average over 20 ms
 vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
 stretched over the whole screen (`stretch_wide = 1`; `0` shows it at 4:3 between black bars, the game's own
 proportions) and a limiter on the sound (`audio_limiter = 1`; `0` lets stacked gunshots clip as before).
+On this console (2026-11-25) anything started from the full-memory Arkanoid tile runs at 1581 MHz CPU and 1600
+memory whatever the port asks: Horizon-OC holds a profile for that tile's title ID (placed for Max Payne 2). The log's
+first `clock:` line shows the CPU rate a run started at; measure stock clocks only with that profile out of the way.
 
 ## What to try, in order
 
