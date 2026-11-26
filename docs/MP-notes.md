@@ -645,6 +645,42 @@ setting; no difference was seen in the runs.
 Where it leaves the target: Docks B-2 at 1581 MHz goes from 42.6 to 46.2 fps free; at stock 1020 MHz still roughly
 twice too slow. LTO is a step, not the answer.
 
+### The next step from a console profile: native math routines (21:15-; the user: "Yes, keep going")
+
+A console profile of the LTO build (run p4, Docks B-2, cap off, 45.1 fps with the profiler): the title's thread 22.1 ms
+a frame, its cost as spread as before; the cluster of small routines at 0x11620-0x11A85 still about 18 % of it (LTO
+took away the double call through each alias, not their bodies); then `SendState` 2.7 %, `x86_icall` 2.1 %,
+`__aarch64_read_tp` 0.8 %.
+
+What those routines are (their x86): Max Payne's vector and matrix library. 0x11630 a 3x3 matrix copy; 0x11770
+`v = v * M` (3x3); 0x117E0 `v = v * M + t` (4x3); 0x11860 `v *= s`; 0x11890 / 0x11891 `v += w`; 0x118C0 `v -= w`. Their
+compiled bodies are already tight (0x11891: 59 instructions), but a third to a half of each is work nothing reads
+after it returns: the guest-stack copy of `ecx` read back, the x87 slots its temporaries used written back (empty once
+it returns), the flags loaded.
+
+Not done, and why:
+- dropping the per-operation precision choice (`x87f ? d : (double)(float)d`, 9,990 sites): 48 places load the FPU
+  control word, and some of them (the C runtime's `_controlfp`, Direct3D's routines at 0x35Dxxx restoring a saved
+  word) can set the precision bits, so the choice cannot be fixed without a runtime census;
+- skipping the write-back of popped x87 slots in the recompiler: only about 282 of the 3,009 exit write-backs are
+  into popped slots;
+- `x86_icall` already has a per-thread cache (MP2's).
+
+Done:
+- **`src/game/native_math.cpp`**: those six routines by hand (and 0x11890 as its push plus the native 0x11891), with
+  the same arithmetic in the same order and each x87 operation rounded as the precision control says, compiled
+  without fused multiply-adds. They write what the originals write to memory (the object, and the guest stack slots
+  the originals push), set the registers and the stack pointer the same way, and leave the caller's x87 slots alone.
+  `test_native = false` runs the originals; an in-run A/B with `ab_target = "native"` runs the originals in its B
+  halves (same NRO both ways); `test_shadow = true` (PC) runs both from the same state on every call and compares.
+- **The shadow check on the PC**: four levels (Docks B-2, Part Ib's `p1_l4-1`, Part II's `p2_l1-2` firefight, Part
+  IIIa's `p3_l3-1`), 15 to 92 million calls of each routine compared per level: **0 differences** in registers,
+  flags, the stack pointer, the caller's x87 slots, the object or the stack. (The first try snapshotted 48 bytes
+  past every object and read off the end of a 12-byte vector at a page's end: a fault in the harness, fixed to the
+  bytes each routine writes.)
+- **`x86_icall`'s cache in the context**: `X86Context::icache` (512 entries, zeroed with the context) instead of a
+  `thread_local`, which devkitA64 reaches through a call to `__aarch64_read_tp` on every indirect call.
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in

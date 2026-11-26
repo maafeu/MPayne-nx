@@ -930,6 +930,7 @@ HLE_STDCALL(D3DDevice_Present, 4) {
 
 static uint32_t SwapFrame() {
     game::WaitWhileUnfocused();
+    game::UpdateNative();  // MP-nx: the native math routines on or off for this frame (src/game/native_math.cpp)
     app::SplashFirstFrame();
     // handed over from the previous instance: the window opens on the second frame, the first picture with
     // anything drawn over it right after

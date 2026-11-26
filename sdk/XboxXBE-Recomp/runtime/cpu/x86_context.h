@@ -8,6 +8,9 @@ union X86Xmm {
     uint64_t q[2];
 };
 
+struct X86Context;
+using X86Func = void(X86Context& __restrict ctx, uint8_t* base);
+
 struct alignas(64) X86Context {
     uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
     uint32_t cf, zf, sf, of, pf;  // only live across tail calls, functions keep flags in locals
@@ -24,9 +27,14 @@ struct alignas(64) X86Context {
     uint32_t thread_handle;
     uint32_t last_icall;
     void* host;
+    // MP-nx (2026-11-25): x86_icall's cache of recent indirect-call targets, per thread here rather than thread_local
+    // (devkitA64 reaches thread_local through a call to __aarch64_read_tp on every access: 0.8 % of Max Payne's
+    // title thread on the console). Zeroed with the context.
+    struct ICache {
+        uint32_t guest;
+        X86Func* f;
+    } icache[512] = {};
 };
-
-using X86Func = void(X86Context& __restrict ctx, uint8_t* base);
 
 struct X86FuncMapping {
     uint32_t guest;

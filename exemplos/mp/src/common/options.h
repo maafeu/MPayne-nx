@@ -87,6 +87,9 @@ struct Options {
     std::map<std::string, std::string> keys;  // action id to key names, absent is the default
 };
 Options& Opt();
+// MP-nx: src/game/native_math.cpp, once a frame: the native vector and matrix routines on unless test_native is false
+// or an in-run A/B (ab_target "native") is in a B half; test_shadow's counts
+void UpdateNative();
 bool OledBoost();  // src/game/oled.cpp: the brightness ramp lifts the darks further
 // the language setting as this run started, the language the game boots in
 const std::string& BootLanguage();
