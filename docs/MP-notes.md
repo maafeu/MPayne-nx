@@ -844,3 +844,17 @@ user changes the profile, then decide per level.
   Trained in Ryujinx: block and edge counts depend on the code paths taken, not on the machine. The instrumented build
   is not LTO; the use build is LTO with the profile, in the same build folder. It ships only if a console A/B (ABBA
   against the current LTO NRO, a control in the same session) shows a clear gain, and only with the picture unchanged.
+- **PGO, tried and dropped (08:00-09:10)**: the instrumented NRO (`build/mp-dk-pgo`, not LTO) trained in Ryujinx on
+  five levels (Docks B-2 and B-1, Rooftops-3, Tenements A-1, Part II's `p2_l1-2`; counters zeroed a minute into each
+  level, written 140 s later; each run the right level, no error lines, 111 profiles), merged with devkitA64's
+  `gcov-tool merge`. The LTO build with the profile **crashes GCC 16.1's whole-program step** (`lto1`: internal compiler
+  error, segmentation fault) one second into reading the objects: with the host's objects profiled or not, and with
+  ipa-icf, ipa-cp, ipa-sra, ipa-modref and devirtualisation off (`lto1.exe` has a 64 MB stack: not an overflow). The
+  one change left to try, dropping `-fprofile-partial-training`, would compile everything the five levels never ran
+  for size, a risk in every level the training did not cover; PGO without LTO would give up LTO's 7.8 %. Dropped:
+  `host-switch/CMakeLists.txt` unchanged, the profiles kept in `build/pgo_runs` (merged in `merged`).
+- **The memory fix reaches further than the snow**: the free-memory check (0xF5720) has three more callers, all
+  answered "no" before: 0x1D9D50 (another mesh allocator, 3.5 MB, the same shape as AllocateProjectileMesh) and
+  0x192590 / 0x192690 (a cache that stores a new entry only with 5 MB free: before, every lookup of a new key missed and
+  was built again). With 10.6 MB free in play both now work as the game meant; any scene that leaned on them may be
+  faster on the console as well.
