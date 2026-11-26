@@ -535,6 +535,52 @@ press every few minutes so the Home menu does not sleep again.
 taken. The developer menu's file is needed on the card for the level runs and must be switched back off after (as on
 the PC and the emulator's card, by renaming it `.off`); the tool still has no delete.
 
+### On the console (runs c1-c3, 18:26-19:03 PC time; the console's clock an hour behind)
+
+How each run went: the Home menu read on a screenshot (the selected tile "Arkanoid - Eternal Battle", the full-memory
+tile), `launch-r` (A with R held), the title checked (`010091D01597C000`, hbmenu's host), the hbmenu entry "Max Payne /
+Author: MP-nx" read on a screenshot, A, the title checked again; closed with HOME, X, the dialog read, A; logs fetched.
+The first sys-botbase press after a launch is lost (the base's note), so every menu step was checked on a screenshot.
+On the Home menu the D-pad wraps (left on the first tile went to the row's end), so the keep-awake press during the
+upload was a left-stick click, checked to do nothing there.
+
+**The clocks were not stock.** Every run's log starts `clock: CPU measured at 1581 MHz before any change`: the
+Horizon-OC profile MP2-nx's session placed on 2026-11-23 for `010091D01597C000` (`handheld_cpu=1581`,
+`docked_cpu=1581`, `handheld_mem=1600`) holds those clocks for anything started from that tile. It is the console's
+own configuration, outside the port's folder, and not touched. **Every figure below is at 1581 MHz CPU and 1600 memory,
+not the target's stock 1020.** The port's `cpu_clock` cannot undo it (Horizon-OC re-applies its profile; MP2's runs saw
+the two fight).
+
+- **c1** (package NRO 3e4fc628; the shipped settings plus the A/B control and the audio meter; driven by hand): the
+  intro film 8 s after launch, the logos, the legal screen at 49 s, the game's loading screen, the main menu by about
+  95 s with no presses at all; Docks B-2 (`p2_l2b-2`, the renderer's heaviest level) loaded in about 10 s. **The
+  colours are right**: the HUD's hourglass on the console's screenshot, mean RGB (126, 132, 137), the pale blue of the
+  PC and the rebuilt Ryujinx. **The stretched picture fills the screen.** No error lines, `Exit (0)`; sound throughout
+  (RMS 0.06-0.08), no sample clamped (no gunfire in these idle runs, so the limiter had nothing to do). In the level a
+  steady 30 fps: the adaptive cap.
+- **c2** (NRO 59774c07: two test aids, an `adaptive` A/B target and a line splitting what the cap weighs, both only in
+  an A/B run; `p2_l2b-2` again, through Resume Game, from c1's autosave): **in the level the title's thread takes
+  23.7 ms of CPU a frame, the render thread 3.0 ms, the GPU 4.3 ms.** The A halves (the cap) 30.1 fps, the B halves
+  (free) 41.6 fps, 24.0 ms a frame. The menus 60 fps (the title's thread 0.8-1.3 ms). Loading the level: one 3.7 s
+  frame and a 158 ms one after. So the cap's 30 is right there: frames that take 24 ms would show 41 fps unevenly.
+  The input script of this run went astray (the [developer] press at 110 s probably came before the menu took input,
+  and seven DOWNs then wrapped the main menu, whose Save is greyed out, back to [developer]); the level was reached by
+  hand. A later start or screenshot-checked presses next time.
+- **c3** (the same NRO; the cap off, the console profiler from 130 s; `p2_l2b-2` through Resume Game): 41.6 fps, game
+  24.0 ms, the title's thread waiting 0.24 ms a frame: all of it work. The profile of the title's thread (slot 0,
+  180-420 s, 234,766 samples; `prof_report.py ... --slot 0`): spread thin, the top function under 3 %. The one
+  cluster: small helpers at 0x11620-0x11A85 (0x11630 is a 3x3 matrix copy, nine dwords; its neighbours vector and
+  matrix routines of the same size), **18.6 %** of the thread together, called from everywhere; then the D3D layer's
+  `SendState` 2.4 %, `x86_icall` (indirect calls) 2.0 %. By inclusive time: `sub_000C8420` 26.8 %, `sub_0001B950`
+  22.8 %, `sub_0006E9D2` 21.4 %, `sub_0028DCF0` 18.6 %.
+- **Against the PC:** the PC's sweep gave this level 3.8 ms of game time a frame; the console at 1581 MHz 23.7 ms, 6.2
+  times (MP2-nx: about 5 times at 1020 MHz). At 1020 MHz that would be roughly 9.6 times. Applied to every level's PC
+  figure (an estimate from one level): 23 of the 67 entries over 16 ms a frame at 1581 MHz, 43 at 1020. **The target
+  (60 fps locked at stock clocks) is far off: the title's thread needs to be about twice as fast at 1020 MHz.**
+- The card afterwards: the package's NRO (3e4fc628) and settings (62e6f787) read back identical, the inert input
+  script, the developer file renamed `EnableDeveloperMode.txt.off`; c1's autosave and the shader cache stay. Logs, the
+  profile and the screenshots in `out/console/c1..c3`.
+
 ### PGO and LTO: the advice
 
 MP2-nx measured both on this console with this kit, compiler (GCC 16.1) and renderer: PGO within the noise (12.70 ms
@@ -544,14 +590,26 @@ A/B, so a small gain could not be shown anyway. Advice: leave both off; decide a
 falls short of 60, removing work from what a console profile names comes first; LTO is a 3-minute build to try after
 that, and PGO needs instrumented console training runs and a new profile after every change.
 
+**Updated after the console runs (19:10): LTO is now worth a console test.** Max Payne's profile is not MP2's: nearly a
+fifth of the title's thread is tiny helpers (a matrix copy, vector routines) called from everywhere. The generated
+code calls every function through its weak alias, and GCC never inlines a call to a weak symbol; with LTO the linker
+says which definition prevails, so those calls can be inlined, their x87 values kept in registers instead of going
+through `ctx.st`. That is the shape of cost LTO removes, which MP2's profile did not have. Still the user's word
+(the rule: PGO and LTO only when the user says). Measured as two NROs, so only a clear difference would count.
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in
   Ryujinx.
 - Vertex colours: settled. The shared Ryujinx exe swaps red and blue; the fork rebuilt from its source
   (`Desktop\Ryujinx\publish-fork`) does not, and shows this NRO's colours as the PC does (above).
+- **60 fps at stock clocks is far off** (the console, 2026-11-25): Docks B-2 needs 23.7 ms of the title's thread a
+  frame at 1581 MHz (41.6 fps free), and by the PC's figures about two thirds of the levels would miss 60 at 1020 MHz.
+  The title's thread is the limit (the GPU 4.3 ms, the render thread 3.0). Levers, in order: LTO (the user's word), the
+  recompiler's code for small functions and x87, hand-written natives from the console profile. A stock-clock
+  measurement needs the Horizon-OC profile for the full-memory tile out of the way (the user's console settings).
 - **One long frame at each level's start**: the game's own work just before the chapter's autosave, or its first
   frames. Up to 626 ms on the PC; the console will show it longer. Not changed: it is the game's own work, and a console
   measurement should decide whether anything is done about it.
-- Not tried: a whole playthrough (the levels were reached through New Game and the game's developer mode), and the
-  console.
+- Not tried: a whole playthrough (the levels were reached through New Game and the game's developer mode); on the
+  console only Docks B-2, at Horizon-OC's 1581 MHz.

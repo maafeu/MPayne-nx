@@ -288,10 +288,28 @@ void Pace() {
         // there and never let the cap come back to 60; run 14); wall time where the tick count is not available
         // MP2-nx: with the renderer on its own thread (render_thread), a frame is as long as the busier of the two
         static uint64_t last_ticks = 0, last_render_ticks = 0;
-        double work = ThreadWorkMs(threadGetCurHandle(), last_ticks);
+        double title = ThreadWorkMs(threadGetCurHandle(), last_ticks), render = -1.0;
+        double work = title;
         if (work < 0) work = std::chrono::duration<double, std::milli>(now - last_end).count();
-        else work = std::max(work, ThreadWorkMs(Handle(g_render_thread.load()), last_render_ticks));
+        else work = std::max(work, render = ThreadWorkMs(Handle(g_render_thread.load()), last_render_ticks));
         if (work > 0 && work < 200) avg = avg ? avg * 0.9 + work * 0.1 : work;  // a load or a pause is not a frame
+        // MP-nx (2026-11-25, a test aid, only in an in-run A/B: ab_seconds): every 300 frames, what the cap weighed,
+        // split between the title's thread and the render thread (the first console run stayed at 30 in play: run c2
+        // showed the title's thread at 23.7 ms a frame there, the render thread 3.0)
+        static double sum_title = 0, sum_render = 0, sum_work = 0;
+        static uint32_t frames = 0;
+        if (Get().ab_seconds && work > 0 && work < 200) {
+            sum_title += std::max(title, 0.0);
+            sum_render += std::max(render, 0.0);
+            sum_work += work;
+            if (++frames == 300) {
+                LOGI("app: adaptive cap weighed %.1f ms a frame (the title's thread %.1f, the render thread %.1f; average "
+                     "now %.1f), %s", sum_work / frames, sum_title / frames, sum_render / frames, avg,
+                     at30 ? "at 30" : "at 60");
+                sum_title = sum_render = sum_work = 0;
+                frames = 0;
+            }
+        }
         if (!at30) {
             over = avg > drop ? over + 1 : 0;
             if (over >= 30) {
@@ -308,7 +326,9 @@ void Pace() {
                 LOGI("app: frames take %.1f ms on average: back to 60 fps", avg);
             }
         }
-        if (at30) cap = 30;
+        // MP-nx (2026-11-25, a test aid): ab_target "adaptive" runs the B halves of an in-run A/B without the cap (60 free
+        // with vsync), the A halves as shipped; the cap's own state goes on being kept in both
+        if (at30 && !(app::AbB() && Get().ab_target == "adaptive")) cap = 30;
     }
     if (uint32_t hold = g_hold_fps; hold && now.time_since_epoch().count() < g_hold_until) cap = hold;
     g_cap_now = cap;
