@@ -616,9 +616,34 @@ its 141 call sites in both ELFs, and the LTO build has 248,723 direct calls agai
 code calls every function through its weak alias, and `X86_WEAK_FUNC` declares those `noinline` (so a hand-written
 definition takes the symbol over); `noinline` holds under LTO too. MP2's LTO result was the same, for the same reason.
 
-The fix tried next: without `noinline` under LTO only (`X86_LTO_INLINE`, set by `PORT_LTO` for the generated sources;
+The fix: without `noinline` under LTO only (`X86_LTO_INLINE`, set by `PORT_LTO` for the generated sources;
 `runtime/cpu/x86_ops.h`). The linker's resolution keeps a preempted weak body from being inlined, so a hand-written
-replacement still wins; the normal build keeps `noinline`.
+replacement still wins; the normal build keeps `noinline`. Built in 203 s; the NRO 26.65 MB (16367400), larger than the
+plain one now; no call to the matrix copy left (141 inlined), 231,615 direct calls (7 % fewer). Ryujinx: Docks B-2
+plays, no error lines. The port's replacements (`dsound3911.cpp`'s address stubs) log the same lines as with the plain
+build, so they still run.
+
+The same console session, the same scene and settings, completed as ABBA:
+
+| Run | NRO | In-level halves | Frame |
+| --- | --- | --- | --- |
+| A1 (19:53) | plain | 42.62-42.70 fps | 23.42-23.46 ms |
+| B1 (20:03) | LTO, `noinline` kept | 42.64-42.70 fps | 23.42-23.45 ms |
+| C1 (20:23) | LTO, inlining | 46.19-46.24 fps | 21.62-21.65 ms |
+| C2 (20:32) | LTO, inlining | 46.18-46.25 fps | 21.62-21.65 ms |
+| A2 (20:41) | plain | 42.42-42.57 fps (one half with a 132 ms frame) | 23.49-23.57 ms |
+
+**LTO with inlining: 21.63 ms a frame against 23.47 (the two plain runs), 1.84 ms less (-7.8 %), 42.6 to 46.2 fps.** The
+control's spread within a run is under 0.1 fps, the A runs drift 0.06 ms (the console warmer at the end), the gain is
+about forty times either. Every run: no error line, `Exit (0)`, the CPU at 1581 MHz.
+
+One property to know: GCC's default `-ffp-contract=fast` already fuses multiplies and adds inside each generated
+function in both builds; inlining lets it do so across what were calls, so a float can differ in its last bit from
+the plain build (as the plain build already differs from the PC build and from the Xbox's 80-bit x87). Not a picture
+setting; no difference was seen in the runs.
+
+Where it leaves the target: Docks B-2 at 1581 MHz goes from 42.6 to 46.2 fps free; at stock 1020 MHz still roughly
+twice too slow. LTO is a step, not the answer.
 
 ## Open problems
 
