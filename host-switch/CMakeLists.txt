@@ -189,6 +189,9 @@ option(PORT_LTO "link-time optimisation of the recompiled code and the host" OFF
 set(PORT_LTO_JOBS 12 CACHE STRING "link-time compile jobs")
 if(PORT_LTO)
     set_property(SOURCE ${GEN_SOURCES} ${HOST_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -flto=${PORT_LTO_JOBS})
+    # MP-nx (2026-11-25): the weak aliases without noinline (runtime/cpu/x86_ops.h): with noinline, LTO inlined nothing
+    # (the console: the same calls, the same frame time); the linker's resolution still keeps a replaced body out
+    set_property(SOURCE ${GEN_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS X86_LTO_INLINE)
     target_link_options(${PORT_NAME} PRIVATE -flto=${PORT_LTO_JOBS} -O2)
     message(STATUS "LTO: on, ${PORT_LTO_JOBS} jobs")
 endif()

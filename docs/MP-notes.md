@@ -597,6 +597,29 @@ says which definition prevails, so those calls can be inlined, their x87 values 
 through `ctx.st`. That is the shape of cost LTO removes, which MP2's profile did not have. Still the user's word
 (the rule: PGO and LTO only when the user says). Measured as two NROs, so only a clear difference would count.
 
+### LTO on the console (the user: "Yes, try LTO"; 19:20-)
+
+`PORT_LTO=ON` (8 link-time jobs) into `build/mp-dk-lto`: about 7 minutes, free commit memory never under 8.8 GB; the
+NRO 25.7 MB against 26.5 MB (8dc8b944 against ed74e6e9, the plain build of the same source). Ryujinx (the rebuilt fork,
+Docks B-2): boots, plays, no error lines.
+
+Console, Docks B-2 through Resume Game, the cap off, the do-nothing control's 30 s halves in each run, the CPU at 1581:
+
+| Run | NRO | In-level halves (8 each) | Frame |
+| --- | --- | --- | --- |
+| A1 (19:53) | plain | 42.62-42.70 fps | 23.42-23.46 ms |
+| B1 (20:03) | LTO | 42.64-42.70 fps (one half 42.47 with a 146 ms frame) | 23.42-23.45 ms |
+
+No difference: 0.01 ms between the runs, inside the control's own spread (0.04 fps). The planned second pair was
+not run: it could not turn a nil difference into a gain. **Why**: LTO inlined almost nothing. The matrix copy keeps
+its 141 call sites in both ELFs, and the LTO build has 248,723 direct calls against 251,207 (1 % fewer). The generated
+code calls every function through its weak alias, and `X86_WEAK_FUNC` declares those `noinline` (so a hand-written
+definition takes the symbol over); `noinline` holds under LTO too. MP2's LTO result was the same, for the same reason.
+
+The fix tried next: without `noinline` under LTO only (`X86_LTO_INLINE`, set by `PORT_LTO` for the generated sources;
+`runtime/cpu/x86_ops.h`). The linker's resolution keeps a preempted weak body from being inlined, so a hand-written
+replacement still wins; the normal build keeps `noinline`.
+
 ## Open problems
 
 - No failures in what was tried: every level of every part loads and plays on the PC and on the Switch build in

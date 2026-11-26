@@ -34,8 +34,17 @@ typedef double __attribute__((aligned(1), may_alias)) x86_f64u;
 
 #define X86_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
 #define X86_EXTERN_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
+// noinline keeps every call going through the weak symbol, so a hand-written definition elsewhere takes it over at
+// link time. MP-nx (2026-11-25): with link-time optimisation (X86_LTO_INLINE, set by PORT_LTO) the linker tells the
+// compiler which definition prevails and a preempted weak body is never inlined, so noinline is not needed there,
+// and it kept LTO from inlining anything (Max Payne's console LTO run: the same 141 calls to a 36-byte matrix copy)
+#if defined(X86_LTO_INLINE)
+#define X86_WEAK_ATTRS __attribute__((weak))
+#else
+#define X86_WEAK_ATTRS __attribute__((weak, noinline))
+#endif
 #define X86_WEAK_FUNC(name, impl) \
-    extern "C" __attribute__((weak, noinline)) void name(X86Context& __restrict ctx, uint8_t* base) { impl(ctx, base); }
+    extern "C" X86_WEAK_ATTRS void name(X86Context& __restrict ctx, uint8_t* base) { impl(ctx, base); }
 // [xbe] trace: logs the caller and arguments on entry, eax on return
 #define X86_TRACED_FUNC(name, impl, va)                                                                    \
     extern "C" __attribute__((weak, noinline)) void name(X86Context& __restrict ctx, uint8_t* base) {      \
