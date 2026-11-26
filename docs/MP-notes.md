@@ -758,8 +758,61 @@ Docks B-2 about 54 (estimates from the clock ratio).
 
 **A graphic novel page left open slows down on the console:** on `p1_l3-1`'s page the title's thread went 19.4, 23.7,
 28.1, 33.7, 40.2, 48.2, 57.6 ms a frame over about 70 s (10 s lines), the GPU steady at 4.17 ms and the draws steady
-(121 a frame): some work on the game's side grows the longer a page is shown (52 fps down to 17). Not looked into yet:
-the PC check (the same page left open) gave nothing, the PC window being in the background (the PC host pauses there).
+(121 a frame): some work on the game's side grows the longer a page is shown (52 fps down to 17). Found and fixed
+below: it was not the page but the level after it, and the cause was the port's memory count.
+
+### The slowdown that grew: no free memory, no projectile meshes (fixed 07:10; the user: "Yes please look into it")
+
+**Reproduced on the PC** (06:00): the PC host does not pause in the background; the earlier PC check had been held by
+Vulkan's vsync present in a background window (`gpu wait` 234 ms, 4 fps) and had not reached the level either (the PC's
+developer file was `.off`). With `vsync = false` in the PC's test settings and the developer file on, `p1_l3-1`
+(Tenements A-1) left standing: the graphic novel page goes on by itself into the level's opening cutscene (about 60 s)
+and play; from about 25 s into play the title's thread grew from 1 ms to 8.9 ms at 230 s (run mp_142). On the console
+the growth also began in the level, about two minutes after it was chosen (run 5's log).
+
+**What grew** (the PC profiler, early against late; then a counter on the two game functions): 40 % of the thread in
+`mem::Query` (MmQueryStatistics, through XAPI's GlobalMemoryStatus) from 0xF5720, a "is there this much free memory"
+check, called by 0x1DDA60, whose profiler name is the game's own string `AllocateProjectileMesh`, called for each
+projectile object by the scene walk `getSceneToRender` (0x13AB90). The check asks for 3.5 MB free; **the port told the
+game 0 KB free in play**, so every projectile was refused its mesh, never drawn, never finished, and asked again every
+frame: about 14 new ones a second (falling snow and the car's wheel spray), 1,132 asks a frame at 232 s. Each ask
+walked every reserved page's commit byte (tens of thousands) to count the memory.
+
+**Why no free memory**: by the port's own count 77 MB of the Xbox's 64 in play: the game's virtual memory 39 MB, its
+contiguous memory 11 MB, the pool 1 MB, and the port's graphics layer **21.6 MB in 18 frame-buffer surfaces** plus its
+4 MB ring for vertices drawn from the title's memory. Each `Reset` that changed the buffers (a graphic novel page has no
+depth buffer, its level has one; menu, page, cutscene and level each reset) made new surfaces and kept the old: 3.6 MB
+each time. The Xbox's library frees them; three surfaces at a time (front, back, depth) is what the Xbox holds.
+
+**The fix** (commit 3e1caca): a Reset's old surfaces become spares, reused by the next Reset that asks for the same
+size (the renderers, Vulkan and deko3d, know a target by its address, size and whether it is depth, never by the
+title's format, so a spare of the same size serves any format; its header is written as a new one's); a spare is not
+counted while it waits. The port's own vertex ring and scratch push buffer (the Xbox has neither) are not counted.
+MmQueryStatistics now keeps running counts instead of walking pages. PC, the same run (mp_147, mp_149): **10.6 MB free
+in play**, three surfaces, about 20 projectiles, the title's thread steady at 2.4-2.6 ms to the end (was 8.9 ms and
+climbing).
+
+**The picture**: the snow is back. Forcing the old answer (always "not enough memory") on the same build and run
+showed the difference at the same moments: before, no spray at the car's wheels and no falling snow; after, both, as
+the game draws them on the Xbox. So the port had been leaving out the snow (and any other projectile meshes) in every
+level reached through a Reset that changed the buffers, which is every level after its page. A correction toward the
+original, not a new option.
+
+**What it means for the measurements**: the console survey (Docks B-2 47.7 fps, Docks B-1 50.2, Rooftops-3 56.4) ran
+40-100 s into each level, without snow drawn and with the pile-up starting. The figures need measuring again with this
+build: the pile-up's cost goes, the snow's draws come.
+
+### A higher CPU clock for the hardest levels only (the user's question, 07:20; not done)
+
+Possible in the port: it sets the clocks itself (`cpu_clock`, `host-switch/clocks.cpp`, capped at 1785 MHz, kept
+every second) and knows each level as it loads (the file-access replay's `p1_l3-1.max` line), so a list of levels in
+the settings could raise the CPU for those and put it back after. Two things stand in the way: Horizon-OC's profile for
+the full-memory tile sets the CPU back to 1581 within a second of any change (the user's console setting; the port
+cannot win against it), and 1785 MHz (the highest rate Nintendo's firmware uses, in its loading boost) was estimated
+short for the Docks (B-2 about 54 fps, B-1 about 56, before the fix above). Over 1785 is overclocking, the user's
+decision. MP2's run 3 also once read CPU-only work no faster at a reported 1785, so the log's measured MHz decides
+whether a rate took. The order that follows: the console survey again with this build at 1581, then at 1785 if the
+user changes the profile, then decide per level.
 
 ## Open problems
 
