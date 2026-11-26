@@ -1,4 +1,5 @@
-// MP-nx (2026-11-25): native versions of Max Payne's small vector and matrix routines, the hottest cluster of the
+// MP-nx (2026-11-25): native versions of Max Payne's small vector and matrix routines (and its 16-bit float
+// conversions, below), the hottest cluster of the
 // title's thread in the console profile (0x11620-0x11A85: about 18 % of the thread in Docks B-2, with LTO too). Each
 // one does to memory, the registers, the stack pointer and the caller's x87 registers what the recompiled original
 // does, with the same arithmetic in the same order, each x87 operation rounded as the precision control says (the
@@ -33,6 +34,8 @@ X86_EXTERN_FUNC(__imp__sub_000117E0);
 X86_EXTERN_FUNC(__imp__sub_00011860);
 X86_EXTERN_FUNC(__imp__sub_00011891);
 X86_EXTERN_FUNC(__imp__sub_000118C0);
+X86_EXTERN_FUNC(__imp__sub_000E3390);
+X86_EXTERN_FUNC(__imp__sub_000E3300);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -156,14 +159,81 @@ void N118C0(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 8;
 }
 
+// 0xE3390: a 16-bit float at [ecx] pushed on the x87 stack as a float (thiscall, no arguments, ret). Zero keeps its
+// sign, a denormal is normalised, exponent 31 becomes 255 (infinity / NaN). The pushed slot of the stack keeps the bits
+void NE3390(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp;
+    const uint32_t h = X86_MEM16(ctx.ecx);
+    const uint32_t sign = (h & 0x8000u) << 16;
+    uint32_t m = h & 0x3FFu;
+    int32_t e = int32_t((h >> 10) & 0x1Fu) - 15;
+    uint32_t bits = sign;
+    if (e >= 16) {
+        e = 0x80;
+    } else if (e == -15) {
+        if (m) {
+            e = -14;
+            do {
+                m <<= 1;
+                e--;
+            } while (!(m & 0x400u));
+        }
+    }
+    if (!(e == -15 && !m)) {  // all but a zero: exponent and mantissa added to the sign
+        uint32_t eax = ((uint32_t(e + 0x7F) << 10) + (m & 0x3FFu)) << 13;
+        bits = sign + eax;
+        ctx.eax = eax;
+        ctx.edx = m & 0x3FFu;
+    } else {
+        ctx.eax = uint32_t(e);  // 0xFFFFFFF1
+        ctx.edx = 0;
+    }
+    X86_MEM32(sp - 4) = bits;  // the slot pushed for ecx, then the float's bits, read back by fld and pop ecx
+    const uint32_t t = (ctx.top + 7) & 7;
+    ctx.st[t] = double(X86_MEMF32(sp - 4));
+    ctx.top = t;
+    ctx.ecx = bits;
+    ctx.esp = sp + 4;
+}
+
+// 0xE3300: the float (its bits, on the stack) stored at [ecx] as a 16-bit float (thiscall, ret 4); returns ecx in eax.
+// The mantissa rounded by adding 0x1000 before the shift; exponents over 15 add 0x7C00, under -14 shift a denormal
+void NE3300(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, out = ctx.ecx, f = X86_MEM32(sp + 4);
+    X86_MEM32(sp - 4) = ctx.esi;  // push esi
+    const int32_t e = int32_t((f >> 23) & 0xFFu) - 0x7F;
+    uint32_t mant = ((f & 0x7FFFFFu) + 0x1000u) >> 13;
+    const uint32_t sign = (f >> 16) & 0x8000u;
+    uint32_t ecx;
+    if (e > 15) {
+        ecx = sign + mant + 0x7C00u;
+        X86_MEM16(out) = uint16_t(ecx);
+    } else if (e > -15) {
+        ecx = (uint32_t(e + 15) << 10) + sign + mant;
+        X86_MEM16(out) = uint16_t(ecx);
+    } else {
+        X86_MEM32(sp - 8) = ctx.edi;  // push edi
+        const int32_t d = -14 - e;
+        ecx = d > 31 ? 31u : uint32_t(d);
+        mant = uint32_t(int32_t(mant + 0x400u) >> (ecx & 31));
+        mant += sign;
+        X86_MEM16(out) = uint16_t(mant);
+    }
+    ctx.eax = out;
+    ctx.ecx = ecx;
+    ctx.edx = mant;
+    ctx.esp = sp + 8;
+}
+
 #undef F
 
 // the shadow check: both from the same state, compared, the original's result kept
 struct ShadowStats {
     std::atomic<uint64_t> calls{0}, mismatches{0};
 };
-ShadowStats g_stats[6];
-const uint32_t kVa[6] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0};
+constexpr int kRoutines = 8;
+ShadowStats g_stats[kRoutines];
+const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300};
 
 constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-visible state
 // what the routines write: the object (36 bytes for the matrix, 12 for a vector: the snapshot must not run past it,
@@ -223,7 +293,7 @@ void UpdateNative() {
     if (!shadow) return;
     static uint32_t frames = 0;
     if (++frames % 600) return;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < kRoutines; i++)
         LOGI("native: shadow %05X: %llu calls compared, %llu differ", kVa[i],
              (unsigned long long)g_stats[i].calls.load(), (unsigned long long)g_stats[i].mismatches.load());
 }
@@ -236,6 +306,9 @@ X86_FUNC(sub_000117E0) { Run<N117E0>(ctx, base, __imp__sub_000117E0, 2, 2, 12); 
 X86_FUNC(sub_00011860) { Run<N11860>(ctx, base, __imp__sub_00011860, 3, 5, 12); }
 X86_FUNC(sub_00011891) { Run<N11891>(ctx, base, __imp__sub_00011891, 4, 5, 12); }
 X86_FUNC(sub_000118C0) { Run<N118C0>(ctx, base, __imp__sub_000118C0, 5, 5, 12); }
+// the 16-bit float conversions (2026-11-25, the next two down the console profile: 2.8 % and 1.4 % of the thread)
+X86_FUNC(sub_000E3390) { Run<NE3390>(ctx, base, __imp__sub_000E3390, 6, 8, 2); }
+X86_FUNC(sub_000E3300) { Run<NE3300>(ctx, base, __imp__sub_000E3300, 7, 8, 2); }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
     ctx.esp -= 4;
