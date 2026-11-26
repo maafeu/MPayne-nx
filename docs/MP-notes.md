@@ -830,3 +830,17 @@ user changes the profile, then decide per level.
   measurement should decide whether anything is done about it.
 - Not tried: a whole playthrough (the levels were reached through New Game and the game's developer mode); on the
   console only Docks B-2, at Horizon-OC's 1581 MHz.
+
+### Decisions while the user is away (2026-11-26 07:30-; the user: "continue to work uninterrupted ... make sensible decisions, write them down")
+
+- **The console series** (the user: "Yes, arrange it"): no other port session runs on this PC, so the console is this
+  session's. At 07:31 it answered neither sys-botbase nor ping (asleep since the survey; it cannot be woken over the
+  network). A background watcher pings it every minute; the series runs as soon as it answers, with the usual checks
+  (the tile's name read before A, the running title checked, only `sdmc:/switch/MP-nx` touched, no file read during a
+  run). The user's message is taken as the word for the runs of this series.
+- **PGO**: the profile of the title's thread is 88 % the game's recompiled code with no routine over 3 %, and the host's
+  own share (the render thread hand-over 3.8 %, `x86_icall` 2.9 %) is already delta-coded; the broad lever left is the
+  compiler's. LTO gave this game 7.8 % where it gave MP2 nothing, so PGO is tried here too (MP2's PGO was in the noise).
+  Trained in Ryujinx: block and edge counts depend on the code paths taken, not on the machine. The instrumented build
+  is not LTO; the use build is LTO with the profile, in the same build folder. It ships only if a console A/B (ABBA
+  against the current LTO NRO, a control in the same session) shows a clear gain, and only with the picture unchanged.
