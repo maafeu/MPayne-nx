@@ -131,6 +131,9 @@ void Pace();
 void HoldFrameRate(uint32_t fps);
 // MP2-nx, the Switch host: the frame cap the last Pace used (after fps_adaptive and HoldFrameRate); 0 none yet
 uint32_t FrameCapNow();
+// MP-nx (2026-11-26): the CPU at mhz for the level now loading, 0 back to the run's own rate (cpu_clock, else the
+// system's). The Switch host only (nothing elsewhere); a clock manager's profile for the tile may hold it
+void LevelCpuClock(uint32_t mhz);
 // MP2-nx, the Switch host: the render thread's handle (render_thread), whose CPU time Pace's adaptive cap weighs too
 void SetRenderThread(uint32_t handle);
 

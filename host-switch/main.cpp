@@ -427,7 +427,11 @@ namespace clocks {
 void Apply(uint32_t cpu_mhz, uint32_t gpu_mhz, uint32_t mem_mhz);  // clocks.cpp
 void Log();
 void StartQuantum(uint32_t ms);
+void LevelCpu(uint32_t mhz);
 }  // namespace clocks
+namespace app {
+void LevelCpuClock(uint32_t mhz) { clocks::LevelCpu(mhz); }
+}  // namespace app
 namespace prof {
 void Start(uint32_t after_seconds);  // prof.cpp
 }  // namespace prof

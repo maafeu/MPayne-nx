@@ -335,8 +335,11 @@ double MeasureMhzOwnTicks() {
 
 }  // namespace
 
+uint32_t g_run_cpu_mhz = 0;  // cpu_clock as Apply had it: what LevelCpu(0) goes back to
+
 // at boot, after the settings are read: each clock not 0 is set for the run
 void Apply(uint32_t cpu_mhz, uint32_t gpu_mhz, uint32_t mem_mhz) {
+    g_run_cpu_mhz = cpu_mhz;
     const uint32_t mhz[3] = {cpu_mhz, gpu_mhz, mem_mhz};
     g_main = threadGetCurHandle();
     Up();  // the keeper thread: the clocks kept, and the thread census every 10 s
@@ -375,6 +378,25 @@ void TestGpu(uint32_t mhz) {
     uint32_t hz = 0;
     if (!g_rst || c.open) Get(1, &hz);
     LOGI("clock: GPU now %u.%u MHz (test_gpu_clocks step %u)", hz / 1000000u, (hz / 100000u) % 10u, mhz);
+}
+
+// MP-nx (2026-11-26), cpu_clock_levels (src/common/options.h): the CPU at mhz while a listed level is loaded, kept by
+// the keeper as cpu_clock is; 0 goes back to cpu_clock, or without one to the rate the system had (and stops keeping
+// it). The rate read back and measured, for the log.
+void LevelCpu(uint32_t mhz) {
+    if (!Up()) return;
+    Clock& c = g_clk[0];
+    if (mhz) {
+        Want(0, mhz * 1000000u);
+    } else if (g_run_cpu_mhz) {
+        Want(0, g_run_cpu_mhz * 1000000u);
+    } else {
+        if (g_rst && !c.open) return;  // never changed: nothing to put back
+        if (c.set_hz && c.old_hz) Set(0, c.old_hz);
+        c.set_hz = 0;
+    }
+    svcSleepThread(20000000ull);  // the regulator's settle
+    LOGI("clock: CPU for the level %u MHz asked, measured at %.0f MHz", mhz ? mhz : g_run_cpu_mhz, MeasureMhz());
 }
 
 // guest_quantum_ms (a test aid, 0 off): the quantum thread above, beside the keeper

@@ -74,6 +74,12 @@ struct Options {
     // MP-nx: 1 puts a peak limiter on the output (audio/limiter.h) where stacked gunshots would clip; a change to
     // the sound, so 0 here (the game's own) and on in the shipped settings (the user's decision, 2026-11-25)
     uint32_t audio_limiter = 0;
+    // MP-nx (2026-11-26): the CPU at cpu_clock_level_mhz while one of cpu_clock_levels is loaded (level names as the
+    // game's .max files have them, "p2_l2b-1, p2_l2b-2"), back to the run's own rate (cpu_clock, else the system's)
+    // at the next level not listed; 0 or an empty list: the clocks never change. The Switch host only, capped at
+    // 1785 MHz; a clock manager with a profile for the tile (Horizon-OC) holds the CPU where its profile says
+    std::string cpu_clock_levels;
+    uint32_t cpu_clock_level_mhz = 0;
     std::string language = "int";  // one of kLanguages
     bool infinite_ammo = false;  // cheat: the player's magazine and reserve never go down
     uint32_t rapid_fire = 1;  // cheat: times the player's rate of fire, 1 the game's

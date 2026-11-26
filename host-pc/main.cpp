@@ -263,6 +263,8 @@ void HoldFrameRate(uint32_t fps) {
     g_hold_until = (std::chrono::steady_clock::now() + std::chrono::milliseconds(250)).time_since_epoch().count();
 }
 
+void LevelCpuClock(uint32_t) {}  // the PC's clocks are its own
+
 void Pace() {
     using clock = std::chrono::steady_clock;
     static clock::time_point next = clock::now();

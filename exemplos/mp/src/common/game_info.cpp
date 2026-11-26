@@ -48,6 +48,8 @@ void Load(const void* table) {
     if (const toml::table* keys = t["keys"].as_table())
         for (auto&& [id, value] : *keys)
             if (auto v = value.value<std::string>()) o.keys[std::string(id.str())] = *v;
+    o.cpu_clock_levels = t["cpu_clock_levels"].value_or(o.cpu_clock_levels);
+    o.cpu_clock_level_mhz = uint32_t(t["cpu_clock_level_mhz"].value_or(int64_t(o.cpu_clock_level_mhz)));
     // a test aid, never saved (options.h)
     o.test_level = uint32_t(t["test_level"].value_or(int64_t(0)));
     o.test_level_command = t["test_level_command"].value_or(o.test_level_command);
@@ -77,6 +79,8 @@ void Save(void* table) {
     t.insert("left_stick_sensitivity", double(o.left_sensitivity));
     t.insert("right_stick_sensitivity", double(o.right_sensitivity));
     t.insert("language", o.language);
+    t.insert("cpu_clock_levels", o.cpu_clock_levels);
+    t.insert("cpu_clock_level_mhz", int64_t(o.cpu_clock_level_mhz));
     toml::table keys;
     for (const auto& [id, value] : o.keys) keys.insert(id, value);
     t.insert("keys", keys);

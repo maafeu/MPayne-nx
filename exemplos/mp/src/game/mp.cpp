@@ -68,9 +68,40 @@ void FormatUtilityDrive() {
 // weapons\reload_jackhammer.wav from the middle of another sound). Not started here: the game opens its loose files
 // (data\database\sounds, music) from the disc as its PC build does, and everything else from the archives as before.
 #include "xdk/hle.h"
+
+namespace game {
+// MP-nx (2026-11-26), cpu_clock_levels (options.h): a level's .max file names the level as it loads ("p2_l2b-2.max";
+// sharedDB.max at boot). Listed: the CPU at cpu_clock_level_mhz; the next level not listed: back to the run's rate.
+// Nothing at all while either setting is empty.
+void LevelClock(const std::string& file) {
+    const Options& o = Opt();
+    static bool raised = false;
+    std::string name = file;
+    if (size_t slash = name.find_last_of("\\/"); slash != std::string::npos) name = name.substr(slash + 1);
+    if (name.size() > 4 && (name.compare(name.size() - 4, 4, ".max") == 0 || name.compare(name.size() - 4, 4, ".MAX") == 0))
+        name.resize(name.size() - 4);
+    bool listed = false;
+    if (o.cpu_clock_level_mhz && !name.empty()) {
+        size_t at = 0;
+        const std::string& l = o.cpu_clock_levels;
+        while (at < l.size() && !listed) {
+            size_t end = l.find_first_of(", ;", at);
+            if (end == std::string::npos) end = l.size();
+            listed = l.compare(at, end - at, name) == 0 && end > at;
+            at = end + 1;
+        }
+    }
+    if (listed == raised) return;
+    raised = listed;
+    LOGI("mp: level %s: the CPU %s", name.c_str(), listed ? "raised for it (cpu_clock_levels)" : "back to the run's rate");
+    app::LevelCpuClock(listed ? o.cpu_clock_level_mhz : 0);
+}
+}  // namespace game
+
 void MpStartReplay(X86Context& ctx, uint8_t*) {
-    LOG_FIRST(8, "mp: file-access replay of %s not started (the files are read directly)",
-              kernel::ReadCString(kernel::R32(ctx.esp + 4)).c_str());
+    const std::string file = kernel::ReadCString(kernel::R32(ctx.esp + 4));
+    LOG_FIRST(8, "mp: file-access replay of %s not started (the files are read directly)", file.c_str());
+    game::LevelClock(file);
     kernel::Return(ctx, 0, 0);
 }
 X86_FUNC(sub_000F3FC0) { MpStartReplay(ctx, base); }
