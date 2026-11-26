@@ -722,9 +722,9 @@ before the port asked anything and reset to 1581 / 1600 within the second; a pro
 change not saved). Its halves 22.0-22.1 ms (45.3 fps): the memory pulled between 1065 and 1600 costs about 1.1 ms.
 
 Run S3 (23:47, after the user checked Horizon-OC again, the same request): about four minutes in, on the main menu, the
-console stopped answering and was found frozen. Candidates: the memory at 1065 MHz for minutes (the step the clock
-service took for 1331; Horizon-OC writes its own memory tables), or the file-server read of the log while the game wrote
-it (it failed). From now on: stock measured with `cpu_clock` and `mem_clock` both 0 (the system's own rates), and no log
+console stopped answering and was found frozen. Its log (read after the restart) ends at 36.5 s, in the intro film, right after the file-server
+read of that log while the game wrote it; the clocks had been pulled back every second as in S1 and S2, which ran for
+minutes. **The read froze the console**: sys-ftpd-light does not survive reading a file the game has open for writing. From now on: stock measured with `cpu_clock` and `mem_clock` both 0 (the system's own rates), and no log
 read during a run.
 
 Estimate for stock clocks meanwhile (the title's thread scaled by the CPU clock, from N1's 20.94 ms at 1581): Docks B-2
