@@ -892,3 +892,15 @@ user changes the profile, then decide per level.
   code 86.6 %, the host 11.6 %, the Xbox D3D library's recompiled code only 1.1 % (so no gain in taking more of D3D
   over); after the vector, skinning and bounds natives, nothing over about 1.6 % a routine. The remaining matrix
   helpers (0x11680, 0x119CC, 0x11990, 0x11A85, 0x12B00) are constructors and copies, integer moves with little to cut.
+- **A forwarder for the stock-clock runs (the user's question, 2026-11-26)**: title takeover borrows the tile's title
+  ID, and Horizon-OC's profile for Arkanoid's ID pins 1581 / 1600 / 460. A forwarder is a title of its own, so no
+  profile applies (unless Horizon-OC has one for every title: the log's first `clock:` lines say), and it is how the
+  game will be started in the end. Made on the console with Sphaira (the user's, as for banjo-nx): MP-nx in its list,
+  X, Options, Install Forwarder, Address Space 39-bit (what retail games use, and what title takeover gave), Create
+  Forwarder. Sphaira's id is the first 8 bytes of the SHA-256 of the NRO's path written twice (banjo-nx's
+  `threading_switch.cpp`; the formula gives the user's banjo-nx and renut-nx ids): for `sdmc:/switch/MP-nx/MP-nx.nro`
+  **051CF0FC0E6CD000** (011CF0FC0E6CC000 in Sphaira's native-game mode; without `sdmc:` 050DC6E5E43C3000 /
+  010DC6E5E43C2000). That is the title the launch check expects. It starts the NRO on the card, so a new NRO needs no
+  new forwarder while the path stays. Kept plain: three cores, as with title takeover; banjo-nx's four-core NPDM would
+  move work to another core, which the user's rules exclude. Installing it is the user's (outside
+  `sdmc:/switch/MP-nx`).
