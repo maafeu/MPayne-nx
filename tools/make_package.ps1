@@ -1,5 +1,5 @@
 # MP-nx: the console package in ..\out\package (outside the repo: it holds the recompiled game, never published).
-#   powershell -ExecutionPolicy Bypass -File tools\make_package.ps1 [-Version 0.1.0] [-Out ..\out\package]
+#   powershell -ExecutionPolicy Bypass -File tools\make_package.ps1 [-Version 0.1.0] [-Out ..\out\package] [-Build mp-dk-lto]
 # sd\switch\MP-nx\   the NRO and the shipped settings, for the card
 # configs\           MP-nx_play.toml (diagnostics off), MP-nx_ab.toml (in-run A/B, 30 s halves, the control target)
 # analysis\          the ELF of this NRO (for console profiles and crash addresses), a source snapshot (git archive of
@@ -12,14 +12,16 @@ param(
     [switch]$WithNro,
     # the commit the NRO in build\mp-dk was built from, when HEAD moved on since (later commits only outside the
     # Switch build: the README says so, with the files they touched)
-    [string]$NroCommit = ''
+    [string]$NroCommit = '',
+    # MP-nx (2026-11-25): the build folder under build\ the NRO and ELF come from (mp-dk-lto: the LTO build)
+    [string]$Build = 'mp-dk'
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..").Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $out = (Resolve-Path $Out).Path
-$nro = Join-Path $root 'build\mp-dk\MP-nx.nro'
-$elf = Join-Path $root 'build\mp-dk\MP-nx.elf'
+$nro = Join-Path $root "build\$Build\MP-nx.nro"
+$elf = Join-Path $root "build\$Build\MP-nx.elf"
 $xbe = Join-Path $root 'exemplos\mp\assets\default.xbe'
 foreach ($f in $nro, $elf, $xbe) { if (-not (Test-Path $f)) { throw "missing $f" } }
 $dirty = git -C $root status --porcelain
