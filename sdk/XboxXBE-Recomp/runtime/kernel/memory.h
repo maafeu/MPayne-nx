@@ -35,7 +35,10 @@ struct RegionInfo {
 bool QueryVirtual(uint32_t addr, RegionInfo& out);
 void ReserveImage(uint32_t base, uint32_t size);
 
-uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint32_t align);
+// host: memory a host layer uses where the Xbox's libraries use none (a renderer's ring for vertices drawn from the
+// title's memory, its scratch push buffer); MmQueryStatistics leaves it out of what the title is told is used
+uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint32_t align, bool host = false);
+void SetHostContiguous(uint32_t va, bool host);  // a block from AllocContiguous counted (false) or not (true) from now
 void FreeContiguous(uint32_t va);
 uint32_t AllocationSize(uint32_t va);  // any allocator, 0 if unknown
 

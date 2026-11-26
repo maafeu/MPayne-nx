@@ -250,6 +250,7 @@ public:
         auto it = used_.find(a);
         if (it == used_.end()) return false;
         uint32_t size = it->second;
+        used_bytes_ -= size;
         used_.erase(it);
         if (size_out) *size_out = size;
         Release(a, size);
@@ -272,26 +273,29 @@ public:
         }
     }
 
-    void Forget(uint32_t a) { used_.erase(a); }
+    void Forget(uint32_t a) {
+        auto it = used_.find(a);
+        if (it == used_.end()) return;
+        used_bytes_ -= it->second;
+        used_.erase(it);
+    }
 
     uint32_t SizeOf(uint32_t a) const {
         auto it = used_.find(a);
         return it == used_.end() ? 0 : it->second;
     }
 
-    uint64_t Used() const {
-        uint64_t n = 0;
-        for (auto& u : used_) n += u.second;
-        return n;
-    }
+    uint64_t Used() const { return used_bytes_; }
 
 private:
     void Take(uint32_t a, uint32_t size) {
         Remove(a, size);
         used_[a] = size;
+        used_bytes_ += size;
     }
     std::map<uint32_t, uint32_t> free_;
     std::map<uint32_t, uint32_t> used_;
+    uint64_t used_bytes_ = 0;  // the sizes in used_
 };
 
 static Ranges g_contig, g_system, g_stacks;
@@ -305,6 +309,20 @@ struct Reservation {
 };
 static std::map<uint32_t, Reservation> g_reserved;
 static Ranges g_user;
+static uint64_t g_virtual_committed = 0;  // MP-nx: the pages committed in g_reserved, for MmQueryStatistics
+
+static uint64_t CommittedPages(const Reservation& r) {
+    uint64_t n = 0;
+    for (uint8_t c : r.commit) n += c;
+    return n;
+}
+
+// a reservation put at a, the count kept (one already there, which the callers never leave, is replaced)
+static void PutReservation(uint32_t a, Reservation r) {
+    if (auto it = g_reserved.find(a); it != g_reserved.end()) g_virtual_committed -= CommittedPages(it->second);
+    g_virtual_committed += CommittedPages(r);
+    g_reserved[a] = std::move(r);
+}
 
 static void EnsureRanges() {
     if (g_ranges_ready) return;
@@ -322,8 +340,7 @@ void ReserveImage(uint32_t base, uint32_t size) {
     uint32_t b = base & ~0xFFFFu;
     uint32_t e = (base + size + 0xFFFF) & ~0xFFFFu;
     g_user.Remove(b, e - b);
-    Reservation r{e - b, 4, std::vector<uint8_t>((e - b) / kPage, 1)};  // 4 is PAGE_READWRITE
-    g_reserved[b] = std::move(r);
+    PutReservation(b, Reservation{e - b, 4, std::vector<uint8_t>((e - b) / kPage, 1)});  // 4 is PAGE_READWRITE
     Commit(b, e - b);
 }
 
@@ -356,7 +373,7 @@ uint32_t AllocateVirtual(uint32_t& base, uint32_t& size, uint32_t type, uint32_t
             if (!a) return 0xC0000017;  // STATUS_NO_MEMORY
             g_user.Forget(a);
         }
-        g_reserved[a] = Reservation{sz, protect, std::vector<uint8_t>(sz / kPage, 0)};
+        PutReservation(a, Reservation{sz, protect, std::vector<uint8_t>(sz / kPage, 0)});
         base = a;
         size = sz;
     }
@@ -368,7 +385,11 @@ uint32_t AllocateVirtual(uint32_t& base, uint32_t& size, uint32_t type, uint32_t
         uint32_t end = (base + size + kPage - 1) & ~(kPage - 1);
         if (end > start + r->size) return 0xC0000018;  // STATUS_CONFLICTING_ADDRESSES
         Commit(first, end - first);
-        for (uint32_t p = first; p < end; p += kPage) r->commit[(p - start) / kPage] = 1;
+        for (uint32_t p = first; p < end; p += kPage) {
+            uint8_t& c = r->commit[(p - start) / kPage];
+            g_virtual_committed += !c;
+            c = 1;
+        }
         base = first;
         size = end - first;
     }
@@ -383,6 +404,7 @@ uint32_t FreeVirtual(uint32_t& base, uint32_t& size, uint32_t type) {
     if (type & kMemRelease) {
         uint32_t sz = r->size;
         Decommit(start, sz);
+        g_virtual_committed -= CommittedPages(*r);
         g_reserved.erase(start);
         g_user.Release(start, sz);
         base = start;
@@ -392,7 +414,11 @@ uint32_t FreeVirtual(uint32_t& base, uint32_t& size, uint32_t type) {
     uint32_t first = base & ~(kPage - 1);
     uint32_t end = size ? (base + size + kPage - 1) & ~(kPage - 1) : start + r->size;
     Decommit(first, end - first);
-    for (uint32_t p = first; p < end; p += kPage) r->commit[(p - start) / kPage] = 0;
+    for (uint32_t p = first; p < end; p += kPage) {
+        uint8_t& c = r->commit[(p - start) / kPage];
+        g_virtual_committed -= c;
+        c = 0;
+    }
     base = first;
     size = end - first;
     return 0;
@@ -426,7 +452,10 @@ bool QueryVirtual(uint32_t addr, RegionInfo& out) {
     return true;
 }
 
-uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint32_t align) {
+static std::map<uint32_t, uint32_t> g_host_blocks;  // contiguous blocks a host layer asked for: address, size
+static uint64_t g_host_bytes = 0;
+
+uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint32_t align, bool host) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     EnsureRanges();
     size = (size + kPage - 1) & ~(kPage - 1);
@@ -443,11 +472,33 @@ uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint3
     }
     Commit(a, size);
     std::memset(g_base + a, 0, size);
+    if (host) {
+        g_host_blocks[a] = size;
+        g_host_bytes += size;
+    }
     return a;
+}
+
+void SetHostContiguous(uint32_t va, bool host) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    const uint32_t size = g_contig.SizeOf(va);
+    auto it = g_host_blocks.find(va);
+    if (!size || host == (it != g_host_blocks.end())) return;
+    if (host) {
+        g_host_blocks[va] = size;
+        g_host_bytes += size;
+    } else {
+        g_host_bytes -= it->second;
+        g_host_blocks.erase(it);
+    }
 }
 
 void FreeContiguous(uint32_t va) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (auto it = g_host_blocks.find(va); it != g_host_blocks.end()) {
+        g_host_bytes -= it->second;
+        g_host_blocks.erase(it);
+    }
     uint32_t size;
     if (g_contig.Free(va, &size)) Decommit(va, size);
 }
@@ -509,17 +560,18 @@ uint32_t VirtualFromPhysical(uint32_t pa) {
     return pa;
 }
 
+// MP-nx (2026-11-26): what MmQueryStatistics tells the title, from running counts (it walked every reserved page's
+// commit byte, and Max Payne asks GlobalMemoryStatus once per projectile in the scene each frame). Contiguous memory
+// a host layer asked for is not counted: the Xbox had none of it, and the title's own budget checks (5 MB, 3.5 MB
+// free) were made for the Xbox's 64 MB.
 Stats Query() {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Stats s{};
     s.total_pages = kPhysicalSize / kPage;
-    uint64_t vc = 0;
-    for (auto& [a, r] : g_reserved)
-        for (uint8_t c : r.commit) vc += c;
-    s.virtual_committed = uint32_t(vc);
-    s.contiguous_used = uint32_t(g_contig.Used() / kPage);
+    s.virtual_committed = uint32_t(g_virtual_committed);
+    s.contiguous_used = uint32_t((g_contig.Used() - g_host_bytes) / kPage);
     s.system_used = uint32_t(g_system.Used() / kPage);
-    uint64_t used = vc + s.contiguous_used + s.system_used;
+    uint64_t used = uint64_t(s.virtual_committed) + s.contiguous_used + s.system_used;
     s.available_pages = used >= s.total_pages ? 0 : uint32_t(s.total_pages - used);
     return s;
 }

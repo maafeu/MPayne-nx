@@ -248,7 +248,7 @@ uint32_t ScratchPush(uint32_t bytes = 0) {
     uint32_t need = std::max<uint32_t>(0x10000, (bytes + 0x1FFF) & ~0xFFFu);
     if (need > g_scratch_size) {
         if (g_scratch_push) mem::FreeContiguous(g_scratch_push);
-        g_scratch_push = mem::AllocContiguous(need, 0, 0xFFFFFFFF, 0x1000);
+        g_scratch_push = mem::AllocContiguous(need, 0, 0xFFFFFFFF, 0x1000, true);  // host: the Xbox has none
         g_scratch_size = need;
     }
     SetDev(kDevPush, g_scratch_push);
@@ -394,14 +394,57 @@ PresentParams ReadPresentParams(uint32_t pp) {
     return p;
 }
 
+// MP-nx (2026-11-26): the frame buffers a Reset stops using, kept for a later Reset that asks for buffers of the same
+// size. The library frees them and makes new ones; this made new ones each time and kept the old, and a graphic novel
+// page (no depth buffer) and its level (one) change it at every page: 3.6 MB left behind each time, by a level's play
+// 18 surfaces, 21.6 MB of the Xbox's 64, and MmQueryStatistics left the game none free (Max Payne then refused every
+// projectile a mesh, and the projectiles piled up in the scene: docs/MP-notes.md). Reused rather than freed: titles
+// keep back buffer pointers, a render thread may still draw to the old ones, and the renderers know a target by its
+// address, size and whether it is depth (never by the title's format: one colour format, one depth format), so a
+// spare of the same size serves any format, its header written as NewSurface writes a new one's. A spare is left out
+// of the memory the title is told is used, as the library's freed one would be.
+struct SurfaceKind {
+    uint32_t w = 0, h = 0, fmt = 0, bpp = 0;
+    bool depth = false;
+};
+std::vector<std::pair<SurfaceKind, uint32_t>> g_spare_surfaces;  // what it was made as, header
+SurfaceKind g_buffer_kind, g_depth_kind;
+
+void SpareSurface(const SurfaceKind& k, uint32_t hdr) {
+    g_spare_surfaces.push_back({k, hdr});
+    mem::SetHostContiguous(mem::VirtualFromPhysical(R32(hdr + kResData)), true);
+}
+
+uint32_t TakeSurface(const SurfaceKind& k) {
+    for (size_t i = 0; i < g_spare_surfaces.size(); i++) {
+        const SurfaceKind& s = g_spare_surfaces[i].first;
+        if (s.w != k.w || s.h != k.h || s.bpp != k.bpp || s.depth != k.depth) continue;
+        const uint32_t hdr = g_spare_surfaces[i].second;
+        g_spare_surfaces.erase(g_spare_surfaces.begin() + std::ptrdiff_t(i));
+        mem::SetHostContiguous(mem::VirtualFromPhysical(R32(hdr + kResData)), false);
+        W32(hdr + kResCommon, 0x000D0001);
+        W32(hdr + kResLock, 0);
+        W32(hdr + kContainerFormat, 0x00010021 | (k.fmt << 8));
+        W32(hdr + kSurfaceParent, 0);
+        return hdr;
+    }
+    return NewSurface(k.w, k.h, k.fmt, k.bpp);
+}
+
 void CreateBuffers(const PresentParams& p) {
-    uint32_t color_fmt = gpu::LinearColorFormat(p.format);
+    for (uint32_t i = 0; i < g_buffers.size(); i++) {
+        if (g_buffers[i]) SpareSurface(g_buffer_kind, g_buffers[i]);
+        g_buffers[i] = 0;
+    }
+    if (g_depth) SpareSurface(g_depth_kind, g_depth);
+    g_buffer_kind = {p.width, p.height, gpu::LinearColorFormat(p.format), 4, false};
     g_buffer_count = std::min<uint32_t>(p.count + 1, 3);
-    for (uint32_t i = 0; i < g_buffer_count; i++) g_buffers[i] = NewSurface(p.width, p.height, color_fmt, 4);
+    for (uint32_t i = 0; i < g_buffer_count; i++) g_buffers[i] = TakeSurface(g_buffer_kind);
     g_depth = 0;
     if (p.auto_depth) {
         uint32_t zf = gpu::LinearDepthFormat(p.depth_format);
-        g_depth = NewSurface(p.width, p.height, zf, zf == 0x30 || zf == 0x31 ? 2 : 4);  // 0x30 LIN_D16, 0x31 LIN_F16
+        g_depth_kind = {p.width, p.height, zf, zf == 0x30 || zf == 0x31 ? 2u : 4u, true};  // 0x30 LIN_D16, 0x31 LIN_F16
+        g_depth = TakeSurface(g_depth_kind);
     }
 }
 
@@ -1647,7 +1690,7 @@ uint32_t g_up_fence[2] = {};
 
 uint32_t UpVertices(const void* src, uint32_t bytes) {
     if (!g_up_ring) {
-        g_up_ring = mem::AllocContiguous(kUpRing, 0, 0xFFFFFFFF, 0x1000);
+        g_up_ring = mem::AllocContiguous(kUpRing, 0, 0xFFFFFFFF, 0x1000, true);  // host: the Xbox has none
         g_up_header = mem::AllocSystem(kHeaderBytes);
         std::memset(HostPtr(g_up_header), 0, kHeaderBytes);
         W32(g_up_header + kResCommon, 1);  // a vertex buffer, one reference
