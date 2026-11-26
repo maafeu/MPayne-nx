@@ -39,7 +39,7 @@ X86_EXTERN_FUNC(__imp__sub_000E3300);
 
 namespace game {
 std::atomic<bool> g_native{true};
-std::atomic<bool> g_native_skin{true};  // native_skin.cpp's loop; ab_target "skin" turns it alone off in B halves
+std::atomic<bool> g_native_skin{true};  // native_skin.cpp's and native_bounds.cpp's loops; ab_target "skin" turns them alone off in B halves
 std::atomic<bool> g_native_shadow{false};
 }  // namespace game
 
@@ -285,6 +285,8 @@ inline void Run(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, ui
 namespace game {
 uint64_t SkinShadowCalls();  // native_skin.cpp
 uint64_t SkinShadowDiffs();
+uint64_t BoundsShadowCalls();  // native_bounds.cpp
+uint64_t BoundsShadowDiffs();
 // once a frame (d3d8.cpp's swap): the natives on unless the options or the A/B's B half say otherwise; with the shadow
 // check on, its counts every 10 s
 void UpdateNative() {
@@ -303,6 +305,8 @@ void UpdateNative() {
              (unsigned long long)g_stats[i].calls.load(), (unsigned long long)g_stats[i].mismatches.load());
     LOGI("native: shadow 2E8850 (skinning, src/game/native_skin.cpp): %llu calls compared, %llu differ",
          (unsigned long long)SkinShadowCalls(), (unsigned long long)SkinShadowDiffs());
+    LOGI("native: shadow 2FC3C0 (bounds, src/game/native_bounds.cpp): %llu calls compared, %llu differ",
+         (unsigned long long)BoundsShadowCalls(), (unsigned long long)BoundsShadowDiffs());
 }
 }  // namespace game
 
