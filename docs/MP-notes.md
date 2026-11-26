@@ -721,6 +721,12 @@ Run S2 (23:34, after the user switched the tile's profile off, the same request)
 before the port asked anything and reset to 1581 / 1600 within the second; a profile still applies (a global one, or the
 change not saved). Its halves 22.0-22.1 ms (45.3 fps): the memory pulled between 1065 and 1600 costs about 1.1 ms.
 
+Run S3 (23:47, after the user checked Horizon-OC again, the same request): about four minutes in, on the main menu, the
+console stopped answering and was found frozen. Candidates: the memory at 1065 MHz for minutes (the step the clock
+service took for 1331; Horizon-OC writes its own memory tables), or the file-server read of the log while the game wrote
+it (it failed). From now on: stock measured with `cpu_clock` and `mem_clock` both 0 (the system's own rates), and no log
+read during a run.
+
 Estimate for stock clocks meanwhile (the title's thread scaled by the CPU clock, from N1's 20.94 ms at 1581): Docks B-2
 about 32 ms a frame, about 31 fps free, a steady 30 with the adaptive cap; by the PC's per-level figures about half the
 levels at 60. Part Ib's street well under 30.
