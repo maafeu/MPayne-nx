@@ -878,3 +878,17 @@ user changes the profile, then decide per level.
   ways, registers, control and status words, temporaries, frame, arguments and vertices compared (Docks B-2 45,000
   calls, Part II's `p2_l1-2` firefight 25,000; the locked buffer the same address each time): **0 differences**.
   `ab_target = "skin"` turns it alone off in an A/B's B halves, for the console's in-run measurement.
+- **The bounding-sphere loops as natives (10:10-10:40, commit 7d5c29b, `src/game/native_bounds.cpp`)**: 0x2FC3C0, 2.3 %
+  of the title's thread in Docks B-2 and about 500 calls a frame there (counted by the shadow check: 2 million in
+  70 s). It finds a vertex range's box (six exact compares a vertex, from +-FLT_MAX), its centre as three 16-bit floats,
+  then the largest squared distance from the centre (a 0x118C0 subtraction and a squared length a vertex), its square
+  root as a 16-bit float nudged up a step if it came out below. Only the two loops are native; the rest of the function
+  is the recompiled code as generated, copied by `tools/scripts/make_native_bounds.py` (run it again whenever the
+  generated code is made again). PC shadow check, the whole function both ways from the same state (registers,
+  control and status words, the caller's x87 slots, mm/xmm, the temporaries, the frame, the output): Docks B-2
+  2,039,684 calls, Part II's `p2_l1-2` 1,587,200, **0 differences**; the earlier natives in the same run (tens of
+  millions of calls each) 0 as well. `ab_target = "skin"` turns both loop natives off in B halves.
+- **What is left on the title's thread** (the console profile of Docks B-2, before today's natives): the game's own
+  code 86.6 %, the host 11.6 %, the Xbox D3D library's recompiled code only 1.1 % (so no gain in taking more of D3D
+  over); after the vector, skinning and bounds natives, nothing over about 1.6 % a routine. The remaining matrix
+  helpers (0x11680, 0x119CC, 0x11990, 0x11A85, 0x12B00) are constructors and copies, integer moves with little to cut.
