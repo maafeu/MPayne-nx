@@ -1110,6 +1110,23 @@ unlisted level, and a docked run, which needs the console in its dock.
   talks to sys-clk's service, so "not running") and no Horizon-OC overlay. `horizon-oc-overlay.ovl` put there
   (1,540,156 bytes, read back: SHA-256 eb78e9aa..., the package's). Nothing else changed: the old overlay left in
   place, the package's `config/horizon-oc/lang` not copied (needed only if the overlay shows no texts).
+- **Horizon-OC's settings read through its overlay** (the user opened each page, the screenshots read here,
+  `out/console/p/hoc_overlay_*.jpg`; nothing changed). The overlay works (Ultrahand lists "Horizon OC 2.5.1"; it
+  shows live clocks, so it and the sysmodule match). Under hbmenu (the Arkanoid title) it shows Max Payne 2's profile
+  in force (CPU 1581, GPU 460.8, memory 1600) and the profile "USB Charger" (the console was on a charger then; the
+  test runs were on battery). Temporary Overrides: CPU, GPU, memory "Do not override", its Governor CPU and GPU "Do
+  Not Override". Global profile: Docked, Handheld and PD Charger all "Do not override" (CPU, GPU, memory), the
+  Handheld Governor "Do Not Override". Settings: Governor Settings only "CPU Governor Minimum 612 MHz"; Safety:
+  Uncapped Clocks off, Thermal Throttle on at 70 C (the console ran at 44-48 C; the pull-back came half a second after
+  a fresh restart); General: polling interval 300 ms, experimental settings off. **Nothing visible sets 1020 for an
+  unprofiled title.** Two things fit what the logs show: the pull-back lands on exactly 1020 every time (stock, not a
+  governor's varying steps) within 0.4-0.9 s of each set, which matches Horizon-OC's 300 ms polling: it likely puts
+  the CPU back to the mode's stock rate when it sees a change on a title with nothing set. Why it let 1785 stand at
+  16:50 under the old forwarder is still unexplained.
+- **The way round it (a proposal, the user's decision):** a Horizon-OC app profile for the forwarder's title
+  05F335E311153000, made through the overlay's Edit App Profile while Max Payne runs, with the docked CPU at 1785, so
+  that Horizon-OC itself holds what the port asks docked, as it holds 1581 for Max Payne 2. Handheld can stay unset:
+  the tests show a steady 30 there even with the pull-back. A profile is per title and mode, not per level.
 - **What it means for the profile:** handheld gives a steady 30 in both levels tried (Docks B-1 even with the
   pull-back). Docked 60 at 1785 is hit directly: until the cause is found, docked play runs at 1020 for most of each
   second, so the heavier scenes would show a steady 30 docked. Not tested docked (the console stayed handheld).
