@@ -1032,3 +1032,14 @@ unlisted level, and a docked run, which needs the console in its dock.
   Sphaira's forwarder starts `sdmc:/switch/MP-nx/MP-nx.nro` by its path, and its title ID comes from the path, so the
   new one is a different title, **05F335E311153000** (for `sdmc:/switch/MPayne-nx/MPayne-nx.nro`, by the formula
   above that gave 051CF0FC0E6CD000). The old forwarder's tile is the user's to remove.
+- **The new forwarder checked on the console** (the user made it in Sphaira and removed the old tile, then "Yes,
+  check it", 2026-11-26 ~21:35; the Max Payne 2 session told before and after). The Home menu had one Max Payne tile
+  (beside a new Max Payne 2 one) and Arkanoid suspended: closed first (X, the dialog read on a screenshot, Close). The
+  selected tile read "Max Payne" on a screenshot before A; the running title then **05F335E311153000**, as computed.
+  The menu on screen at 95 s ("Resume Game" offered: the saves came along with the folder); closed with HOME, X,
+  Close; the log read after the close (`out/console/rename/mp_026.log`): `Path: sdmc:/switch/MPayne-nx`, the CPU
+  measured at **1020 MHz** at the start (no Horizon-OC profile for the new title either), handheld, frame cap 60
+  (the user's 0.1.7 settings, kept), the game from `sdmc:/switch/MPayne-nx/game` (sha1 3badc17e...), no error, the
+  menu at 60.0 fps, `Exit (0)`. The boot as in the six runs before the rename (the first 1,500 frames 5.5 fps, the
+  longest 21.7 s against 21.5-22.7). The one 14 s stall at the end is the game suspended behind the Home menu
+  before the close.
