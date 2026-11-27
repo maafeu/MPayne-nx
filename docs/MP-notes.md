@@ -1203,3 +1203,24 @@ unlisted level, and a docked run, which needs the console in its dock.
   shot is not proof that the menu takes input; the next scripts wait a few seconds more after it.
 - **The card** keeps this NRO (exact, so the picture is unchanged, and about 6 % faster in Docks B-1), with the
   shipped settings, the script `# no presses` and the developer file `.off`. Package 0.1.9.
+- **0x11680 (the 3x3 product, 1.5 %) and 0x233680 (a sort's comparison, 2.1 %) as natives** (commit 0a3149f):
+  `0x11680` is `this = this * m` for the 3x3 (each row: the first two products summed column by column, then the
+  third's added, each operation rounded as the precision control says, stored as floats; m read row by row after
+  the earlier rows were stored, as the original does, since m may be this). `0x233680` is a "comes before" for two
+  objects: two fld / fcomp / fnstsw compares of the float at +0x34 (al 1 below, al 0 above, ah the status word's
+  high byte as `fnstsw ax` left it), equal or unordered by the dword at +0 (unsigned). `ab_target = "m2"` turns
+  these two alone off. PC shadow check: Docks B-1 15.1 / 56.1 million calls, Docks B-2 12.0 / 25.5 million, 0
+  differences. LTO NRO 85434f54 (from 0a3149f); Ryujinx Docks B-1 clean (one uncut run this time, the clean-up
+  checked). **Console, in-run A/B** (`out/console/ab2`, `mp_038`, docked at 1785, Docks B-1, the frame rate free):
+  A (the natives) 17.85-17.94 ms, B 18.30-18.43 ms, four pairs: **0.46 ms less a frame, 2.5 %**; the control of the
+  same night's session (`ab1`, `mp_037`) put the halves within 0.05 ms. No error.
+- **Why the scripted presses landed a menu early (runs 4, b1, m1):** not input that was not ready. The main menu
+  shows at about 95 s, and the game's attract film starts about 14 s after it when nothing is pressed; my reading
+  of the 95 s screenshot took 10-20 s, so the first A sometimes skipped the film instead of choosing [developer],
+  and every later press landed one menu early (seven DOWNs wrap the main menu back to [developer]; then A, three
+  DOWNs and A tick "Display FPS"). Each time seen on the levels screenshot and put right (unticked, then on to the
+  level). Next time: the presses right after the menu screenshot, in the same command, or a check against a
+  reference picture of the menu.
+- **The card** keeps NRO 85434f54 with the shipped settings. Package 0.1.10. Together tonight's five natives take
+  about 8 % off Docks B-1's frame (docked at 1785: from about 20.5 to 18.9 ms by the A/Bs' halves; the two runs'
+  scenes differ, so the figures are each run's own).
