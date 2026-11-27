@@ -1006,7 +1006,11 @@ unlisted level, and a docked run, which needs the console in its dock.
   started from PowerShell through `Start-Process cmd.exe`, as a bare `cmd /c` in the agent's PowerShell ran nothing);
   the plain deko3d NRO `build\mp-dk` in 3.9 min (6cd63a26..., 26,498,978 bytes; the emulator script's default NRO;
   three `sdmc:/switch/MPayne-nx`, no `MP-nx`). The PGO build folder `mp-dk-pgo` was not made again: PGO was not
-  adopted. The PC folder's test settings and saves copied over from the old one (`MPayne-nx.toml`, `hdd`).
+  adopted. The PC folder's test settings and saves copied over from the old one (`MPayne-nx.toml`, `hdd`). The
+  recompiler's own build (`ferramentas\recompilador\build`) made again too, in 0.2 min (step 1 of `recompilar.ps1`
+  only, nothing generated): its cache and its `sdk_dir.txt`, which `xbe_recomp` reads, named the old folder, so the
+  next code generation would have failed. The helper scripts in `build\` (`emu_level.ps1`, `snow_emu.ps1`,
+  `lto_sweep.ps1`, `pgo_*`) renamed alike.
 - **Checked:** the NRO holds no `MP-nx` (13 `MPayne-nx`, `MPayne-nx.toml`, three `sdmc:/switch/MPayne-nx`); the code
   is the same source but the layout moved with the longer names (2.4 million bytes differ from the 0.1.8 candidate
   NRO 99629831, the same length). Ryujinx, one run (150 s, the emulator profile: clocks 0): `Path:
