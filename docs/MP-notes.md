@@ -1154,3 +1154,52 @@ unlisted level, and a docked run, which needs the console in its dock.
   pull-back). Docked, with the Horizon-OC profile, 1785 holds: 60 in Tenements A-1, an even 30 in Docks B-1. On a
   console with Horizon-OC the profile needs that app profile (TESTING.md says how); the handheld per-level raise
   stays partly pulled back (enough for a steady 30 in Docks B-1).
+
+## The console profile after LTO and the natives; the 4x3 matrix copies as natives (2026-11-27, night)
+
+- **On the user's "Continue working, I'm going to sleep. Do whatever needs to be done and document it all."** The
+  next target after the profile: the heavy levels' frame time (60 at stock needs the title's thread about twice as
+  fast; docked at 1785 Docks B-1 holds an even 30). First a fresh console profile, the last one being from before
+  LTO and the five natives since.
+- **The profile** (`out/console/prof1`, `mp_035` / `prof_035.bin`; the console was still docked, so 1785 MHz, not
+  stock; the frame rate free at 60 without the adaptive cap; `cpu_clock_levels` empty; the sampler from 150 s; Docks
+  B-1 from its start, 180-390 s, 205,051 samples of the title's thread): 48.7 fps, 20.5 ms of the title's thread a
+  frame. Still flat. Self time: the native 16-bit float load `NE3390` 6.1 % (tens of thousands of calls a frame, its
+  body already small), `x87_compare` 3.2 % (an out-of-line call from every x87 compare), the skinning loop 2.6 %,
+  `0x119CC` 2.4 %, `N11630` 2.3 %, `0x233680` 2.1 %, the bounds native 1.8 %, the render thread wait 1.8 %, `0x11990`
+  1.75 %, `0x11680` and `0x11A85` 1.45 % each, the other vector natives about 1 % each. `report_slot0.txt` has the
+  tables.
+- **0x11990 / 0x119CC, 0x11A80 / 0x11A85, 0x12190 / 0x121A0** (the recompiler split each at a jump target, so each
+  pair is one routine): the 4x3 matrix (a 3x3 and a translation, 48 bytes) copied (`0x11990`, 251 call sites), the 3x3
+  constructed from another (`0x11A80`: zeroed twice, then `0x11630`), and the 4x3 copy-constructed (`0x12190`, 104
+  sites: `0x11A80`, the translation and rows copied, the translation again, then all twelve words once more with `rep
+  movsd`). Natives in `native_math.cpp` (commit ed7f60c): the 48 (36) bytes moved once, which leaves the same memory
+  when the matrices lie apart from each other and from the stack slots the original writes, and for `0x12190` the
+  direction flag is clear; otherwise the original runs. Every register, the flags (the generated code's own: the
+  entry's for `0x11990` and `0x12190`, whose tail calls save the flags they loaded; `xor ecx, ecx`'s for `0x11A80`)
+  and every stack slot written (their pushes, `0x11630`'s, the return addresses, `0x11990`'s reuse of its argument's
+  slot and of the pushed `ecx`'s, which makes its `ecx` come back as `src + 0x18`) as the original leaves them.
+  `ab_target = "copy"` turns these three alone off in B halves.
+- **The shadow check had a blind spot:** its stack window ended at the return address, so a routine that writes its
+  own argument's slot (`0x11990` does) left the original to start from the changed slot: every call "differed" and
+  the run crashed, the original copying from the wrong address. The window now runs to the first argument's slot
+  (`kStkAbove` 8). Then, on the PC (`build/docks_b1_pc.txt`, `docks_b2_pc.txt`, `test_shadow = true` for the runs
+  only): Docks B-1 88.4 million / 38.5 / 35.6 million calls compared, Docks B-2 51.7 / 23.3 / 21.5 million, **0
+  differences**; the earlier natives 0 as well.
+- **The NRO** (`build/mp-dk-lto`, SHA-256 abfdfbca..., 26,650,530 bytes, from ed7f60c). Ryujinx, one run (Docks B-1
+  through the developer menu, `build/emu_level.ps1`): the level loaded, no error. A slip there: the command started
+  the level script a second time; the first run had finished, the second stopped at its first step (the developer
+  file already on), so only one emulator ran, but the first's clean-up had been cut off (its output piped into
+  `Select-Object -First 3`): the emulator card's developer file and Ryujinx's `Config.json` put back by hand at once,
+  both checked.
+- **Console, in-run A/B, the same NRO both ways** (`out/console/ab1`; docked, 1785 MHz held, the frame rate free at
+  60; Docks B-1 from its start; 30 s halves; the Max Payne 2 session told before and after): `ab_target = "copy"`
+  (`mp_036`), the halves in the level: A (the natives) 19.30-19.33 ms, B (the originals) 20.48-20.58 ms, five pairs:
+  **1.18 ms less a frame, 5.8 %**. The control `ab_target = "none"` (`mp_037`): its halves in the level 18.01-18.06
+  ms, A and B within 0.05 ms. (The two runs' levels differ, 19.3 against 18.0 ms, because the scene at the level's
+  start changes with time and the control stood later in it: only halves of one run are compared.) No error in
+  either. In the control's start the menu showed at 96 s but did not take the first press yet: the presses landed a
+  menu early and ticked "Display FPS", seen on the screenshot and unticked before the level, as in run 4: a menu
+  shot is not proof that the menu takes input; the next scripts wait a few seconds more after it.
+- **The card** keeps this NRO (exact, so the picture is unchanged, and about 6 % faster in Docks B-1), with the
+  shipped settings, the script `# no presses` and the developer file `.off`. Package 0.1.9.
