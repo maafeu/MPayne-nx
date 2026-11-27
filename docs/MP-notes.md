@@ -1407,3 +1407,31 @@ unlisted level, and a docked run, which needs the console in its dock.
   in-run figure overstates the step from 0.1.11; the control against G's runs is the measure of it. No error lines.
   The card keeps NRO H with the shipping settings (aa65e618) and the developer file off; the Max Payne 2 session told
   before and after (and of the finding: its natives are called the same way). Package 0.1.12.
+
+## The game's own calls (2026-11-27, midday; the user: "Yes, start it")
+
+- **What a call costs here.** Each call in the generated code is the return address pushed on the guest stack and a C
+  call that is passed the context; GCC stores only the guest registers it holds that changed, and reloads after the
+  call only those it needs next (0x282360's call of 0xF42D0: two context stores, the push, `esp`, one x87 slot; two
+  reloads). Flags are not saved before a call nor reloaded after it (compiled code never carries flags across one), and
+  a `ret` only moves `esp`: no flag traffic to remove. What the boundary costs is that the callee's work cannot join
+  the caller's: values go out to the context and come back, as the natives' calls showed (6.6 % when they were placed
+  in their callers). PGO, the compiler's own lever for this, is out: GCC 16.1's link-time step crashes on it (above).
+- **The candidates** (`inline_cands.py` in the session's scratchpad, from `prof_053` and G's ELF): the game's functions
+  by self time with their host code size, their x86 call sites and the callers the samples saw. Small, hot and called
+  from few places: 0x1A820 (0.97 %, 356 bytes, 31 sites), 0x1F6210 (1.00 %, 468, 39), 0x233CA0, 0xE68A0, 0x1A1A60,
+  0xF42D0 (1.48 %), the C runtime's `floor` 0x2C85AB (1.19 %) with 0x2D2164 and 0x2D1FFF, 0x12420, 0x1A880, ... 24 in
+  all, about 15 % of the frame. Left out: 0xCC280 (calls itself), and the C runtime's `__RTDynamicCast` 0x2C7140 and
+  its neighbour 0x2C69C5 (1,030 and 1,080 call sites; the runtime's type code 0x2C6000-0x2D2FFF is 4.4 % of the frame
+  with `floor`: a native with a per-(type, target) cache is a later candidate), and 0x1E8B30 (823 sites).
+- **`[xbe] inline`** (commit f8721d4; recompiler `main.cpp`, `codegen_emit.cpp`; `x86_ops.h`): a listed function's
+  body is `X86_FUNC_INLINE` and its entry `X86_WEAK_FUNC_INL`, both `always_inline` under LTO (`X86_LTO_INLINE`), so the
+  inliner places it at every call site. The entry is strong, not weak (GCC does not inline a body that can be replaced
+  at link time), so a listed function cannot also have a host definition (checked: none of the 24 has one; 0x116F0 is
+  only called by the bounds native, which now gets it in place). The entry tests `x86_inline_on` (runtime
+  `cpu/dispatch.cpp`): while false the callers use an out-of-line copy (`name_ool`), so `ab_target = "ginline"`
+  measures it with one NRO (UpdateNative clears it in B halves). A function whose body calls itself is left out of
+  line with a message. Without LTO the macros are the earlier ones, so the PC build is unchanged (it compiles).
+  Generation: "functions inlined into their callers 24 of 24 listed". The LTO NRO (**I**, `out/console/cg1/
+  I_ginline.nro`, 1cdd6ff3..., 27,539,362 bytes, 639 KB over H): no direct call to any of the 24 left, 11 to 314
+  out-of-line fallbacks each. Ryujinx Docks B-1 clean. The console A/B waits for the user (`out/console/gin1`).
