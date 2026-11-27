@@ -62,12 +62,14 @@ inline uint64_t x86_goff(A a) {
 #endif
 #define X86_WEAK_FUNC(name, impl) \
     extern "C" X86_WEAK_ATTRS void name(X86Context& __restrict ctx, uint8_t* base) { impl(ctx, base); }
-// MPayne-nx (2026-11-27): an indirect call tests x86_icall's per-thread cache of recent targets in place, so a hit
-// calls the target straight from the generated code, without the call into x86_icall; a miss, or x86_icall_fast false
-// (a game clears it for an in-run A/B's B half), goes through x86_icall as before. The cache never holds a catch
-// continuation (x86_icall's own first step relies on the same), so the target called is the same either way
+// MPayne-nx (2026-11-27): an indirect call through x86_icall. With X86_ICALL_INLINE defined (a build option, through
+// PORT_LTO_EXTRA) it tests x86_icall's per-thread cache of recent targets in place instead, so a hit calls the target
+// straight from the generated code; a miss, or x86_icall_fast false (an in-run A/B's B half), goes through x86_icall.
+// The cache never holds a catch continuation (x86_icall's own first step relies on the same), so the target called is
+// the same either way. Max Payne's console: the in-place test gained 0.22 ms in an in-run A/B, but the 8,022 copies
+// (504 KB) cost the rest of the code more: plain calls ran 0.28 ms a frame faster (docs/MP-notes.md, K and K2)
 extern "C" bool x86_icall_fast;
-#if defined(X86_ICALL_PLAIN)  // a trial build's choice (PORT_LTO_EXTRA): every indirect call through x86_icall
+#if !defined(X86_ICALL_INLINE)
 #define X86_ICALL(target) x86_icall(ctx, base, (target))
 #else
 #define X86_ICALL(target)                                                                               \
