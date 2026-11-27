@@ -1363,8 +1363,8 @@ unlisted level, and a docked run, which needs the console in its dock.
   The default stays 1. Logs `out/console/cg1/mp_049.log` to `mp_052.log`. The card keeps NRO G with the shipping
   settings (aa65e618) and the developer file off; the Max Payne 2 session told before and after (and of the finding:
   its runtime has the same placement).
-- **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes 27.5 ms a frame against 31.9 ms in 0.1.10; 60
-  needs 16.7 ms, 1.65 times less. The day's changes are worth 13.9 %. The inlining showed what the calls between the
+- **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes 27.0 ms a frame against 31.9 ms in 0.1.10 (with
+  the game's own calls below); 60 needs 16.7 ms, 1.62 times less. The day's changes are worth 15.5 %. The inlining showed what the calls between the
   generated code and its helpers cost; the same holds for the calls between the game's own functions (the guest
   registers kept in memory across every call that is passed the context), which is where the next large gain is.
 - **A console profile of 0.1.11** (the user: "Yes, keep going", then "It's awake"; `out/console/prof2`, `mp_053` /
@@ -1434,4 +1434,13 @@ unlisted level, and a docked run, which needs the console in its dock.
   line with a message. Without LTO the macros are the earlier ones, so the PC build is unchanged (it compiles).
   Generation: "functions inlined into their callers 24 of 24 listed". The LTO NRO (**I**, `out/console/cg1/
   I_ginline.nro`, 1cdd6ff3..., 27,539,362 bytes, 639 KB over H): no direct call to any of the 24 left, 11 to 314
-  out-of-line fallbacks each. Ryujinx Docks B-1 clean. The console A/B waits for the user (`out/console/gin1`).
+  out-of-line fallbacks each. Ryujinx Docks B-1 clean.
+- **I on the console** (the user: "Yes, run I"; `out/console/gin1`, 12:15-12:40, handheld at 1020 MHz, Docks B-1, the
+  same NRO both runs). **In-run A/B** (`ab_target = "ginline"`, `mp_056`): A halves (in place) 26.99, 26.99, 26.97 ms;
+  B halves (out-of-line copies) 27.75, 27.61, 27.77, 27.59 ms: 0.70 ms, B/A 1.026. **The control** (`mp_057`): every
+  half 26.96-26.99 ms (spread 0.03). So **I takes 26.98 ms a frame (37.1 fps) against H's 27.51 (1.9 % less) and
+  0.1.10's 31.94 (15.5 % less)**. As with H, the B halves stand a little above the earlier NRO (27.68 against 27.51:
+  the larger code and the flag's test), so the control against H is the measure. No error lines. The card keeps NRO I
+  with the shipping settings (aa65e618) and the developer file off; the Max Payne 2 session told before and after.
+  Package 0.1.13. The list can grow by the next profile; `floor` and `__RTDynamicCast` as natives are the next
+  candidates in the C runtime (about 1.9 % and 2.5 % of the frame).
