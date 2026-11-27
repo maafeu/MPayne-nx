@@ -1366,3 +1366,35 @@ unlisted level, and a docked run, which needs the console in its dock.
 - **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes about 29.5 ms a frame against 31.9 ms; 60 needs
   16.7 ms, 1.76 times less. This morning's changes are worth 7.8 %; the larger costs left are structural (the guest
   registers kept in memory across every call that is passed the context).
+- **A console profile of 0.1.11** (the user: "Yes, keep going", then "It's awake"; `out/console/prof2`, `mp_053` /
+  `prof_053.bin`; handheld at 1020 MHz, the frame rate free under 60, the sampler from 150 s, Docks B-1, 200-420 s,
+  214,134 samples of the title's thread; 33.5-33.7 fps with the sampler on, about 1 % under the measured 33.9). Before
+  the launch the Home menu had System Settings selected (the user had been in the settings), then Max Payne 2 after
+  one press up: two presses left reached the Max Payne tile, read on its screenshot before A. **`x87_compare` is gone
+  from the table.** Self time: the 16-bit float load (`NE3390sel`) 7.13 %, the skinning loop 3.05 %, the 4x3 copy
+  `N11990` 2.68 %, the bounds native 2.17 %, the render thread's wait 1.88 %, the 16-bit float store `NE3300` 1.76 %,
+  `N11860` 1.55 %, the render thread's hand-off 1.50 %, then a flat run of game functions near 1 % each. **The natives
+  together take about 22 %.** Inside `NE3390sel` (samples per instruction, `prof_pcs.py` in the session's scratchpad):
+  52 % on its last store (`ctx.esp`), 12 % on the store of the pushed double (still behind one `fmov` to the vector
+  register), 7 % on the 16-bit load; the arithmetic between holds almost none. Its callers (`prof_callers.py`):
+  0x281380 21 %, 0x281C90 21 %, 0x2808B0 16 % (0x2808B0 adds two 16-bit 3-vectors: six loads, three float adds,
+  three stores, every one a call). The particle code under 0x282360 is the largest hot tree: **15.9 % inclusive**.
+  Around each call the generated caller stores `esp` and the return address, calls the routine (its tests of the
+  natives' flags, then the native), and reloads `top`, `esp` and the pushed slot the native has just stored.
+- **The natives inlined into their callers** (commit 645ded3). Each routine (`sub_00011630` ... `sub_00233680`) runs
+  its native in place when its group's flag is set, with no other test on the way: `g_native_fast` (natives on, no
+  shadow check), `g_native_fast_h16` (and 0xE3390's in-run switch on its integer version), `g_native_fast_copy`,
+  `g_native_fast_m2` (UpdateNative, once a frame); otherwise the earlier dispatch, now out of line (`RunSlow`,
+  `RunCopySlow`). The bodies and the routines are `always_inline`, so link-time optimisation places them at every call
+  site: **no call to any of the thirteen left in the ELF, 2,058 out-of-line slow paths in their place, the NRO 635 KB
+  larger** (26,900,386 bytes, db4ecd78..., **H**, `out/console/cg1/H_inline.nro`). The natives' code is unchanged, and
+  the shadow check still compares them through the out-of-line path. `ab_target = "inline"` clears the four flags in
+  B halves, so the same natives run through an out-of-line call there, as before: one NRO measures it
+  (`out/console/inl1/inline.toml`, with `none.toml` as the same session's control). The generated code and the
+  natives are both compiled -O2 with the same aliasing and char options, so GCC inlined across them without complaint
+  (its warning that `always_inline` wants `inline` too, 13 times, is only a note). Ryujinx Docks B-1 clean (the
+  script's output kept whole this time, its clean-up seen to run). As with LTO, a multiply in a native and an add in
+  its caller can now meet in one fused instruction: a last-bit difference of the class the builds already have.
+  The console runs did not start: the session's permission check refused the launch as more than the profile run
+  the user had allowed; the card was put back at once (shipping settings, developer file off, NRO 0.1.11) and the
+  Max Payne 2 session told.
