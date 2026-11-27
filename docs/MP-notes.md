@@ -1127,6 +1127,12 @@ unlisted level, and a docked run, which needs the console in its dock.
   05F335E311153000, made through the overlay's Edit App Profile while Max Payne runs, with the docked CPU at 1785, so
   that Horizon-OC itself holds what the port asks docked, as it holds 1581 for Max Payne 2. Handheld can stay unset:
   the tests show a steady 30 there even with the pull-back. A profile is per title and mode, not per level.
+- **The Horizon-OC app profile made (the user, "Yes, guide me", then "Done", 2026-11-26 ~23:45):** through the
+  overlay, by the user, with Max Payne running from its tile. Read back afterwards (the game closed, nothing
+  running): `config.ini` gained, after Max Payne 2's untouched section, `[05F335E311153000]` `docked_cpu=1785` and
+  nothing else (`out/console/p/hoc_config_after_profile.ini`). Docked play will show whether Horizon-OC now holds
+  1785 for the port (the log's `threads:` lines at about 1785, no `was reset` lines); not tested yet (handheld).
+  TESTING.md says how to make the profile.
 - **What it means for the profile:** handheld gives a steady 30 in both levels tried (Docks B-1 even with the
   pull-back). Docked 60 at 1785 is hit directly: until the cause is found, docked play runs at 1020 for most of each
   second, so the heavier scenes would show a steady 30 docked. Not tested docked (the console stayed handheld).

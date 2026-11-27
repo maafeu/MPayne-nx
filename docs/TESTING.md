@@ -30,7 +30,11 @@ highest rate Nintendo's firmware uses). Docked: 60 (`fps_cap_docked = 60`) with 
 comes back to 60 when it can. Docking or undocking switches both while the game runs (the log's `app: docked: frame
 cap 60, CPU 1785 MHz` line). `configs/MPayne-nx_stock.toml` is the earlier shipped settings: no clock asked in either mode,
 60 with the adaptive cap. An emulator stops at the clock requests: there, set `cpu_clock_docked = 0` and
-`cpu_clock_levels = ''`. Vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
+`cpu_clock_levels = ''`. **With Horizon-OC on the console** (found 2026-11-26): it puts the CPU of a title that has
+no Horizon-OC profile back to the stock 1020 MHz within a second of the port's request (the log's `clock: CPU was
+reset to 1020 MHz` lines, and the 10 s `threads:` lines measuring about 1020), so give the forwarder's title a
+profile: start the game from its tile, open the Horizon OC overlay, Edit App Profile, Docked, CPU 1785 (it writes
+`[05F335E311153000]` `docked_cpu=1785` into `/config/horizon-oc/config.ini`). Handheld holds a steady 30 without one. Vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
 stretched over the whole screen (`stretch_wide = 1`; `0` shows it at 4:3 between black bars, the game's own
 proportions) and a limiter on the sound (`audio_limiter = 1`; `0` lets stacked gunshots clip as before).
 The NRO of 0.1.6 is the link-time-optimised build (LTO with inlining) with native versions of the game's six hottest
