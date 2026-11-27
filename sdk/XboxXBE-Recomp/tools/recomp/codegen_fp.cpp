@@ -85,16 +85,16 @@ bool CodeGen::EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, cons
     int mi = -1;
     for (int i = 0; i < vis; i++)
         if (ops[i].type == ZYDIS_OPERAND_TYPE_MEMORY) mi = i;
-    std::string open = mi >= 0 ? "\t{ uint32_t ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
+    std::string open = mi >= 0 ? "\t{ const auto ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
     auto fmem = [&](const ZydisDecodedOperand& o) -> std::string {
-        if (o.size == 32) return "(double)X86_MEMF32(ea)";
-        if (o.size == 64) return "X86_MEMF64(ea)";
-        return "x87_load80(X86_PTR(uint8_t, ea))";
+        if (o.size == 32) return "(double)X86_GMEMF32(ea)";
+        if (o.size == 64) return "X86_GMEMF64(ea)";
+        return "x87_load80(X86_GPTR(uint8_t, ea))";
     };
     auto imem = [&](const ZydisDecodedOperand& o) -> std::string {
-        if (o.size == 16) return "(double)(int16_t)X86_MEM16(ea)";
-        if (o.size == 64) return "(double)(int64_t)X86_MEM64(ea)";
-        return "(double)(int32_t)X86_MEM32(ea)";
+        if (o.size == 16) return "(double)(int16_t)X86_GMEM16(ea)";
+        if (o.size == 64) return "(double)(int64_t)X86_GMEM64(ea)";
+        return "(double)(int32_t)X86_GMEM32(ea)";
     };
     auto prec = [](const std::string& v) { return "(x87f ? (" + v + ") : (double)(float)(" + v + "))"; };
 
@@ -192,9 +192,9 @@ bool CodeGen::EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, cons
             std::string v = st0();
             if (mi >= 0) {
                 auto& o = ops[mi];
-                if (o.size == 32) body = "X86_MEMF32(ea) = (float)" + v + ";";
-                else if (o.size == 64) body = "X86_MEMF64(ea) = " + v + ";";
-                else body = "x87_store80(X86_PTR(uint8_t, ea), " + v + ");";
+                if (o.size == 32) body = "X86_GMEMF32(ea) = (float)" + v + ";";
+                else if (o.size == 64) body = "X86_GMEMF64(ea) = " + v + ";";
+                else body = "x87_store80(X86_GPTR(uint8_t, ea), " + v + ");";
             } else {
                 body = XcSet(StIndex(ops[0])) + " = " + v + ";";
             }
@@ -208,9 +208,9 @@ bool CodeGen::EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, cons
             std::string v = m == ZYDIS_MNEMONIC_FISTTP ? "std::trunc(" + st0() + ")" : st0();
             std::string pre2 = m == ZYDIS_MNEMONIC_FISTTP ? "uint16_t cw = ctx.fcw; ctx.fcw |= 0xC00; " : "";
             std::string post = m == ZYDIS_MNEMONIC_FISTTP ? " ctx.fcw = cw;" : "";
-            if (o.size == 16) body = pre2 + "X86_MEM16(ea) = (uint16_t)x87_to_i16(ctx, " + v + ");" + post;
-            else if (o.size == 64) body = pre2 + "X86_MEM64(ea) = (uint64_t)x87_to_i64(ctx, " + v + ");" + post;
-            else body = pre2 + "X86_MEM32(ea) = (uint32_t)x87_to_i32(ctx, " + v + ");" + post;
+            if (o.size == 16) body = pre2 + "X86_GMEM16(ea) = (uint16_t)x87_to_i16(ctx, " + v + ");" + post;
+            else if (o.size == 64) body = pre2 + "X86_GMEM64(ea) = (uint64_t)x87_to_i64(ctx, " + v + ");" + post;
+            else body = pre2 + "X86_GMEM32(ea) = (uint32_t)x87_to_i32(ctx, " + v + ");" + post;
             if (m != ZYDIS_MNEMONIC_FIST) XcPop();
             break;
         }
@@ -286,11 +286,11 @@ bool CodeGen::EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, cons
             break;
         }
         case ZYDIS_MNEMONIC_FLDCW:
-            body = "ctx.fcw = X86_MEM16(ea); x87f = (ctx.fcw & 0x300) != 0;";
+            body = "ctx.fcw = X86_GMEM16(ea); x87f = (ctx.fcw & 0x300) != 0;";
             break;
         case ZYDIS_MNEMONIC_FNSTSW: {
             std::string sw = F("(uint16_t)((ctx.fsw & ~0x3800) | (((x87t + %d) & 7) << 11))", xc_rel_ & 7);
-            if (mi >= 0) body = "X86_MEM16(ea) = " + sw + ";";
+            if (mi >= 0) body = "X86_GMEM16(ea) = " + sw + ";";
             else body = "ctx.eax = (ctx.eax & 0xFFFF0000u) | " + sw + ";";
             break;
         }
@@ -326,18 +326,18 @@ bool CodeGen::EmitX87(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
     int mi = -1;
     for (int i = 0; i < vis; i++)
         if (ops[i].type == ZYDIS_OPERAND_TYPE_MEMORY) mi = i;
-    std::string open = mi >= 0 ? "\t{ uint32_t ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
+    std::string open = mi >= 0 ? "\t{ const auto ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
     auto emit = [&](const std::string& s) { Line(open + s + " }"); };
     // value of a floating memory operand
     auto fmem = [&](const ZydisDecodedOperand& o) -> std::string {
-        if (o.size == 32) return "(double)X86_MEMF32(ea)";
-        if (o.size == 64) return "X86_MEMF64(ea)";
-        return "x87_load80(X86_PTR(uint8_t, ea))";
+        if (o.size == 32) return "(double)X86_GMEMF32(ea)";
+        if (o.size == 64) return "X86_GMEMF64(ea)";
+        return "x87_load80(X86_GPTR(uint8_t, ea))";
     };
     auto imem = [&](const ZydisDecodedOperand& o) -> std::string {
-        if (o.size == 16) return "(double)(int16_t)X86_MEM16(ea)";
-        if (o.size == 64) return "(double)(int64_t)X86_MEM64(ea)";
-        return "(double)(int32_t)X86_MEM32(ea)";
+        if (o.size == 16) return "(double)(int16_t)X86_GMEM16(ea)";
+        if (o.size == 64) return "(double)(int64_t)X86_GMEM64(ea)";
+        return "(double)(int32_t)X86_GMEM32(ea)";
     };
     auto st = [&](int i) { return F("X87_ST(%d)", i); };
 
@@ -389,9 +389,9 @@ bool CodeGen::EmitX87(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
             const char* pop = m == ZYDIS_MNEMONIC_FSTP ? " x87_pop(ctx);" : "";
             if (mi >= 0) {
                 auto& o = ops[mi];
-                if (o.size == 32) emit(F("X86_MEMF32(ea) = (float)X87_ST(0);%s", pop));
-                else if (o.size == 64) emit(F("X86_MEMF64(ea) = X87_ST(0);%s", pop));
-                else emit(F("x87_store80(X86_PTR(uint8_t, ea), X87_ST(0));%s", pop));
+                if (o.size == 32) emit(F("X86_GMEMF32(ea) = (float)X87_ST(0);%s", pop));
+                else if (o.size == 64) emit(F("X86_GMEMF64(ea) = X87_ST(0);%s", pop));
+                else emit(F("x87_store80(X86_GPTR(uint8_t, ea), X87_ST(0));%s", pop));
             } else {
                 emit(F("%s = X87_ST(0);%s", st(StIndex(ops[0])).c_str(), pop));
             }
@@ -406,9 +406,9 @@ bool CodeGen::EmitX87(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
             // fcw 0xC00 sets rounding to truncate for the store
             std::string pre = m == ZYDIS_MNEMONIC_FISTTP ? "uint16_t cw = ctx.fcw; ctx.fcw |= 0xC00; " : "";
             std::string post = m == ZYDIS_MNEMONIC_FISTTP ? " ctx.fcw = cw;" : "";
-            if (o.size == 16) emit(pre + "X86_MEM16(ea) = (uint16_t)x87_to_i16(ctx, " + v + ");" + post + pop);
-            else if (o.size == 64) emit(pre + "X86_MEM64(ea) = (uint64_t)x87_to_i64(ctx, " + v + ");" + post + pop);
-            else emit(pre + "X86_MEM32(ea) = (uint32_t)x87_to_i32(ctx, " + v + ");" + post + pop);
+            if (o.size == 16) emit(pre + "X86_GMEM16(ea) = (uint16_t)x87_to_i16(ctx, " + v + ");" + post + pop);
+            else if (o.size == 64) emit(pre + "X86_GMEM64(ea) = (uint64_t)x87_to_i64(ctx, " + v + ");" + post + pop);
+            else emit(pre + "X86_GMEM32(ea) = (uint32_t)x87_to_i32(ctx, " + v + ");" + post + pop);
             return true;
         }
         case ZYDIS_MNEMONIC_FXCH: {
@@ -489,10 +489,10 @@ bool CodeGen::EmitX87(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
         case ZYDIS_MNEMONIC_FLDL2T: emit("x87_push(ctx, 3.32192809488736234787);"); return true;
         case ZYDIS_MNEMONIC_FLDLN2: emit("x87_push(ctx, 0.693147180559945309417);"); return true;
         case ZYDIS_MNEMONIC_FLDLG2: emit("x87_push(ctx, 0.301029995663981195214);"); return true;
-        case ZYDIS_MNEMONIC_FLDCW: emit("ctx.fcw = X86_MEM16(ea);"); return true;
-        case ZYDIS_MNEMONIC_FNSTCW: emit("X86_MEM16(ea) = ctx.fcw;"); return true;
+        case ZYDIS_MNEMONIC_FLDCW: emit("ctx.fcw = X86_GMEM16(ea);"); return true;
+        case ZYDIS_MNEMONIC_FNSTCW: emit("X86_GMEM16(ea) = ctx.fcw;"); return true;
         case ZYDIS_MNEMONIC_FNSTSW:
-            if (mi >= 0) emit("X86_MEM16(ea) = x87_status(ctx);");
+            if (mi >= 0) emit("X86_GMEM16(ea) = x87_status(ctx);");
             else emit("ctx.eax = (ctx.eax & 0xFFFF0000u) | x87_status(ctx);");
             return true;
         case ZYDIS_MNEMONIC_FNINIT: emit("ctx.fcw = 0x37F; ctx.fsw = 0; ctx.top = 0;"); return true;  // 0x37F is the power on control word
@@ -511,11 +511,11 @@ bool CodeGen::EmitX87(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
         }
         case ZYDIS_MNEMONIC_FNSTENV:
         case ZYDIS_MNEMONIC_FNSAVE:
-            emit("X86_MEM32(ea) = ctx.fcw; X86_MEM32(ea + 4) = x87_status(ctx); X86_MEM32(ea + 8) = 0xFFFF;");
+            emit("X86_GMEM32(ea) = ctx.fcw; X86_GMEM32(ea + 4) = x87_status(ctx); X86_GMEM32(ea + 8) = 0xFFFF;");
             return true;
         case ZYDIS_MNEMONIC_FLDENV:
         case ZYDIS_MNEMONIC_FRSTOR:
-            emit("ctx.fcw = (uint16_t)X86_MEM32(ea); ctx.fsw = (uint16_t)X86_MEM32(ea + 4); ctx.top = (ctx.fsw >> 11) & 7;");
+            emit("ctx.fcw = (uint16_t)X86_GMEM32(ea); ctx.fsw = (uint16_t)X86_GMEM32(ea + 4); ctx.top = (ctx.fsw >> 11) & 7;");
             return true;
         default:
             return false;
@@ -527,18 +527,18 @@ bool CodeGen::EmitSse(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
     int mi = -1;
     for (int i = 0; i < in.operand_count_visible; i++)
         if (ops[i].type == ZYDIS_OPERAND_TYPE_MEMORY) mi = i;
-    std::string open = mi >= 0 ? "\t{ uint32_t ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
+    std::string open = mi >= 0 ? "\t{ const auto ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
     auto emit = [&](const std::string& s) { Line(open + s + " }"); };
     int d = XmmIndex(ops[0]);
     int s = in.operand_count_visible > 1 ? XmmIndex(ops[1]) : -1;
     // 128 bit source as an X86Xmm expression
     auto src128 = [&]() -> std::string {
         if (s >= 0) return F("ctx.xmm[%d]", s);
-        return "*X86_PTR(X86Xmm, ea)";
+        return "*X86_GPTR(X86Xmm, ea)";
     };
     auto srcf0 = [&]() -> std::string {
         if (s >= 0) return F("ctx.xmm[%d].f[0]", s);
-        return "X86_MEMF32(ea)";
+        return "X86_GMEMF32(ea)";
     };
     struct Bin {
         ZydisMnemonic ps, ss;
@@ -575,20 +575,20 @@ bool CodeGen::EmitSse(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
         case ZYDIS_MNEMONIC_MOVDQA:
         case ZYDIS_MNEMONIC_MOVDQU:
             if (d >= 0) emit(F("ctx.xmm[%d] = %s;", d, src128().c_str()));
-            else emit(F("*X86_PTR(X86Xmm, ea) = ctx.xmm[%d];", s));
+            else emit(F("*X86_GPTR(X86Xmm, ea) = ctx.xmm[%d];", s));
             return true;
         case ZYDIS_MNEMONIC_MOVSS:
             if (d >= 0 && s >= 0) emit(F("ctx.xmm[%d].f[0] = ctx.xmm[%d].f[0];", d, s));
-            else if (d >= 0) emit(F("ctx.xmm[%d].u[0] = X86_MEM32(ea); ctx.xmm[%d].u[1] = ctx.xmm[%d].u[2] = ctx.xmm[%d].u[3] = 0;", d, d, d, d));
-            else emit(F("X86_MEM32(ea) = ctx.xmm[%d].u[0];", s));
+            else if (d >= 0) emit(F("ctx.xmm[%d].u[0] = X86_GMEM32(ea); ctx.xmm[%d].u[1] = ctx.xmm[%d].u[2] = ctx.xmm[%d].u[3] = 0;", d, d, d, d));
+            else emit(F("X86_GMEM32(ea) = ctx.xmm[%d].u[0];", s));
             return true;
         case ZYDIS_MNEMONIC_MOVLPS:
-            if (d >= 0) emit(F("ctx.xmm[%d].q[0] = X86_MEM64(ea);", d));
-            else emit(F("X86_MEM64(ea) = ctx.xmm[%d].q[0];", s));
+            if (d >= 0) emit(F("ctx.xmm[%d].q[0] = X86_GMEM64(ea);", d));
+            else emit(F("X86_GMEM64(ea) = ctx.xmm[%d].q[0];", s));
             return true;
         case ZYDIS_MNEMONIC_MOVHPS:
-            if (d >= 0) emit(F("ctx.xmm[%d].q[1] = X86_MEM64(ea);", d));
-            else emit(F("X86_MEM64(ea) = ctx.xmm[%d].q[1];", s));
+            if (d >= 0) emit(F("ctx.xmm[%d].q[1] = X86_GMEM64(ea);", d));
+            else emit(F("X86_GMEM64(ea) = ctx.xmm[%d].q[1];", s));
             return true;
         case ZYDIS_MNEMONIC_MOVLHPS: emit(F("ctx.xmm[%d].q[1] = ctx.xmm[%d].q[0];", d, s)); return true;
         case ZYDIS_MNEMONIC_MOVHLPS: emit(F("ctx.xmm[%d].q[0] = ctx.xmm[%d].q[1];", d, s)); return true;
@@ -617,13 +617,13 @@ bool CodeGen::EmitSse(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
             emit(F("ctx.xmm[%d].f[0] = (float)(int32_t)%s;", d, Read(ops[1], "ea").c_str()));
             return true;
         case ZYDIS_MNEMONIC_CVTSS2SI:
-            emit(RegWrite(ops[0].reg.value, F("(uint32_t)sse_cvt(%s)", s >= 0 ? F("ctx.xmm[%d].f[0]", s).c_str() : "X86_MEMF32(ea)")));
+            emit(RegWrite(ops[0].reg.value, F("(uint32_t)sse_cvt(%s)", s >= 0 ? F("ctx.xmm[%d].f[0]", s).c_str() : "X86_GMEMF32(ea)")));
             return true;
         case ZYDIS_MNEMONIC_CVTTSS2SI:
-            emit(RegWrite(ops[0].reg.value, F("(uint32_t)sse_cvtt(%s)", s >= 0 ? F("ctx.xmm[%d].f[0]", s).c_str() : "X86_MEMF32(ea)")));
+            emit(RegWrite(ops[0].reg.value, F("(uint32_t)sse_cvtt(%s)", s >= 0 ? F("ctx.xmm[%d].f[0]", s).c_str() : "X86_GMEMF32(ea)")));
             return true;
         case ZYDIS_MNEMONIC_CVTPI2PS: {
-            std::string src = MmIndex(ops[1]) >= 0 ? F("ctx.mm[%d]", MmIndex(ops[1])) : "X86_MEM64(ea)";
+            std::string src = MmIndex(ops[1]) >= 0 ? F("ctx.mm[%d]", MmIndex(ops[1])) : "X86_GMEM64(ea)";
             emit(F("uint64_t v = %s; ctx.xmm[%d].f[0] = (float)(int32_t)(uint32_t)v; ctx.xmm[%d].f[1] = (float)(int32_t)(uint32_t)(v >> 32);",
                    src.c_str(), d, d));
             return true;
@@ -631,7 +631,7 @@ bool CodeGen::EmitSse(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
         case ZYDIS_MNEMONIC_CVTPS2PI:
         case ZYDIS_MNEMONIC_CVTTPS2PI: {
             const char* fn = m == ZYDIS_MNEMONIC_CVTPS2PI ? "sse_cvt" : "sse_cvtt";
-            std::string src = s >= 0 ? F("ctx.xmm[%d]", s) : "*X86_PTR(X86Xmm, ea)";
+            std::string src = s >= 0 ? F("ctx.xmm[%d]", s) : "*X86_GPTR(X86Xmm, ea)";
             emit(F("X86Xmm v = %s; ctx.mm[%d] = (uint64_t)(uint32_t)%s(v.f[0]) | ((uint64_t)(uint32_t)%s(v.f[1]) << 32);",
                    src.c_str(), MmIndex(ops[0]), fn, fn));
             return true;
@@ -653,8 +653,8 @@ bool CodeGen::EmitSse(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
         case ZYDIS_MNEMONIC_MOVMSKPS:
             emit(RegWrite(ops[0].reg.value, F("(ctx.xmm[%d].u[0] >> 31) | (ctx.xmm[%d].u[1] >> 31) << 1 | (ctx.xmm[%d].u[2] >> 31) << 2 | (ctx.xmm[%d].u[3] >> 31) << 3", s, s, s, s)));
             return true;
-        case ZYDIS_MNEMONIC_LDMXCSR: emit("ctx.mxcsr = X86_MEM32(ea);"); return true;
-        case ZYDIS_MNEMONIC_STMXCSR: emit("X86_MEM32(ea) = ctx.mxcsr;"); return true;
+        case ZYDIS_MNEMONIC_LDMXCSR: emit("ctx.mxcsr = X86_GMEM32(ea);"); return true;
+        case ZYDIS_MNEMONIC_STMXCSR: emit("X86_GMEM32(ea) = ctx.mxcsr;"); return true;
         default:
             return false;
     }
@@ -665,12 +665,12 @@ bool CodeGen::EmitMmx(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
     int mi = -1;
     for (int i = 0; i < in.operand_count_visible; i++)
         if (ops[i].type == ZYDIS_OPERAND_TYPE_MEMORY) mi = i;
-    std::string open = mi >= 0 ? "\t{ uint32_t ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
+    std::string open = mi >= 0 ? "\t{ const auto ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
     auto emit = [&](const std::string& s) { Line(open + s + " }"); };
     int d = MmIndex(ops[0]);
     int s = in.operand_count_visible > 1 ? MmIndex(ops[1]) : -1;
     if (d < 0 && s < 0 && m != ZYDIS_MNEMONIC_MOVD && m != ZYDIS_MNEMONIC_MOVQ) return false;
-    std::string src = s >= 0 ? F("ctx.mm[%d]", s) : mi >= 0 ? "X86_MEM64(ea)" : "0ull";
+    std::string src = s >= 0 ? F("ctx.mm[%d]", s) : mi >= 0 ? "X86_GMEM64(ea)" : "0ull";
     if (in.operand_count_visible > 1 && ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) src = F("%lluull", (unsigned long long)ops[1].imm.value.u);
     std::string D = d >= 0 ? F("ctx.mm[%d]", d) : "";
 
@@ -728,10 +728,10 @@ bool CodeGen::EmitMmx(uint32_t va, const ZydisDecodedInstruction& in, const Zydi
     switch (m) {
         case ZYDIS_MNEMONIC_MOVQ:
             if (d >= 0) emit(F("%s = %s;", D.c_str(), src.c_str()));
-            else emit(F("X86_MEM64(ea) = ctx.mm[%d];", s));
+            else emit(F("X86_GMEM64(ea) = ctx.mm[%d];", s));
             return true;
         case ZYDIS_MNEMONIC_MOVNTQ:
-            emit(F("X86_MEM64(ea) = ctx.mm[%d];", s));
+            emit(F("X86_GMEM64(ea) = ctx.mm[%d];", s));
             return true;
         case ZYDIS_MNEMONIC_MOVD:
             if (d >= 0) emit(F("%s = (uint32_t)(%s);", D.c_str(), Read(ops[1], "ea").c_str()));

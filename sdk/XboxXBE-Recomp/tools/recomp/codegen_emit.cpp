@@ -232,6 +232,9 @@ bool CodeGen::Run() {
     if (const char* e = std::getenv("RECOMP_X87_FUSE")) fuse_enabled_ = std::string(e) != "0";
     if (!xc_enabled_) fuse_enabled_ = false;  // only the cached path keeps the compare's values
     if (const char* e = std::getenv("RECOMP_X87_FUSE_CHECK")) fuse_check_ = fuse_enabled_ && std::string(e) == "1";
+    // MPayne-nx: RECOMP_ADDR64=0 builds every guest address as a 32-bit sum, as before (AddrExpr)
+    if (const char* e = std::getenv("RECOMP_ADDR64")) addr64_enabled_ = std::string(e) != "0";
+    std::printf("64-bit register + displacement addresses: %s\n", addr64_enabled_ ? "on" : "off");
     std::printf("x87 compare fusion: %s%s\n", fuse_enabled_ ? "on" : "off", fuse_check_ ? " (checked against the flags)" : "");
     std::vector<uint32_t> funcs(an_.functions.begin(), an_.functions.end());
     std::sort(funcs.begin(), funcs.end());

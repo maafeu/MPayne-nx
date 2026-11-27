@@ -86,6 +86,7 @@ private:
     // (x87ca, x87cb) instead of the bits that went through ah, so it no longer waits on them. Stage 1 after the
     // compare (cached path), 2 after fnstsw ax, 3 after test ah, imm with imm within C0 C2 C3 (0x45); fwait and
     // fstp st0 between them keep the stage, anything else, a label or a hook ends it. RECOMP_X87_FUSE=0 turns it off.
+    bool addr64_enabled_ = true;  // MPayne-nx: register + small displacement as a 64-bit offset (AddrExpr); RECOMP_ADDR64=0 off
     bool fuse_enabled_ = true;
     bool fuse_check_ = false;  // RECOMP_X87_FUSE_CHECK=1: each fused jump also tests the flags and traps on a difference
     int fuse_stage_ = 0;

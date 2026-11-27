@@ -57,7 +57,7 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const 
     int mi;
     bool mem = FindMem(in, ops, mi);
     std::string ea = mem ? "ea" : "";
-    std::string open = mem ? "\t{ uint32_t ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
+    std::string open = mem ? "\t{ const auto ea = " + AddrExpr(ops[mi]) + "; " : "\t{ ";
     bool lock = (in.attributes & ZYDIS_ATTRIB_HAS_LOCK) && mem && mi == 0;
     unsigned W = ops[0].size == 8 || ops[0].size == 16 ? ops[0].size : 32;
     std::string T = CType(W), S = CType(W, true);
@@ -68,7 +68,7 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const 
     // read modify write through an atomic compare exchange loop when locked
     auto rmw = [&](const std::string& pre, const std::string& expr, const std::string& flags) {
         if (lock) {
-            emit(F("%s* p = X86_PTR(%s, ea); %s a = __atomic_load_n(p, __ATOMIC_SEQ_CST); %s %s r; "
+            emit(F("%s* p = X86_GPTR(%s, ea); %s a = __atomic_load_n(p, __ATOMIC_SEQ_CST); %s %s r; "
                    "do { r = (%s)(%s); } while (!__atomic_compare_exchange_n(p, &a, r, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)); %s",
                    T.c_str(), T.c_str(), T.c_str(), pre.c_str(), T.c_str(), T.c_str(), expr.c_str(), flags.c_str()));
         } else {
@@ -120,7 +120,7 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const 
         case ZYDIS_MNEMONIC_XCHG:
             if (mem) {
                 int r = mi == 0 ? 1 : 0;
-                emit(F("%s old = __atomic_exchange_n(X86_PTR(%s, ea), (%s)(%s), __ATOMIC_SEQ_CST); %s", T.c_str(), T.c_str(),
+                emit(F("%s old = __atomic_exchange_n(X86_GPTR(%s, ea), (%s)(%s), __ATOMIC_SEQ_CST); %s", T.c_str(), T.c_str(),
                        T.c_str(), Read(ops[r], ea).c_str(), RegWrite(ops[r].reg.value, "old").c_str()));
             } else {
                 emit(F("%s t = %s; %s %s", T.c_str(), rd(0).c_str(), wr(0, Read(ops[1], ea)).c_str(), wr(1, "t").c_str()));
@@ -315,7 +315,7 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const 
 
         case ZYDIS_MNEMONIC_XADD:
             if (lock)
-                emit(F("%s b = %s; %s a = __atomic_fetch_add(X86_PTR(%s, ea), b, __ATOMIC_SEQ_CST); %s r = (%s)(a + b); %s "
+                emit(F("%s b = %s; %s a = __atomic_fetch_add(X86_GPTR(%s, ea), b, __ATOMIC_SEQ_CST); %s r = (%s)(a + b); %s "
                        "cf = r < a; of = (uint32_t)(((a ^ r) & (b ^ r)) >> %u) & 1; %s",
                        T.c_str(), rd(1).c_str(), T.c_str(), T.c_str(), T.c_str(), T.c_str(), wr(1, "a").c_str(), W - 1,
                        Szp(W).c_str()));
@@ -330,7 +330,7 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const 
             std::string flags = F("%s r = (%s)(x - a); cf = x < a; of = (uint32_t)(((x ^ a) & (x ^ r)) >> %u) & 1; %s",
                                   T.c_str(), T.c_str(), W - 1, Szp(W).c_str());
             if (mem)
-                emit(F("%s x = %s; %s a = x; bool ok = __atomic_compare_exchange_n(X86_PTR(%s, ea), &a, (%s)(%s), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "
+                emit(F("%s x = %s; %s a = x; bool ok = __atomic_compare_exchange_n(X86_GPTR(%s, ea), &a, (%s)(%s), false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "
                        "if (!ok) { %s } %s",
                        T.c_str(), acc.c_str(), T.c_str(), T.c_str(), T.c_str(), Read(ops[1], ea).c_str(),
                        RegWrite(accr, "a").c_str(), flags.c_str()));
@@ -341,7 +341,7 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const 
         }
         case ZYDIS_MNEMONIC_CMPXCHG8B:
             emit("uint64_t x = ((uint64_t)ctx.edx << 32) | ctx.eax; uint64_t n = ((uint64_t)ctx.ecx << 32) | ctx.ebx; "
-                 "bool ok = __atomic_compare_exchange_n(X86_PTR(uint64_t, ea), &x, n, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "
+                 "bool ok = __atomic_compare_exchange_n(X86_GPTR(uint64_t, ea), &x, n, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "
                  "zf = ok; if (!ok) { ctx.eax = (uint32_t)x; ctx.edx = (uint32_t)(x >> 32); }");
             return true;
 
@@ -428,7 +428,7 @@ bool CodeGen::EmitInteger(uint32_t va, const ZydisDecodedInstruction& in, const 
                 return true;
             }
             if (mem)
-                Line(F("\t{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; uint32_t ea = %s; %s }", AddrExpr(ops[0]).c_str(),
+                Line(F("\t{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; const auto ea = %s; %s }", AddrExpr(ops[0]).c_str(),
                        Write(ops[0], "ea", "v").c_str()));
             else if (ops[0].size == 16)
                 Line(F("\t{ uint16_t v = X86_MEM16(ctx.esp); ctx.esp += 2; %s }", RegWrite(ops[0].reg.value, "v").c_str()));

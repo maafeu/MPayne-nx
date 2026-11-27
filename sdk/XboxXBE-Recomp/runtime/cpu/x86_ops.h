@@ -32,6 +32,23 @@ typedef double __attribute__((aligned(1), may_alias)) x86_f64u;
 #define X86_MEMF64(a) (*(x86_f64u*)(base + (uint32_t)(a)))
 #define X86_PTR(T, a) ((T*)(base + (uint32_t)(a)))
 
+// MPayne-nx (2026-11-27): the generated code's own accesses. Its address temp is either a 32-bit guest address, zero
+// extended as above, or, for one register plus a small displacement, a 64-bit offset the generator built so that it
+// does not wrap at 4 GB (codegen.cpp, AddrExpr), taken as it is: the displacement then goes into the host load's own
+// offset. Host code keeps the macros above.
+template <class A>
+inline uint64_t x86_goff(A a) {
+    if constexpr (sizeof(A) > 4) return uint64_t(a);
+    else return uint64_t(uint32_t(a));
+}
+#define X86_GMEM8(a) (*(uint8_t*)(base + x86_goff(a)))
+#define X86_GMEM16(a) (*(x86_u16u*)(base + x86_goff(a)))
+#define X86_GMEM32(a) (*(x86_u32u*)(base + x86_goff(a)))
+#define X86_GMEM64(a) (*(x86_u64u*)(base + x86_goff(a)))
+#define X86_GMEMF32(a) (*(x86_f32u*)(base + x86_goff(a)))
+#define X86_GMEMF64(a) (*(x86_f64u*)(base + x86_goff(a)))
+#define X86_GPTR(T, a) ((T*)(base + x86_goff(a)))
+
 #define X86_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
 #define X86_EXTERN_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
 // noinline keeps every call going through the weak symbol, so a hand-written definition elsewhere takes it over at

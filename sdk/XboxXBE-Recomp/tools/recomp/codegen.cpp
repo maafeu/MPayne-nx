@@ -80,6 +80,21 @@ std::string CodeGen::RegWrite(ZydisRegister r, const std::string& v) const {
 }
 
 std::string CodeGen::AddrExpr(const ZydisDecodedOperand& o, bool seg) const {
+    // MPayne-nx (2026-11-27): a memory operand that is one register plus a small displacement (no index, no fs) is a
+    // 64-bit offset from base, so the displacement can go into the host load's own offset and one host register can
+    // serve every field read through the same guest pointer; the generated code's X86_GMEM* take it as it is. It
+    // differs from the 32-bit sum only where that sum would wrap past 0 or 4 GB, which an address the game can use
+    // never does (a valid pointer with an offset under 64 KB). lea (seg false) stays 32-bit arithmetic.
+    if (seg && addr64_enabled_ && o.mem.base != ZYDIS_REGISTER_NONE && o.mem.index == ZYDIS_REGISTER_NONE &&
+        o.mem.segment != ZYDIS_REGISTER_FS && ZydisRegisterGetWidth(ZYDIS_MACHINE_MODE_LEGACY_32, o.mem.base) == 32) {
+        const char* n = Reg32Name(o.mem.base);
+        int64_t d = o.mem.disp.has_displacement ? int64_t(int32_t(uint32_t(o.mem.disp.value))) : 0;
+        if (n && d >= -0x10000 && d <= 0x10000) {
+            if (d == 0) return Fmt("((uint64_t)%s)", n);
+            if (d > 0) return Fmt("((uint64_t)%s + 0x%Xu)", n, uint32_t(d));
+            return Fmt("((uint64_t)%s - 0x%Xu)", n, uint32_t(-d));
+        }
+    }
     std::string e;
     if (o.mem.base != ZYDIS_REGISTER_NONE) {
         const char* n = Reg32Name(o.mem.base);
@@ -103,10 +118,10 @@ std::string CodeGen::AddrExpr(const ZydisDecodedOperand& o, bool seg) const {
 
 std::string CodeGen::Mem(unsigned bits, const std::string& ea) const {
     switch (bits) {
-        case 8: return "X86_MEM8(" + ea + ")";
-        case 16: return "X86_MEM16(" + ea + ")";
-        case 64: return "X86_MEM64(" + ea + ")";
-        default: return "X86_MEM32(" + ea + ")";
+        case 8: return "X86_GMEM8(" + ea + ")";
+        case 16: return "X86_GMEM16(" + ea + ")";
+        case 64: return "X86_GMEM64(" + ea + ")";
+        default: return "X86_GMEM32(" + ea + ")";
     }
 }
 
