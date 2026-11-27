@@ -1480,3 +1480,32 @@ unlisted level, and a docked run, which needs the console in its dock.
   another port session told before and after when one is running (none is now), the tile's name read before A, the
   title ID checked after it, logs read only after closing, the card's settings and developer file restored after
   each series, only `sdmc:/switch/MPayne-nx` touched, nothing pushed or published.
+- **The profile of 0.1.14** (`out/console/prof3`, `mp_061` / `prof_061.bin`, Docks B-1 at 1020 MHz, 185-420 s, 228,684
+  samples). The first try (`mp_060`) loaded no level: the level list's screenshot read for 36 s let the attract film
+  start (about 35 s idle on a menu), and the level's A only skipped the film. **The navigation now checks the
+  highlighted row** (the Docks B-1 row's box against A1's: 0.0 in every run, the unselected rows 14-15; threshold 5)
+  and the level's A follows in the same command; the screenshots are read after. With the inlined functions counted
+  in their callers: the particle tree about 11.5 % (0x281C90 5.0 %, 0x281380 3.1 %, 0x280DE0 2.1 %, 0x2829D0 1.35 %),
+  0x1A38F0 4.0 %, the bounds native 3.5 %, skinning 3.3 %, `x86_icall` 1.6 %, `type_info::name` (0x2C69C5, 1,080 call
+  sites) 1.0 %, a once-only set-up (0x1E8B30, 823 sites) 0.8 %, `__RTDynamicCast` 0.7 %.
+- **Candidate K** (commit 51bb4dc): natives for `type_info::name`'s kept-name path and 0x1E8B30's done-flag path
+  (`ab_target = "rt"`; their other paths run the original once, so the shadow check compares the fast paths only: PC
+  33.2 million calls each, 0 differences; the two counts equal, always called as a pair); `X86_ICALL`, the indirect
+  call's cache tested in place at 8,022 sites (`ab_target = "icall"`); six more on the inline list. NRO 7cc13bd4
+  (819 KB over J); Ryujinx clean. **Console** (`out/console/k1`, one NRO, four runs): `rt` A 26.75 / B 27.34 ms
+  (0.60 ms); `icall` A 26.66 / B 26.87 ms (0.22 ms); `ginline` A 26.73 / B 27.08 ms (0.35 ms, the whole list of 29);
+  **the control 26.70 ms**, against J's 26.80: only 0.1 ms, where the three A/Bs add to 1.2 ms. An in-run A/B moves a
+  switch inside one layout of the code; what the larger code costs everywhere (the instruction cache) is in both
+  halves and in neither difference. About half of the 819 KB is the 8,022 in-place checks. **Trial K2**: the same
+  code built with `X86_ICALL_PLAIN` (every indirect call through `x86_icall` again; `PORT_LTO_EXTRA=-DX86_ICALL_PLAIN`),
+  its control run against K's, to see what the checks' size costs.
+- **K2 on the console** (`out/console/k2`, control settings only, order K2, K, K2): K2 26.49 and 26.35 ms, K 26.70 ms
+  (both K runs 26.70). **The 8,022 in-place checks cost more than they save**: K2 runs 0.28 ms faster than K, its
+  in-run gain (0.22 ms) eaten by what 504 KB more code costs everywhere. **K2 is 0.1.15: 26.42 ms a frame (37.9 fps),
+  1.4 % less than 0.1.14, 17.3 % less than 0.1.10's 31.94.** No error lines; Ryujinx Docks B-1 clean (NRO 9c29948b,
+  27,821,986 bytes, built from this commit's source with `PORT_LTO_EXTRA=-DX86_ICALL_PLAIN`). The card keeps K2 with
+  the shipping settings. The next commit makes the plain call `X86_ICALL`'s default (the in-place check opt-in,
+  `X86_ICALL_INLINE`) and empties `PORT_LTO_EXTRA` again, so a build without options gives K2's code.
+- **The lesson for the next steps:** an in-run A/B shows a change's work, not what its size costs the rest; a change
+  that grows the code by hundreds of KB needs a control run against the earlier NRO too (as each of the day's steps
+  had: I, J, K, K2).

@@ -67,6 +67,9 @@ inline uint64_t x86_goff(A a) {
 // (a game clears it for an in-run A/B's B half), goes through x86_icall as before. The cache never holds a catch
 // continuation (x86_icall's own first step relies on the same), so the target called is the same either way
 extern "C" bool x86_icall_fast;
+#if defined(X86_ICALL_PLAIN)  // a trial build's choice (PORT_LTO_EXTRA): every indirect call through x86_icall
+#define X86_ICALL(target) x86_icall(ctx, base, (target))
+#else
 #define X86_ICALL(target)                                                                               \
     do {                                                                                                \
         const uint32_t x86_t = (target);                                                                \
@@ -78,6 +81,7 @@ extern "C" bool x86_icall_fast;
             x86_icall(ctx, base, x86_t);                                                                \
         }                                                                                               \
     } while (0)
+#endif
 // [xbe] inline (MPayne-nx, 2026-11-27): a function placed in every caller. Under link-time optimisation its body and its
 // entry are always_inline, so the inliner takes it at each call site: the call and the stores and reloads of the guest
 // registers around it go, and its work joins the caller's. While x86_inline_on is false (an in-run A/B's B half) the
