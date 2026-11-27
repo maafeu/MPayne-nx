@@ -80,4 +80,18 @@ private:
     std::string XcPush(const std::string& value);
     void XcPop() { xc_rel_ = (xc_rel_ + 1) & 7; }
     bool EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops);
+
+    // MPayne-nx (2026-11-27): an x87 compare read back through fnstsw ax and test ah, imm by a jump. The compare,
+    // the status word, ax and the flags are written exactly as before; the jump alone tests the compare's two values
+    // (x87ca, x87cb) instead of the bits that went through ah, so it no longer waits on them. Stage 1 after the
+    // compare (cached path), 2 after fnstsw ax, 3 after test ah, imm with imm within C0 C2 C3 (0x45); fwait and
+    // fstp st0 between them keep the stage, anything else, a label or a hook ends it. RECOMP_X87_FUSE=0 turns it off.
+    bool fuse_enabled_ = true;
+    bool fuse_check_ = false;  // RECOMP_X87_FUSE_CHECK=1: each fused jump also tests the flags and traps on a difference
+    int fuse_stage_ = 0;
+    bool fuse_next_ = false;  // the instruction being emitted was a compare that set x87ca and x87cb
+    unsigned fuse_imm_ = 0;
+    bool fuse_used_ = false;
+    size_t fuse_count_ = 0;
+    std::string FusedCond(ZydisMnemonic m) const;  // empty when the jump is not one it handles
 };

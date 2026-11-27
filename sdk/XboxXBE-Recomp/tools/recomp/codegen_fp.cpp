@@ -161,6 +161,13 @@ bool CodeGen::EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, cons
         return true;
     }
     auto st0 = [&]() { return XcGet(0, pre); };
+    // MPayne-nx: the compare's two values kept for a jump that reads them back through fnstsw ax (codegen.h)
+    auto compare = [&](const std::string& a, const std::string& b) {
+        if (!fuse_enabled_) return "x87_compare(ctx, " + a + ", " + b + ");";
+        fuse_next_ = true;
+        fuse_used_ = true;
+        return "x87ca = " + a + "; x87cb = " + b + "; x87_compare(ctx, x87ca, x87cb);";
+    };
     switch (m) {
         case ZYDIS_MNEMONIC_FLD:
             if (mi >= 0) {
@@ -223,14 +230,14 @@ bool CodeGen::EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, cons
             bool integer = m == ZYDIS_MNEMONIC_FICOM || m == ZYDIS_MNEMONIC_FICOMP;
             std::string a = st0();
             std::string src = mi >= 0 ? (integer ? imem(ops[mi]) : fmem(ops[mi])) : XcGet(vis ? StIndex(ops[0]) : 1, pre);
-            body = "x87_compare(ctx, " + a + ", " + src + ");";
+            body = compare(a, src);
             if (pop) XcPop();
             break;
         }
         case ZYDIS_MNEMONIC_FCOMPP:
         case ZYDIS_MNEMONIC_FUCOMPP: {
             std::string a = st0(), b = XcGet(1, pre);
-            body = "x87_compare(ctx, " + a + ", " + b + ");";
+            body = compare(a, b);
             XcPop();
             XcPop();
             break;
@@ -246,7 +253,7 @@ bool CodeGen::EmitX87Cached(uint32_t va, const ZydisDecodedInstruction& in, cons
             if (pop) XcPop();
             break;
         }
-        case ZYDIS_MNEMONIC_FTST: body = "x87_compare(ctx, " + st0() + ", 0.0);"; break;
+        case ZYDIS_MNEMONIC_FTST: body = compare(st0(), "0.0"); break;
         case ZYDIS_MNEMONIC_FCHS: { std::string v = st0(); body = XcSet(0) + " = -" + v + ";"; break; }
         case ZYDIS_MNEMONIC_FABS: { std::string v = st0(); body = XcSet(0) + " = std::fabs(" + v + ");"; break; }
         case ZYDIS_MNEMONIC_FSQRT: { std::string v = st0(); body = XcSet(0) + " = " + prec("std::sqrt(" + v + ")") + ";"; break; }

@@ -63,7 +63,15 @@ typedef double __attribute__((aligned(1), may_alias)) x86_f64u;
 #define X86_SAVE_FLAGS() (ctx.cf = cf, ctx.zf = zf, ctx.sf = sf, ctx.of = of, ctx.pf = pf)
 #define X86_LOAD_FLAGS() uint32_t cf = ctx.cf, zf = ctx.zf, sf = ctx.sf, of = ctx.of, pf = ctx.pf
 #define X86_BARRIER() __asm__ volatile("" ::: "memory")
+#if defined(__aarch64__)
+// MPayne-nx (2026-11-27): the same value without __builtin_parity, which AArch64 builds through the vector unit (fmov,
+// cnt, addv, fmov: some fifteen cycles on the jump's path after every test that a jp reads). Bit i of 0x9669 is 1 when
+// i has an even number of bits set; folding the byte's two halves together keeps its parity.
+inline uint32_t x86_parity_even(uint32_t r) { return (0x9669u >> ((r ^ (r >> 4)) & 0xFu)) & 1u; }
+#define X86_PARITY(r) x86_parity_even((uint32_t)(r)&0xFF)
+#else
 #define X86_PARITY(r) ((uint32_t)(__builtin_parity((uint32_t)(r)&0xFF) ^ 1))
+#endif
 
 #define X87_ST(i) ctx.st[(ctx.top + (i)) & 7]
 
@@ -91,12 +99,11 @@ inline void x87_pop(X86Context& ctx) { ctx.top = (ctx.top + 1) & 7; }
 inline double x87_prec(X86Context& ctx, double v) { return (ctx.fcw & 0x300) ? v : double(float(v)); }
 
 // C0 bit 8, C2 bit 10, C3 bit 14
-inline void x87_compare(X86Context& ctx, double a, double b) {
-    uint16_t c;
-    if (std::isnan(a) || std::isnan(b)) c = 0x4500;
-    else if (a > b) c = 0;
-    else if (a < b) c = 0x0100;
-    else c = 0x4000;
+// MPayne-nx (2026-11-27): always inlined. GCC kept it out of line (2,313 call sites in Max Payne), and each call, being
+// passed ctx, made the caller store the guest registers it held and load them again after (3.2 % of the title's
+// thread on the console, the call alone). The same results: a NaN on either side fails all three tests (0x4500).
+__attribute__((always_inline)) inline void x87_compare(X86Context& ctx, double a, double b) {
+    uint16_t c = a > b ? 0 : a < b ? 0x0100 : a == b ? 0x4000 : 0x4500;
     ctx.fsw = uint16_t((ctx.fsw & ~0x4500) | c);
 }
 

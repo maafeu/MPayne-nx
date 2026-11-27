@@ -69,6 +69,10 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     xc_used_ = false;
     xc_rel_ = 0;
     xc_loaded_ = xc_dirty_ = 0;
+    // MPayne-nx: the compare / fnstsw / test / jump chain (codegen.h) starts empty in every function too
+    fuse_stage_ = 0;
+    fuse_next_ = false;
+    fuse_used_ = false;
     if (body.empty()) Line(F("\tx86_trap(ctx, 0x%X, \"function was not decoded\");", entry));
     for (size_t i = 0; i < body.size(); i++) {
         uint32_t va = body[i];
@@ -76,6 +80,7 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
             XcFlush();  // a label is reached from elsewhere with the stack in ctx
             Line(F("loc_%08X:", va));
             pending_.valid = false;
+            fuse_stage_ = 0;
         }
         if (!an_.cfg.hooks.empty() && an_.cfg.hooks.count(va)) XcFlush();
         if (!an_.cfg.hooks.empty()) EmitHooks(va, false);
@@ -86,6 +91,7 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
             XcFlush();
             Line(F("\tx86_trap(ctx, 0x%X, \"undecodable instruction\");", va));
             pending_.valid = false;
+            fuse_stage_ = 0;
             continue;
         }
         // jumps, calls and returns leave the block: the stack goes back to ctx first
@@ -127,6 +133,7 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
                "\tuint32_t x87t = 0; bool x87f = true;\n"
                "\t(void)x87r0; (void)x87r1; (void)x87r2; (void)x87r3; (void)x87r4; (void)x87r5; (void)x87r6; (void)x87r7;\n"
                "\t(void)x87t; (void)x87f;\n";
+    if (fuse_used_) out += "\tdouble x87ca = 0, x87cb = 0;\n\t(void)x87ca; (void)x87cb;\n";
     // code below the entry (a shared tail reached by a jump) is emitted first, so enter by label
     bool entry_first = !body.empty() && body.front() == entry;
     if (!entry_first) out += F("\tgoto loc_%08X;\n", entry);
@@ -213,6 +220,7 @@ void CodeGen::EmitHooks(uint32_t va, bool after) {
             Line(s + " }");
         }
         pending_.valid = false;
+        fuse_stage_ = 0;
     }
 }
 
@@ -220,6 +228,11 @@ bool CodeGen::Run() {
     // MP2-nx: RECOMP_X87_CACHE=0 emits the x87 stack through ctx at every instruction, as before the block cache
     if (const char* e = std::getenv("RECOMP_X87_CACHE")) xc_enabled_ = std::string(e) != "0";
     std::printf("x87 block cache: %s\n", xc_enabled_ ? "on" : "off");
+    // MPayne-nx: RECOMP_X87_FUSE=0 emits the jumps after fnstsw ax / test ah through the flags, as before
+    if (const char* e = std::getenv("RECOMP_X87_FUSE")) fuse_enabled_ = std::string(e) != "0";
+    if (!xc_enabled_) fuse_enabled_ = false;  // only the cached path keeps the compare's values
+    if (const char* e = std::getenv("RECOMP_X87_FUSE_CHECK")) fuse_check_ = fuse_enabled_ && std::string(e) == "1";
+    std::printf("x87 compare fusion: %s%s\n", fuse_enabled_ ? "on" : "off", fuse_check_ ? " (checked against the flags)" : "");
     std::vector<uint32_t> funcs(an_.functions.begin(), an_.functions.end());
     std::sort(funcs.begin(), funcs.end());
     if (!an_.cfg.hooks.empty() && !CheckHooks(funcs)) return false;
@@ -306,6 +319,7 @@ bool CodeGen::Run() {
     WriteIfChanged(out_ / "x86_func_mapping.cpp", map);
 
     std::string stats = F("functions %zu\ninstructions %zu\n", funcs.size(), insn_count_);
+    if (fuse_enabled_) stats += F("x87 compare jumps fused %zu\n", fuse_count_);
     for (auto& [k, v] : unimpl_) stats += F("unimplemented %s %zu\n", k.c_str(), v);
     WriteIfChanged(out_ / "x86_recomp_stats.txt", stats);
     std::fprintf(stderr, "%s", stats.c_str());

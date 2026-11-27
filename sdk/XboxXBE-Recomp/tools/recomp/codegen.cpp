@@ -223,11 +223,65 @@ std::string CodeGen::Cond(ZydisMnemonic m) {
     }
 }
 
+// MPayne-nx: the jump's condition from the compare's two values (codegen.h). ah holds C0 (0x01), C2 (0x04) and C3
+// (0x40) as the compare left them: 0 for greater, C0 for less, C3 for equal, all three for unordered (x87_compare);
+// test ah, imm with imm within those bits gives r = ah & imm, and the jump's outcome for each of the four results
+// is fixed. The condition names the results that jump.
+std::string CodeGen::FusedCond(ZydisMnemonic m) const {
+    if (m != ZYDIS_MNEMONIC_JZ && m != ZYDIS_MNEMONIC_JNZ && m != ZYDIS_MNEMONIC_JP && m != ZYDIS_MNEMONIC_JNP) return "";
+    static const unsigned ah[4] = {0x00, 0x01, 0x40, 0x45};  // greater, less, equal, unordered
+    unsigned set = 0;
+    for (int o = 0; o < 4; o++) {
+        unsigned r = ah[o] & fuse_imm_, bits = 0;
+        for (unsigned x = r; x; x &= x - 1) bits++;
+        bool even = (bits & 1) == 0;  // pf = 1
+        bool jump = m == ZYDIS_MNEMONIC_JZ ? r == 0 : m == ZYDIS_MNEMONIC_JNZ ? r != 0 : m == ZYDIS_MNEMONIC_JP ? even : !even;
+        if (jump) set |= 1u << o;
+    }
+    const unsigned GT = 1, LT = 2, EQ = 4, UN = 8;
+    switch (set) {
+        case 0: return "false";
+        case GT | LT | EQ | UN: return "true";
+        case GT: return "x87ca > x87cb";
+        case LT: return "x87ca < x87cb";
+        case EQ: return "x87ca == x87cb";
+        case UN: return "__builtin_isunordered(x87ca, x87cb)";
+        case LT | EQ | UN: return "!(x87ca > x87cb)";
+        case GT | EQ | UN: return "!(x87ca < x87cb)";
+        case GT | LT | UN: return "!(x87ca == x87cb)";
+        case GT | LT | EQ: return "!__builtin_isunordered(x87ca, x87cb)";
+        case LT | EQ: return "x87ca <= x87cb";
+        case GT | EQ: return "x87ca >= x87cb";
+        case GT | LT: return "(x87ca < x87cb || x87ca > x87cb)";
+        case EQ | UN: return "!(x87ca < x87cb || x87ca > x87cb)";
+        case GT | UN: return "!(x87ca <= x87cb)";
+        case LT | UN: return "!(x87ca >= x87cb)";
+    }
+    return "";
+}
+
 void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops, uint32_t next_body) {
     insn_count_++;
     bool keep_pending = false;
     auto m = in.mnemonic;
     uint32_t next = va + in.length;
+    // MPayne-nx: the compare / fnstsw ax / test ah / jump chain (codegen.h); each instruction ends it unless it
+    // moves it on below
+    const int fuse_prev = fuse_stage_;
+    fuse_stage_ = 0;
+    fuse_next_ = false;
+    if (m == ZYDIS_MNEMONIC_FWAIT ||
+        (m == ZYDIS_MNEMONIC_FSTP && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value == ZYDIS_REGISTER_ST0))
+        fuse_stage_ = fuse_prev;  // neither touches ax nor C0 C2 C3
+    else if (m == ZYDIS_MNEMONIC_FNSTSW && fuse_prev == 1 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+             ops[0].reg.value == ZYDIS_REGISTER_AX)
+        fuse_stage_ = 2;
+    else if (m == ZYDIS_MNEMONIC_TEST && fuse_prev == 2 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+             ops[0].reg.value == ZYDIS_REGISTER_AH && ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
+             (uint32_t(ops[1].imm.value.u) & 0xFFu & ~0x45u) == 0) {
+        fuse_stage_ = 3;
+        fuse_imm_ = uint32_t(ops[1].imm.value.u) & 0xFFu;
+    }
 
     // control flow first
     switch (m) {
@@ -307,7 +361,15 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
     }
     if (in.meta.category == ZYDIS_CATEGORY_COND_BR) {
         uint32_t t = uint32_t(next + ops[0].imm.value.s);
-        std::string c = Cond(m);
+        std::string c = fuse_prev == 3 ? FusedCond(m) : "";
+        if (!c.empty()) {
+            fuse_count_++;
+            // RECOMP_X87_FUSE_CHECK=1 (a test build): the flags' condition as well, and a trap where they differ
+            if (fuse_check_)
+                Line(Fmt("\tif ((%s) != (%s)) x86_trap(ctx, 0x%X, \"fused x87 jump differs\");", c.c_str(), Cond(m).c_str(), va));
+        } else {
+            c = Cond(m);
+        }
         Line(Fmt("\tif (%s) { %s%s }", c.c_str(), t <= va ? "X86_BARRIER(); " : "", Target(t).c_str()));
         pending_.valid = false;
         return;
@@ -316,6 +378,7 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
     bool ok = EmitInteger(va, in, ops) || EmitString(va, in, ops) || EmitX87(va, in, ops) || EmitSse(va, in, ops) ||
               EmitMmx(va, in, ops);
     if (!ok) Unimpl(va, in, ops);
+    if (fuse_next_) fuse_stage_ = 1;  // a compare that kept its values
     if (m == ZYDIS_MNEMONIC_CMP || m == ZYDIS_MNEMONIC_TEST) keep_pending = true;
     else if (in.cpu_flags && !(in.cpu_flags->modified | in.cpu_flags->set_0 | in.cpu_flags->set_1 | in.cpu_flags->undefined))
         keep_pending = pending_.valid;
