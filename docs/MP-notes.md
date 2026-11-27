@@ -1344,8 +1344,25 @@ unlisted level, and a docked run, which needs the console in its dock.
   64 KB-aligned otherwise; the 4 KB placement if an aligned block cannot be had. `guest_align = 0` is the earlier
   placement, so one NRO measures both ways. Only where the memory sits changes. The LTO NRO (**G**, F + this,
   `out/console/cg1/G_align.nro`, 3a9ef4ae..., 26,265,506 bytes); Ryujinx Docks B-1 clean, the log showing the space
-  at 0xB53400000 and every block on a 2 MB boundary. Its console runs (off, on, on, off: `goff.toml`, `gon.toml`) did
-  not start: the session's permission check refused the launch, as an addition to the series the user had allowed.
-- **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes about 30.2 ms a frame against 31.9 ms; 60 needs
-  16.7 ms, 1.8 times less. The code changes so far are worth 5 %; the larger costs left are structural (the guest
+  at 0xB53400000 and every block on a 2 MB boundary. Its console runs first did not start (the session's permission
+  check refused the launch as an addition to the series the user had allowed); the card was restored meanwhile.
+- **G on the console** (the user: "Yes, run G"; the console asleep, then "It's awake"; 09:05-09:40). The same NRO G
+  four times in Docks B-1, handheld at 1020 MHz, the settings `goff.toml` / `gon.toml` (none.toml plus `guest_align`),
+  order off, on, on, off:
+
+  | Run | guest_align | guest space | ms a frame | spread of its halves |
+  | --- | --- | --- | --- | --- |
+  | G0a | 0 | 0x214172D000 | 30.292 | 0.15 |
+  | G1a | 1 | 0x6AC1C00000 | 29.470 | 0.17 |
+  | G1b | 1 | 0x45E5000000 | 29.443 | 0.11 |
+  | G0b | 0 | 0x5268E32000 | 30.293 | 0.07 |
+
+  **Aligned: 29.46 ms against 30.29, 2.8 % less**, both pairs within 0.03 ms of each other. With all five changes
+  Docks B-1 at the stock clock takes **29.46 ms (33.9 fps) against 0.1.10's 31.94 (31.3 fps): 7.8 % less**. The
+  logs show every aligned block on a 2 MB boundary (heap blocks 0x53CCE00000, 0x53D1000000, ...); no error lines.
+  The default stays 1. Logs `out/console/cg1/mp_049.log` to `mp_052.log`. The card keeps NRO G with the shipping
+  settings (aa65e618) and the developer file off; the Max Payne 2 session told before and after (and of the finding:
+  its runtime has the same placement).
+- **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes about 29.5 ms a frame against 31.9 ms; 60 needs
+  16.7 ms, 1.76 times less. This morning's changes are worth 7.8 %; the larger costs left are structural (the guest
   registers kept in memory across every call that is passed the context).
