@@ -1543,3 +1543,7 @@ unlisted level, and a docked run, which needs the console in its dock.
   and the condition bits of the last comparison. Its own shadow check (`SortShadow`) compares the registers, the slot
   and the whole array on every call: PC Docks B-2, 13,965 calls, 0 differences (every other native 0). Group switch
   `g_native_sort`, `ab_target = "sort"`.
+- **M on the console** (`out/console/m1`, 17:15-17:55): in-run A/B `ab_target = "sort"` (`mp_073`): A (the native)
+  25.43-25.47 ms, B (the original sort) 26.35-26.45 ms: 0.95 ms. Control runs M, L, M (the card's NRO hash checked):
+  M 25.61 and 25.61 ms, L 26.28 ms. **M is 0.1.17: 25.61 ms a frame (39.0 fps), 2.5 % less than 0.1.16 and 19.8 % less
+  than 0.1.10's 31.94.** No error lines. The card keeps M with the shipping settings (aa65e618).
