@@ -2,7 +2,7 @@
 """Add every [symbols] and [data] name of a signature file that a config lacks, as 0 (absent in this image).
 
 The recompiler writes SYM_/HAS_ macros only for the names a config lists, and the runtime refers to all of the
-signature set's names; a config written by hand (MP-nx's XDK 3911 one) needs the rest listed as 0.
+signature set's names; a config written by hand (MPayne-nx's XDK 3911 one) needs the rest listed as 0.
 
 usage: config_fill.py CONFIG.toml SIGNATURES.toml [...]
 """

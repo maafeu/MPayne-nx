@@ -390,7 +390,7 @@ bool BufferFrame(Voice& v, const Region& region, float s[2]) {
 }
 
 // one voice's block into the mix and the reverb send
-// MP-nx test aid: MP_VOICE_METER=1 (the PC; the Switch has no environment) logs every 10 s each voice that played:
+// MPayne-nx test aid: MP_VOICE_METER=1 (the PC; the Switch has no environment) logs every 10 s each voice that played:
 // its source peak, its largest gain on a speaker and what they make together, to find which voice drives the
 // output to full scale
 struct VoiceMeter {
@@ -561,7 +561,7 @@ void SetBinVolumes(Voice& v, uint32_t mixbins) {
         v.bin_mb[R32(pair) & 31] = int32_t(R32(pair + kMixBinPairVolume));
     }
 }
-// MP-nx: XDK 3911's DSBUFFERDESC and DSSTREAMDESC hold a mix bin mask (bit n: bin n, every bin at full level: 3911
+// MPayne-nx: XDK 3911's DSBUFFERDESC and DSSTREAMDESC hold a mix bin mask (bit n: bin n, every bin at full level: 3911
 // has no bin volumes) where 5849's hold a DSMIXBINS pointer. The library (0x375A6A) gives a 3D voice bins 6 to 10
 // whatever the mask (0x7C0: the crosstalk pairs, which the HRTF's ears feed, and the I3DL2 send), and a mask of 0
 // the default of the channel count (table 0x37F408: mono 0x3F, stereo 0x3, 4 channels 0x33, 6 0x3F). Max Payne

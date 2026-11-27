@@ -1,4 +1,4 @@
-// MP-nx (2026-11-26): a native version of the two vertex loops of 0x2FC3C0, Max Payne's bounding sphere of a vertex
+// MPayne-nx (2026-11-26): a native version of the two vertex loops of 0x2FC3C0, Max Payne's bounding sphere of a vertex
 // range: the box's low and high corners over the vertices (starting from +-FLT_MAX), its centre (their sum halved,
 // stored as three 16-bit floats), then the largest squared distance from the centre, its square root stored as a
 // 16-bit float and nudged up a step when that came out below it. 2.3 % of the title's thread in the console's Docks B-2
@@ -153,7 +153,7 @@ loc_002FC449:
 	{ uint32_t ea = (uint32_t)(ctx.esi + 0x8u); uint16_t a = (uint16_t)(X86_MEM16(ea)), b = (uint16_t)(((uint16_t)ctx.ecx)); uint16_t r = (uint16_t)(a - b); ca = a; cb = b; cf = a < b; of = (uint32_t)(((a ^ b) & (a ^ r)) >> 15) & 1; zf = r == 0; sf = (uint32_t)(r >> 15) & 1; pf = X86_PARITY(r); }
 	// 002FC481 jle 0x2FC571
 	if ((int16_t)ca <= (int16_t)cb) { goto loc_002FC571; }
-	// MP-nx: 0x2FC487-0x2FC56B natively, the box's corners over the vertices (see the file's comment)
+	// MPayne-nx: 0x2FC487-0x2FC56B natively, the box's corners over the vertices (see the file's comment)
 	{
 		const uint32_t obj = ctx.esi;
 		const int32_t n = int16_t(X86_MEM16(obj + 8u));
@@ -265,7 +265,7 @@ loc_002FC571:
 	if ((int16_t)ca <= (int16_t)cb) { goto loc_002FC67D; }
 	// 002FC5FD lea ecx, [ecx]
 	ctx.ecx = (uint32_t)((uint32_t)(ctx.ecx));
-	// MP-nx: 0x2FC600-0x2FC67B natively, the largest squared distance from the centre (see the file's comment)
+	// MPayne-nx: 0x2FC600-0x2FC67B natively, the largest squared distance from the centre (see the file's comment)
 	{
 		const uint32_t obj = ctx.esi;
 		const int32_t n = int16_t(X86_MEM16(obj + 8u));

@@ -1,4 +1,4 @@
-// MP-nx (2026-11-26): a native version of Max Payne's skinning loop, 0x2E8850 (its caller 0x2E9160 names the work
+// MPayne-nx (2026-11-26): a native version of Max Payne's skinning loop, 0x2E8850 (its caller 0x2E9160 names the work
 // "P_XboxMeshImplementation - skinning vb fill"): each vertex's position and normal blended over its bone influences
 // into the vertex buffer the mesh locked. 7.9 % of the title's thread in the console's Docks B-2 profile: 3 % in the
 // loop itself, the rest in the vector routines it calls for every influence (natives already, src/game/

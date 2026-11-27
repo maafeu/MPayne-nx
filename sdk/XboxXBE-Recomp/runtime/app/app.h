@@ -25,7 +25,7 @@ struct Settings {
     std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
     // MP2-nx, the Switch: the console's clocks for the run in MHz, 0 the system's (host-switch/clocks.cpp)
     uint32_t cpu_clock = 0, gpu_clock = 0, mem_clock = 0;
-    // MP-nx (2026-11-26, the user's profile "30 locked handheld, 60 locked docked"), the Switch: the frame cap and the
+    // MPayne-nx (2026-11-26, the user's profile "30 locked handheld, 60 locked docked"), the Switch: the frame cap and the
     // CPU rate in handheld and docked, each 0 for fps_cap / cpu_clock; applied at boot and whenever the console is
     // docked or taken out (host-switch/main.cpp). A change of MAX FRAME RATE in the options panel clears both caps.
     uint32_t fps_cap_handheld = 0, fps_cap_docked = 0;
@@ -47,16 +47,16 @@ struct Settings {
     // that used its whole core is taken off it for a moment (host-switch/clocks.cpp), as the Xbox's kernel shares a core
     // between threads of one priority by quantum and Horizon does not; 0 off
     uint32_t guest_quantum_ms = 0;
-    // MP-nx, a test aid read but never written back: an in-run A/B. Every ab_seconds the run switches between half A
+    // MPayne-nx, a test aid read but never written back: an in-run A/B. Every ab_seconds the run switches between half A
     // and half B of the setting ab_target names, and logs each half's frame rate and times ("ab:" lines in the log).
     // "none" is the control: both halves the same, so its spread is the console's own noise. 0 off
     uint32_t ab_seconds = 0;
     std::string ab_target = "none";
-    // MP-nx, a test aid read but never written back: 1 logs the sound output's level every 10 s (the Switch host)
+    // MPayne-nx, a test aid read but never written back: 1 logs the sound output's level every 10 s (the Switch host)
     uint32_t audio_meter = 0;
 };
 
-// MP-nx: true in the B half of an in-run A/B (ab_seconds), for the code of the setting ab_target names
+// MPayne-nx: true in the B half of an in-run A/B (ab_seconds), for the code of the setting ab_target names
 bool AbB();
 
 Settings& Get();
@@ -136,7 +136,7 @@ void Pace();
 void HoldFrameRate(uint32_t fps);
 // MP2-nx, the Switch host: the frame cap the last Pace used (after fps_adaptive and HoldFrameRate); 0 none yet
 uint32_t FrameCapNow();
-// MP-nx (2026-11-26): the CPU at mhz for the level now loading, 0 back to the run's own rate (cpu_clock, else the
+// MPayne-nx (2026-11-26): the CPU at mhz for the level now loading, 0 back to the run's own rate (cpu_clock, else the
 // system's). The Switch host only (nothing elsewhere); a clock manager's profile for the tile may hold it
 void LevelCpuClock(uint32_t mhz);
 // MP2-nx, the Switch host: the render thread's handle (render_thread), whose CPU time Pace's adaptive cap weighs too

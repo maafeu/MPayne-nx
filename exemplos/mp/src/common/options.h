@@ -22,7 +22,7 @@ struct Options {
     // MP2-nx, the GL renderer: 1 draws the game's targets at the output's full width as well as its height (MP2's
     // anamorphic 16:9 frame at 1280x720 instead of 960x720 stretched to 1280). Sharper, so a picture change: off
     uint32_t render_wide = 0;
-    // MP-nx: Max Payne draws 4:3 whatever the console reports (checked: the same frames told widescreen or 4:3), so the
+    // MPayne-nx: Max Payne draws 4:3 whatever the console reports (checked: the same frames told widescreen or 4:3), so the
     // frame is shown at 4:3 over black bars; 1 stretches it over a wide screen (a picture change: the player's choice)
     uint32_t stretch_wide = 0;
     // MP2-nx, a test aid read from the settings file but never written to it: 2..30 makes New Game start in level NN
@@ -71,10 +71,10 @@ struct Options {
     float left_sensitivity = 1.0f;
     float right_sensitivity = 1.0f;
     uint32_t audio_output = 0;  // audio::kOutputAuto, kOutputStereo, kOutputSurround or kOutputMono
-    // MP-nx: 1 puts a peak limiter on the output (audio/limiter.h) where stacked gunshots would clip; a change to
+    // MPayne-nx: 1 puts a peak limiter on the output (audio/limiter.h) where stacked gunshots would clip; a change to
     // the sound, so 0 here (the game's own) and on in the shipped settings (the user's decision, 2026-11-25)
     uint32_t audio_limiter = 0;
-    // MP-nx (2026-11-26): the CPU at cpu_clock_level_mhz while one of cpu_clock_levels is loaded (level names as the
+    // MPayne-nx (2026-11-26): the CPU at cpu_clock_level_mhz while one of cpu_clock_levels is loaded (level names as the
     // game's .max files have them, "p2_l2b-1, p2_l2b-2"), back to the run's own rate (cpu_clock, else the system's)
     // at the next level not listed; 0 or an empty list: the clocks never change. The Switch host only, capped at
     // 1785 MHz; a clock manager with a profile for the tile (Horizon-OC) holds the CPU where its profile says
@@ -93,7 +93,7 @@ struct Options {
     std::map<std::string, std::string> keys;  // action id to key names, absent is the default
 };
 Options& Opt();
-// MP-nx: src/game/native_math.cpp, once a frame: the native vector and matrix routines on unless test_native is false
+// MPayne-nx: src/game/native_math.cpp, once a frame: the native vector and matrix routines on unless test_native is false
 // or an in-run A/B (ab_target "native") is in a B half; test_shadow's counts
 void UpdateNative();
 bool OledBoost();  // src/game/oled.cpp: the brightness ramp lifts the darks further

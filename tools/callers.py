@@ -3,7 +3,7 @@
 
 usage: callers.py ASM LO HI [--sites]
 ASM: llvm-objdump -d --x86-asm-syntax=intel output with sub_XXXXXXXX labels. Prints target, call count and the
-first callers. MP-nx: used to find the XDK 3911 entry points Max Payne calls.
+first callers. MPayne-nx: used to find the XDK 3911 entry points Max Payne calls.
 """
 import re
 import sys

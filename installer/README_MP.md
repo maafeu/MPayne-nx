@@ -1,7 +1,7 @@
-# MP-nx web installer (prepared, not published)
+# MPayne-nx web installer (prepared, not published)
 
 A copy of renut_nx_ultimate_installer (`Desktop\renut-ultimate\installer`, GPL-3.0: `README.md`, `LICENSE`,
-`NOTICES.md`) with MP2-nx's changes for original Xbox ports, set up for MP-nx (Max Payne, NTSC-U). **Nothing here is
+`NOTICES.md`) with MP2-nx's changes for original Xbox ports, set up for MPayne-nx (Max Payne, NTSC-U). **Nothing here is
 published**; publishing is the owner's decision.
 
 ## What differs from the template
@@ -19,6 +19,6 @@ partition). The shader and LZ4 code stays, unused.
 
 ## A release
 
-Build the NRO, put it (private use only) and `MP-nx.toml` in `release/`, write their SHA-256 into
+Build the NRO, put it (private use only) and `MPayne-nx.toml` in `release/`, write their SHA-256 into
 `release/manifest.json` with a new `version`. The template's `tools/make_release.py` is for Xbox 360 ports (XEX, shader
-records) and does not apply; `tools/make_release_mp.py` in the MP-nx repo writes this manifest.
+records) and does not apply; `tools/make_release_mp.py` in the MPayne-nx repo writes this manifest.

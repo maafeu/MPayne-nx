@@ -309,7 +309,7 @@ struct Reservation {
 };
 static std::map<uint32_t, Reservation> g_reserved;
 static Ranges g_user;
-static uint64_t g_virtual_committed = 0;  // MP-nx: the pages committed in g_reserved, for MmQueryStatistics
+static uint64_t g_virtual_committed = 0;  // MPayne-nx: the pages committed in g_reserved, for MmQueryStatistics
 
 static uint64_t CommittedPages(const Reservation& r) {
     uint64_t n = 0;
@@ -560,7 +560,7 @@ uint32_t VirtualFromPhysical(uint32_t pa) {
     return pa;
 }
 
-// MP-nx (2026-11-26): what MmQueryStatistics tells the title, from running counts (it walked every reserved page's
+// MPayne-nx (2026-11-26): what MmQueryStatistics tells the title, from running counts (it walked every reserved page's
 // commit byte, and Max Payne asks GlobalMemoryStatus once per projectile in the scene each frame). Contiguous memory
 // a host layer asked for is not counted: the Xbox had none of it, and the title's own budget checks (5 MB, 3.5 MB
 // free) were made for the Xbox's 64 MB.

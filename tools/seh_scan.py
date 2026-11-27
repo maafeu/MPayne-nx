@@ -3,7 +3,7 @@
 for: an exception would reach them through an indirect call and trap ("indirect call to X has no recompiled function").
 
 usage: seh_scan.py TEXT_ASM x86_func_mapping.cpp [lo hi]
-MP-nx: found 0x2D29FC, the C runtime's _except_handler3, swallowed by a function decoded from its "VC20" marker.
+MPayne-nx: found 0x2D29FC, the C runtime's _except_handler3, swallowed by a function decoded from its "VC20" marker.
 """
 import re
 import sys

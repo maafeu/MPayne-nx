@@ -41,13 +41,13 @@ void Fold(const float* in, int16_t* out, bool mono) {
         float l = f[FrontLeft] + c + f[BackLeft];
         float r = f[FrontRight] + c + f[BackRight];
         if (mono) l = r = (l + r) * 0.5f;
-        if (limit) g_limiter.Process(l, r);  // MP-nx: lowers the gain where the clamp below would clip
+        if (limit) g_limiter.Process(l, r);  // MPayne-nx: lowers the gain where the clamp below would clip
         out[i * 2] = int16_t(std::clamp(l, -1.0f, 1.0f) * 32767.0f);
         out[i * 2 + 1] = int16_t(std::clamp(r, -1.0f, 1.0f) * 32767.0f);
     }
 }
 
-// MP-nx test aid: audio_meter = 1 in the settings logs the output's level every 10 s (RMS and peak of each side, the
+// MPayne-nx test aid: audio_meter = 1 in the settings logs the output's level every 10 s (RMS and peak of each side, the
 // share of silent blocks, the samples the fold clamped), so a run with nobody listening still shows whether the game
 // makes sound
 struct Meter {

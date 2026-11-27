@@ -21,7 +21,7 @@ constexpr uint32_t kStreamDescMixBins = 20;
 
 static uint32_t NewStream(uint32_t desc, uint32_t out);
 HLE_STDCALL(DirectSoundCreateStream, 2) { return NewStream(a[0], a[1]); }
-// MP-nx: XDK 3911 makes streams through the device: IDirectSound_CreateSoundStream(this, desc, out, outer)
+// MPayne-nx: XDK 3911 makes streams through the device: IDirectSound_CreateSoundStream(this, desc, out, outer)
 HLE_STDCALL(IDirectSound_CreateSoundStream, 4) { return NewStream(a[1], a[2]); }
 
 static uint32_t NewStream(uint32_t desc, uint32_t out) {

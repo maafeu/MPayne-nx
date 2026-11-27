@@ -1,4 +1,4 @@
-# MP-nx: builds the Switch NRO in devkitPro's msys2 login shell with a small, known environment (tools/build_switch_dk.sh
+# MPayne-nx: builds the Switch NRO in devkitPro's msys2 login shell with a small, known environment (tools/build_switch_dk.sh
 # -> ferramentas/build_switch.sh). The Windows PATH is left out so no Windows ninja or cmake is picked up.
 #   powershell -ExecutionPolicy Bypass -File tools\build_switch.ps1 [-Name mp-dk] [-Renderer dk] [-Jobs 8] [-Target t]
 #                                                                    [-Extra "-DX=Y"] [-Log build\switch.log]

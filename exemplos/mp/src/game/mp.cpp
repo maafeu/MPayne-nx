@@ -59,7 +59,7 @@ void FormatUtilityDrive() {
 
 }  // namespace game
 
-// Remedy's file-access replay (MP-nx notes, "The file-access replay"). StartReplay(name), cdecl, 0xF3FC0 (-> 0xF3E60)
+// Remedy's file-access replay (MPayne-nx notes, "The file-access replay"). StartReplay(name), cdecl, 0xF3FC0 (-> 0xF3E60)
 // opens D:\<name> (sharedDB.max at boot, a level's own at each level load; both inside the archives) and sets replay
 // mode ([0x513354] = 2, [0x51334C] = 1): from then on every file the game opens that is not in the archives' index
 // (0xF3820 hands out the fake FILE 0x50B2F0) is served from that recording in the order it was recorded, whatever its
@@ -70,7 +70,7 @@ void FormatUtilityDrive() {
 #include "xdk/hle.h"
 
 namespace game {
-// MP-nx (2026-11-26), cpu_clock_levels (options.h): a level's .max file names the level as it loads ("p2_l2b-2.max";
+// MPayne-nx (2026-11-26), cpu_clock_levels (options.h): a level's .max file names the level as it loads ("p2_l2b-2.max";
 // sharedDB.max at boot). Listed: the CPU at cpu_clock_level_mhz; the next level not listed: back to the run's rate.
 // Nothing at all while either setting is empty.
 void LevelClock(const std::string& file) {
@@ -108,7 +108,7 @@ X86_FUNC(sub_000F3FC0) { MpStartReplay(ctx, base); }
 
 // Diagnostic ([[hook]] at 0x2B7490 in config/game.toml): the sound loader 0x2B7420 has just read a WAV file's first
 // 4 KB into [ebp - 0x102C] through the game's file object ([ebx + 0xB8]) and checks for "RIFF....WAVEfmt". Logs
-// any header that is not a WAV, with the file object's first fields (MP-nx notes: "The invalid sound file").
+// any header that is not a WAV, with the file object's first fields (MPayne-nx notes: "The invalid sound file").
 #include "kernel/kernel.h"
 void MpSoundHeader(X86Context& ctx, uint8_t* base) {
     (void)base;

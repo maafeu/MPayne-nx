@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MP-nx: the Switch NRO with the deko3d renderer, through the kit's ferramentas/build_switch.sh in devkitPro's msys2
+# MPayne-nx: the Switch NRO with the deko3d renderer, through the kit's ferramentas/build_switch.sh in devkitPro's msys2
 # (make; no ninja there). Run from PowerShell with tools/build_switch.ps1, which starts this in devkitPro's login shell.
 #   BUILD_NAME (mp-dk), RENDERER (dk), JOBS (8), TARGET, EXTRA (more cmake options) may be set by the caller.
 set -euo pipefail

@@ -1,4 +1,4 @@
-"""MP-nx: what each level asks of the Switch renderer, from emulator runs' logs (tools/sweep_ryujinx.ps1): the draws and
+"""MPayne-nx: what each level asks of the Switch renderer, from emulator runs' logs (tools/sweep_ryujinx.ps1): the draws and
 the bytes uploaded a frame in play, from the deko3d renderer's 300-frame lines (`dk: present N, D draws ...; a frame:
 K KB uploaded`; D counts from the run's start). These are what the game submits, the same on the console: they rank
 levels by renderer load. The emulator's times (fps, `renderer X ms`) are not used: emulator frame rates are not

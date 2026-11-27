@@ -1,4 +1,4 @@
-# Runs the PC test build for a while and prints the end of its log (MP-nx; after MP2-nx's tools/run_pc.ps1).
+# Runs the PC test build for a while and prints the end of its log (MPayne-nx; after MP2-nx's tools/run_pc.ps1).
 #   powershell -ExecutionPolicy Bypass -File tools\run_pc.ps1 [-Seconds 60] [-Shots 15] [-Script file] [-Tail 60]
 # -Shots N: a screenshot (shots\NNNN.bmp beside the exe) every N seconds. -Script: lines "second BUTTONS [frames]",
 # each written to the exe's cmd file at that second (host-pc/input.cpp presses them); TRACE logs one frame's calls,
@@ -15,7 +15,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $exeDir = Resolve-Path "$PSScriptRoot\..\build\mp-pc"
-$exe = Join-Path $exeDir 'MP-nx_pc.exe'
+$exe = Join-Path $exeDir 'MPayne-nx_pc.exe'
 $game = (Resolve-Path $Game).Path
 $args2 = @("`"$game`"")
 if ($Docked) { $args2 += '--docked' }
@@ -37,7 +37,7 @@ if ($RenderDoc) {
     $p = $null
     for ($i = 0; $i -lt 40 -and -not $p; $i++) {
         Start-Sleep -Milliseconds 250
-        $c = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)" | Where-Object { $_.Name -eq 'MP-nx_pc.exe' }
+        $c = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)" | Where-Object { $_.Name -eq 'MPayne-nx_pc.exe' }
         if ($c) { $p = Get-Process -Id $c.ProcessId }
     }
     if (-not $p) { $p = $launcher }

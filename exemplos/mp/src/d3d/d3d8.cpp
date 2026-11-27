@@ -51,7 +51,7 @@ namespace hle {
 void TraceCall(const char* name, uint32_t ret) { LOGI("hle: %s from %08X", name, ret); }
 }  // namespace hle
 
-// MP-nx: XDK 3911 / 3925 (Max Payne). The device API differs from 5849 in a few places (Present instead of Swap,
+// MPayne-nx: XDK 3911 / 3925 (Max Payne). The device API differs from 5849 in a few places (Present instead of Swap,
 // GetBackBuffer with an out pointer, one SetVertexShaderConstant, the back buffers embedded in the device) and the
 // render states are numbered differently: simple 0x00-0x51, deferred 0x52-0x73 (5849's 92-125, the same order),
 // complex 0x74-0x8F (5849's 136-165 without SampleAlpha and with one multisample state). Only a 3911 config names
@@ -394,7 +394,7 @@ PresentParams ReadPresentParams(uint32_t pp) {
     return p;
 }
 
-// MP-nx (2026-11-26): the frame buffers a Reset stops using, kept for a later Reset that asks for buffers of the same
+// MPayne-nx (2026-11-26): the frame buffers a Reset stops using, kept for a later Reset that asks for buffers of the same
 // size. The library frees them and makes new ones; this made new ones each time and kept the old, and a graphic novel
 // page (no depth buffer) and its level (one) change it at every page: 3.6 MB left behind each time, by a level's play
 // 18 surfaces, 21.6 MB of the Xbox's 64, and MmQueryStatistics left the game none free (Max Payne then refused every
@@ -475,7 +475,7 @@ void ApplyDeviceTargets() {
     SetDev(kDevRenderTarget, g_buffers[1]);
     SetDev(kDevDepth, g_depth);
     if constexpr (kXdk3911) {
-        // MP-nx: 3911 embeds its buffer surfaces in the device (+0x2150 back, +0x2168 front) and has no super sampling
+        // MPayne-nx: 3911 embeds its buffer surfaces in the device (+0x2150 back, +0x2168 front) and has no super sampling
         // or depth scale fields at 5849's places; the getters that read them are hooked (GetBackBuffer, Present)
         return;
     }
@@ -548,7 +548,7 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
 
 HLE_STDCALL(D3DDevice_Release, 0) { return 1; }
 
-// MP-nx: XDK 3911's Reset(D3DPRESENT_PARAMETERS*): the library rebuilds its frame buffers and programs the display.
+// MPayne-nx: XDK 3911's Reset(D3DPRESENT_PARAMETERS*): the library rebuilds its frame buffers and programs the display.
 // Here the buffers are made again only when their size or format changes; the render target goes back to the back
 // buffer, as the library's reset does
 HLE_STDCALL(D3DDevice_Reset, 1) {
@@ -819,7 +819,7 @@ HLE_STDCALL(D3DDevice_GetDepthStencilSurface2, 0) {
     return s;
 }
 
-// MP-nx: the XDK 3911 forms, with an out pointer and an HRESULT
+// MPayne-nx: the XDK 3911 forms, with an out pointer and an HRESULT
 HLE_STDCALL(D3DDevice_GetBackBuffer, 3) {
     int32_t i = int32_t(a[0]);
     uint32_t back = std::min<uint32_t>(uint32_t(i) + 1, g_buffer_count - 1);
@@ -923,7 +923,7 @@ struct FrameTimes {
 };
 FrameTimes g_times;
 
-// MP-nx: the in-run A/B (app::Settings ab_seconds, ab_target): halves of ab_seconds, A then B then A..., each logged at
+// MPayne-nx: the in-run A/B (app::Settings ab_seconds, ab_target): halves of ab_seconds, A then B then A..., each logged at
 // its end with its frame rate, its average frame and game times and its longest frame. The first half starts at the
 // first presented frame; a frame belongs to the half it ends in
 struct AbHalves {
@@ -965,7 +965,7 @@ bool app::AbB() { return g_ab.b.load(std::memory_order_relaxed); }
 
 static uint32_t SwapFrame();
 HLE_STDCALL(D3DDevice_Swap, 1) { return SwapFrame(); }
-// MP-nx: XDK 3911's Present(source, dest, window, dirty region): the whole back buffer to the screen, as Swap(0)
+// MPayne-nx: XDK 3911's Present(source, dest, window, dirty region): the whole back buffer to the screen, as Swap(0)
 HLE_STDCALL(D3DDevice_Present, 4) {
     SwapFrame();
     return 0;
@@ -973,7 +973,7 @@ HLE_STDCALL(D3DDevice_Present, 4) {
 
 static uint32_t SwapFrame() {
     game::WaitWhileUnfocused();
-    game::UpdateNative();  // MP-nx: the native math routines on or off for this frame (src/game/native_math.cpp)
+    game::UpdateNative();  // MPayne-nx: the native math routines on or off for this frame (src/game/native_math.cpp)
     app::SplashFirstFrame();
     // handed over from the previous instance: the window opens on the second frame, the first picture with
     // anything drawn over it right after
@@ -1097,7 +1097,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
     uint32_t rs = a[0];
     uint32_t v = a[1];
     if constexpr (kXdk3911) {
-        // MP-nx: 3911 numbering; deferred states are read back from D3D__RenderState at the next draw
+        // MPayne-nx: 3911 numbering; deferred states are read back from D3D__RenderState at the next draw
         if (rs < kRs3911DeferredFirst) {
             uint32_t method = R32(kSimpleEncode + rs * 4) & 0x1FFC;
             g_state.simple[method >> 2] = v;
@@ -1155,7 +1155,7 @@ COMPLEX_STATE(StencilCullEnable, gpu::kRsStencilCullEnable)
 COMPLEX_STATE(RopZCmpAlwaysRead, gpu::kRsRopZCmpAlwaysRead)
 COMPLEX_STATE(RopZRead, gpu::kRsRopZRead)
 COMPLEX_STATE(DoNotCullUncompressed, gpu::kRsDoNotCullUncompressed)
-// MP-nx: 3911's own complex states (config/game.toml): its one multisample state (it sets the render target again in
+// MPayne-nx: 3911's own complex states (config/game.toml): its one multisample state (it sets the render target again in
 // the library; the renderer reads the mode) and 0x89, whose method 0x1D8C only applies to some target formats
 COMPLEX_STATE(MultiSampleType, gpu::kRsMultiSampleMode)
 COMPLEX_STATE(State89, gpu::kRsDxt1NoiseEnable)
@@ -1409,7 +1409,7 @@ HLE_FASTCALL(D3DDevice_SetVertexShaderConstantNotInlineFast, 1) {
     return 0;
 }
 
-// MP-nx: XDK 3911's SetVertexShaderConstant(register, data, count): a D3D register (-96 to 95) and a count of
+// MPayne-nx: XDK 3911's SetVertexShaderConstant(register, data, count): a D3D register (-96 to 95) and a count of
 // 4-float registers; the library adds 96 for the hardware's order (0x34B3B4)
 HLE_STDCALL(D3DDevice_SetVertexShaderConstant, 3) {
     int32_t reg = int32_t(a[0]) + 96;
@@ -2078,7 +2078,7 @@ void DrawOverlay() {
 // drained or PGRAPH works. The host's GPU is never behind the title
 // Max Payne 2: 0x28AA50 (reads the pushbuffer get/put at [device+0x934]+0x3240/0x3244, then PGRAPH status 0x400700;
 // KickOff 0x28F4E4 and SetFence 0x28F590 call it)
-// MP-nx (XDK 3911): no such test is called outside KickOff (0x34BB30) and BlockOnTime (0x34BC80), both hooked
+// MPayne-nx (XDK 3911): no such test is called outside KickOff (0x34BB30) and BlockOnTime (0x34BC80), both hooked
 [[maybe_unused]] static void GpuBusyHook(X86Context& ctx, uint8_t*) { Return(ctx, 0, 0); }
 
 // D3DDevice_GetOverlayUpdateStatus(), 0x2709C0: the console answers 1 once a vertical blank has passed since the
@@ -2112,7 +2112,7 @@ void SetOverlayOn(bool on) {
 // D3DDevice_LoadVertexShaderProgram(function, address), 0x265310: an XVSH program (instruction count in the second
 // word, then 4 dwords each) into the program memory at address. Max Payne 2: 0x28BF30 (copies to the device's
 // +0x10A8 + address * 16, pushes method 0x41E9C)
-// MP-nx: Max Payne calls no LoadVertexShaderProgram (none found in the game's calls into the D3D section)
+// MPayne-nx: Max Payne calls no LoadVertexShaderProgram (none found in the game's calls into the D3D section)
 [[maybe_unused]] static void LoadVertexShaderProgramHook(X86Context& ctx, uint8_t* base) {
     uint32_t func = R32(ctx.esp + 4), address = R32(ctx.esp + 8);
     if (func) {

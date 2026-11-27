@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MP-nx (2026-11-26): writes exemplos/mp/src/game/native_bounds.cpp from the recompiled 0x2FC3C0 (the generated C++,
+"""MPayne-nx (2026-11-26): writes exemplos/mp/src/game/native_bounds.cpp from the recompiled 0x2FC3C0 (the generated C++,
 copied as it is) with its two vertex loops replaced by native ones. Run again after the generated code is made again.
 
     python tools/scripts/make_native_bounds.py
@@ -43,7 +43,7 @@ part_a = src[1:l1]
 part_b = src[l1_end:l2]
 part_c = src[l2_end:close]
 
-loop1 = r'''	// MP-nx: 0x2FC487-0x2FC56B natively, the box's corners over the vertices (see the file's comment)
+loop1 = r'''	// MPayne-nx: 0x2FC487-0x2FC56B natively, the box's corners over the vertices (see the file's comment)
 	{
 		const uint32_t obj = ctx.esi;
 		const int32_t n = int16_t(X86_MEM16(obj + 8u));
@@ -85,7 +85,7 @@ loop1 = r'''	// MP-nx: 0x2FC487-0x2FC56B natively, the box's corners over the ve
 		ctx.edx = uint32_t(n);
 	}'''
 
-loop2 = r'''	// MP-nx: 0x2FC600-0x2FC67B natively, the largest squared distance from the centre (see the file's comment)
+loop2 = r'''	// MPayne-nx: 0x2FC600-0x2FC67B natively, the largest squared distance from the centre (see the file's comment)
 	{
 		const uint32_t obj = ctx.esi;
 		const int32_t n = int16_t(X86_MEM16(obj + 8u));
@@ -121,7 +121,7 @@ loop2 = r'''	// MP-nx: 0x2FC600-0x2FC67B natively, the largest squared distance 
 		ctx.edx = kMax;
 	}'''
 
-head = r'''// MP-nx (2026-11-26): a native version of the two vertex loops of 0x2FC3C0, Max Payne's bounding sphere of a vertex
+head = r'''// MPayne-nx (2026-11-26): a native version of the two vertex loops of 0x2FC3C0, Max Payne's bounding sphere of a vertex
 // range: the box's low and high corners over the vertices (starting from +-FLT_MAX), its centre (their sum halved,
 // stored as three 16-bit floats), then the largest squared distance from the centre, its square root stored as a
 // 16-bit float and nudged up a step when that came out below it. 2.3 % of the title's thread in the console's Docks B-2

@@ -27,7 +27,7 @@ struct alignas(64) X86Context {
     uint32_t thread_handle;
     uint32_t last_icall;
     void* host;
-    // MP-nx (2026-11-25): x86_icall's cache of recent indirect-call targets, per thread here rather than thread_local
+    // MPayne-nx (2026-11-25): x86_icall's cache of recent indirect-call targets, per thread here rather than thread_local
     // (devkitA64 reaches thread_local through a call to __aarch64_read_tp on every access: 0.8 % of Max Payne's
     // title thread on the console). Zeroed with the context.
     struct ICache {

@@ -1,4 +1,4 @@
-"""MP-nx: tables from the PC test build's sampling profiler (host-pc/prof.cpp, MP_PC_PROF=1).
+"""MPayne-nx: tables from the PC test build's sampling profiler (host-pc/prof.cpp, MP_PC_PROF=1).
 
     python tools/pcprof_report.py build/mp-pc/logs/mp_123.log [--from 60 --to 70] [--thread TID] [--top 30]
 

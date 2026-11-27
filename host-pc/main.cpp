@@ -163,7 +163,7 @@ void Load() {
     try {
         t = toml::parse_file(File().string());
     } catch (const toml::parse_error& e) {
-        // MP-nx: said out loud (a malformed file used to leave every setting at its default without a word)
+        // MPayne-nx: said out loud (a malformed file used to leave every setting at its default without a word)
         LOGW("settings: %s not read (%s, line %u): the defaults are used", File().string().c_str(),
              std::string(e.description()).c_str(), unsigned(e.source().begin.line));
         return;
@@ -180,7 +180,7 @@ void Load() {
     s.vsync = t["vsync"].value_or(s.vsync);
     s.aniso = t["anisotropic_filtering"].value_or(s.aniso);
     s.join_ip = t["join_ip"].value_or(s.join_ip);
-    s.ab_seconds = t["ab_seconds"].value_or(s.ab_seconds);  // MP-nx: test aids, never written back
+    s.ab_seconds = t["ab_seconds"].value_or(s.ab_seconds);  // MPayne-nx: test aids, never written back
     s.ab_target = t["ab_target"].value_or(s.ab_target);
     for (const Option& o : kGame.options) {
         if (o.flag) *o.flag = t[o.key].value_or(*o.flag);
@@ -221,7 +221,7 @@ Mode Desktop() { return ScreenMode(); }
 Mode Output() { return Desktop(); }
 
 bool Widescreen() {
-    // MP-nx test aid: MP_43=1 tells the game the TV is 4:3 whatever the desktop (to see whether a title draws
+    // MPayne-nx test aid: MP_43=1 tells the game the TV is 4:3 whatever the desktop (to see whether a title draws
     // anamorphic 16:9 when told widescreen)
     static const bool force43 = std::getenv("MP_43") != nullptr;
     if (force43) return false;
@@ -403,7 +403,7 @@ int main(int argc, char** argv) {
     app::Load();
     if (app::kGame.init) app::kGame.init();
     app::LogSystem();
-    pcprof::Start();  // MP-nx: the PC's sampling profiler, only with MP_PC_PROF=1 (host-pc/prof.cpp)
+    pcprof::Start();  // MPayne-nx: the PC's sampling profiler, only with MP_PC_PROF=1 (host-pc/prof.cpp)
 
     app::GameFiles game;
     if (!app::FindGame(game)) {
@@ -434,7 +434,7 @@ int main(int argc, char** argv) {
         if (std::chrono::steady_clock::now() - alive > std::chrono::seconds(5)) {
             alive = std::chrono::steady_clock::now();
             LOGI("app: alive");
-            // MP-nx: the lines since the last one reach the file, as the Switch host does (the log is buffered,
+            // MPayne-nx: the lines since the last one reach the file, as the Switch host does (the log is buffered,
             // core/log.cpp): a run stopped from outside (the test scripts) kept up to 64 KB of its end unwritten
             logx::Flush();
         }

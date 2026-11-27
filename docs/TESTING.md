@@ -1,17 +1,25 @@
-# MP-nx on the console: what to test, and how
+# MPayne-nx on the console: what to test, and how
 
 This package's NRO has run on this console (2026-11-26: six runs through its forwarder at stock clocks, no errors).
 The console decides frame rate; please read the numbers from the port's own log (`logs/mp_NNN.log`).
 
+**Renamed (2026-11-26): MP-nx is now MPayne-nx**, its files and its card folder too: `MPayne-nx.nro` and
+`MPayne-nx.toml` in `sdmc:/switch/MPayne-nx/`. A card set up for MP-nx moves over by renaming the folder
+`sdmc:/switch/MP-nx` to `sdmc:/switch/MPayne-nx` and `MP-nx.toml` in it to `MPayne-nx.toml` (the game files, the
+saves in `hdd/` and your settings stay), then putting this package's `MPayne-nx.nro` there. The old `MP-nx.nro` looks
+for the old folder, and **the MP-nx forwarder starts `sdmc:/switch/MP-nx/MP-nx.nro`, so it needs making again** for the
+new NRO (step 3; the new one is a different title, `05F335E311153000`).
+
 ## Setting up
 
-1. Copy `sd/switch/MP-nx/` to the card's `sdmc:/switch/MP-nx/` (the NRO and the shipped settings `MP-nx.toml`).
-2. Put the disc's files in `sdmc:/switch/MP-nx/game/` (`default.xbe`, the `x_*.ras` archives, the `.bik` films,
+1. Copy `sd/switch/MPayne-nx/` to the card's `sdmc:/switch/MPayne-nx/` (the NRO and the shipped settings `MPayne-nx.toml`).
+2. Put the disc's files in `sdmc:/switch/MPayne-nx/game/` (`default.xbe`, the `x_*.ras` archives, the `.bik` films,
    `sound.bin`, and the `data/` folder), or the disc image as one `.iso` there.
-3. Start it from its **forwarder**: in Sphaira, MP-nx in the list, X, Options, Install Forwarder, Address Space
+3. Start it from its **forwarder**: in Sphaira, MPayne-nx in the list, X, Options, Install Forwarder, Address Space
    39-bit, Create Forwarder; then the Max Payne tile on the Home menu. The forwarder is a title of its own
-   (`051CF0FC0E6CD000` for `sdmc:/switch/MP-nx/MP-nx.nro`), so no other game's clock profile applies to it, and it
-   starts the NRO on the card: a new NRO needs no new forwarder. Starting from **hbmenu while holding R on an
+   (`05F335E311153000` for `sdmc:/switch/MPayne-nx/MPayne-nx.nro`; the MP-nx one was `051CF0FC0E6CD000`), so no other
+   game's clock profile applies to it, and it starts the NRO on the card: a new NRO at the same path needs no new
+   forwarder. Starting from **hbmenu while holding R on an
    installed game** works too (title mode: the game needs all the memory), with that game's title ID.
 
 **The shipped settings are your profile (0.1.8): 30 fps locked in handheld, 60 docked.** In handheld a steady 30
@@ -20,7 +28,7 @@ frame at that rate and get 1785 MHz while they are loaded (`cpu_clock_levels`, `
 highest rate Nintendo's firmware uses). Docked: 60 (`fps_cap_docked = 60`) with the CPU at 1785 MHz
 (`cpu_clock_docked`); a scene that still cannot hold 60 drops to a steady 30 at once (`fps_adaptive_ms = 16`) and
 comes back to 60 when it can. Docking or undocking switches both while the game runs (the log's `app: docked: frame
-cap 60, CPU 1785 MHz` line). `configs/MP-nx_stock.toml` is the earlier shipped settings: no clock asked in either mode,
+cap 60, CPU 1785 MHz` line). `configs/MPayne-nx_stock.toml` is the earlier shipped settings: no clock asked in either mode,
 60 with the adaptive cap. An emulator stops at the clock requests: there, set `cpu_clock_docked = 0` and
 `cpu_clock_levels = ''`. Vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
 stretched over the whole screen (`stretch_wide = 1`; `0` shows it at 4:3 between black bars, the game's own
@@ -75,7 +83,7 @@ memory whatever the port asks. The log's first `clock:` line shows the CPU rate 
 ## Reaching the later parts quickly (optional)
 
 The game has a developer menu of its own: put an empty file named `EnableDeveloperMode.txt` in
-`sdmc:/switch/MP-nx/hdd/E/TDATA/54540003/` (the port's save folder) and the main menu gains a `[developer]` entry
+`sdmc:/switch/MPayne-nx/hdd/E/TDATA/54540003/` (the port's save folder) and the main menu gains a `[developer]` entry
 first: God Mode, Get Bullet Time, Get All Weapons, Display FPS, and **Preview Levels** (every level of Intro, Parts
 Ia, Ib, II, IIIa, IIIb). Rename the file (for example to `EnableDeveloperMode.txt.off`) to hide the entry again.
 Checked through it: every level of every part loads and plays, on the PC and on this NRO in Ryujinx (67 entries; Intro's
@@ -107,13 +115,13 @@ Every 300 frames the log has a line like
 (the frame rate over that stretch, the longest frame, and where a frame's time went), and the renderer's own lines
 (`dk: present ... renderer X ms`). `tools/log_summary.py` in the source summarises a log.
 
-## A/B and the control (MP-nx_ab.toml)
+## A/B and the control (MPayne-nx_ab.toml)
 
-`configs/MP-nx_ab.toml` switches an in-run A/B on: the run alternates 30 s halves of the setting named by
+`configs/MPayne-nx_ab.toml` switches an in-run A/B on: the run alternates 30 s halves of the setting named by
 `ab_target` (A, B, A, B, ...), and at the end of each half the log has an `ab:` line with that half's frame rate,
 average game and frame time and longest frame. The shipped A/B file names `ab_target = "none"`, a **control**: both
 halves are the same, so the spread between its A and B halves is the console's own noise for the same scene. To use it,
-copy it over `MP-nx.toml` (keep the shipped one), run one scene for a few minutes, and send the log.
+copy it over `MPayne-nx.toml` (keep the shipped one), run one scene for a few minutes, and send the log.
 
 ## A console profile
 
@@ -124,12 +132,12 @@ profile = 1
 profile_after = 60
 ```
 
-to `MP-nx.toml` (start sampling 60 s after boot; `profile_after = 0` samples from the start). Every 10 s the samples
+to `MPayne-nx.toml` (start sampling 60 s after boot; `profile_after = 0` samples from the start). Every 10 s the samples
 go to `logs/prof_NNN.bin` beside the run's `logs/mp_NNN.log`; send both. `python tools/prof_report.py prof_NNN.bin
-analysis/MP-nx.elf` (in the source) turns them into a table of functions (the ELF in `analysis/` must be this NRO's:
+analysis/MPayne-nx.elf` (in the source) turns them into a table of functions (the ELF in `analysis/` must be this NRO's:
 its SHA-256 is in `analysis/README.md`). Remove the two lines afterwards. The profiler costs a little CPU while it runs.
 
 ## Diagnostics off
 
-`configs/MP-nx_play.toml` is the shipped settings with every diagnostic off (no FPS counter, no captures, no
-profile, no A/B): copy it over `MP-nx.toml` for ordinary play.
+`configs/MPayne-nx_play.toml` is the shipped settings with every diagnostic off (no FPS counter, no captures, no
+profile, no A/B): copy it over `MPayne-nx.toml` for ordinary play.

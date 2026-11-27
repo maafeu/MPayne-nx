@@ -1,10 +1,10 @@
-# MP-nx shipped settings, the user's profile (2026-11-26): 30 fps locked in handheld, 60 docked.
+# MPayne-nx shipped settings, the user's profile (2026-11-26): 30 fps locked in handheld, 60 docked.
 # Handheld: a steady 30 (fps_cap_handheld 30: vsync shows each frame for two refreshes) at the system's CPU (1020 MHz),
 # except in Part II's Docks B-1 and B-2, which take 33-35 ms a frame there and are raised to 1785 MHz (cpu_clock_levels;
 # 1785 is the highest rate Nintendo's firmware uses). Docked: 60 (fps_cap_docked 60) with the CPU at 1785 MHz
 # (cpu_clock_docked); a scene that still cannot hold 60 drops to a steady 30 at once (fps_adaptive with
 # fps_adaptive_ms 16) instead of showing uneven frames. cpu_clock_docked 0 and an empty cpu_clock_levels leave every
-# clock to the system (configs/MP-nx_stock.toml: those clocks and the earlier 60 with the adaptive cap in both modes).
+# clock to the system (configs/MPayne-nx_stock.toml: those clocks and the earlier 60 with the adaptive cap in both modes).
 # Picture and sound as chosen (2026-11-25): the 4:3 picture stretched over the whole screen (stretch_wide 1; 0 is the
 # game's own 4:3 over black bars) and the peak limiter on the sound (audio_limiter 1). The port rewrites this file
 # (without comments) when the options change; MAX FRAME RATE in the options panel replaces both modes' caps.

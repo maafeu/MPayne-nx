@@ -34,7 +34,7 @@ constexpr uint32_t kOutputMono = 3;
 void SetOutputMode(uint32_t mode);
 // any thread: paused, the output stops and the mixer is not run, so every voice and stream keeps its place
 void SetPaused(bool paused);
-// MP-nx: any thread; on, a look-ahead peak limiter lowers the output's gain where the 16-bit clamp would clip
+// MPayne-nx: any thread; on, a look-ahead peak limiter lowers the output's gain where the 16-bit clamp would clip
 // (audio/limiter.h); off, the samples are clamped as they come
 void SetLimiter(bool on);
 

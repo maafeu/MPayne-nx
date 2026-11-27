@@ -31,8 +31,11 @@ commands for tools/console_recv, a receiver that runs in the foreground and serv
   put LOCAL REMOTE           ftp upload (overwrites a file of that name in the folder)
   mkdir [PATH]               a folder in the port's folder (or the port's folder itself); one already there is kept
   put-tree LOCAL REMOTE      a PC folder uploaded with its subfolders; a file already on the card at its size is kept
-  mv OLD NEW                 MP-nx: a file renamed inside the port's folder; refused if NEW exists (nothing overwritten)
-  hoc-read [LOCAL]           MP-nx: Horizon-OC's /config/horizon-oc/config.ini read (only read; the owner's word, 2026-11-26)
+  mv OLD NEW                 MPayne-nx: a file renamed inside the port's folder; refused if NEW exists (nothing overwritten)
+  move-root /switch/OLD      the port's folder itself renamed from /switch/OLD (one folder under /switch, the port's
+                             earlier name) to --root, refused when --root is already there; read back, never retried
+                             (from MPayne2-nx's, 2026-11-26: the port renamed MP-nx -> MPayne-nx on the user's word)
+  hoc-read [LOCAL]           MPayne-nx: Horizon-OC's /config/horizon-oc/config.ini read (only read; the owner's word, 2026-11-26)
   netload LOCAL.nro          hbmenu's netloader (TCP 28280, after Y in hbmenu): the NRO saved as <port folder>/<its
                              name> under hbmenu's /switch and started. hbmenu does not make folders: with the port's
                              folder missing it reports an error and writes nothing
@@ -660,7 +663,7 @@ def main():
         finally:
             r.close()
     elif cmd == 'hoc-read':
-        # MP-nx (2026-11-26, the console owner's word: "Yes, read it"): Horizon-OC's settings file, read only, through
+        # MPayne-nx (2026-11-26, the console owner's word: "Yes, read it"): Horizon-OC's settings file, read only, through
         # the file server, to see which profile holds the CPU at 1581 MHz. One fixed path, no argument reaches anything
         # else, nothing is written on the card; only while no game runs (a read of a file in use froze the console).
         local = rest[0] if rest else 'hoc_config.ini'
@@ -714,7 +717,7 @@ def main():
         elif cmd == 'put':
             print('put', rest[0], '->', sd_path(rest[1]), ftp_put_file(host, rest[0], sd_path(rest[1])), 'bytes')
     elif cmd == 'mv':
-        # MP-nx (2026-11-25): a file renamed inside the port's folder, both names checked like put's, and refused when
+        # MPayne-nx (2026-11-25): a file renamed inside the port's folder, both names checked like put's, and refused when
         # the new name is already taken, so nothing is ever overwritten or lost (the developer menu's
         # EnableDeveloperMode.txt switched to .off and back, as on the PC and the emulator's card). Not a delete.
         src, dst = sd_path(rest[0]), sd_path(rest[1])
@@ -727,6 +730,38 @@ def main():
             f.rename(src, dst)
         ftp_retry(host, rename)
         print('renamed', src, '->', dst)
+    elif cmd == 'move-root':
+        # MPayne-nx (2026-11-26, from MPayne2-nx's): no retries, since a rename whose reply was lost must not be sent
+        # twice; the state is read back instead. Nothing is deleted or overwritten: the target must not exist.
+        if len(rest) != 1 or not SD_ROOT:
+            sys.exit('usage: move-root /switch/OLD (the folder becomes --root)')
+        if ':' in rest[0]:
+            sys.exit('refused: %s looks like a Windows path (set MSYS_NO_PATHCONV=1 in Git Bash)' % rest[0])
+        src = posixpath.normpath('/' + rest[0].replace('\\', '/').lstrip('/'))
+        if not src.startswith('/switch/') or src.count('/') != 2 or src == SD_ROOT:
+            sys.exit('refused: move-root takes one folder under /switch/ other than %s (got %s)' % (SD_ROOT, src))
+        dst = SD_ROOT
+        if posixpath.basename(src) not in ftp_names(host, '/switch'):
+            sys.exit('not there: %s' % src)
+        if posixpath.basename(dst) in ftp_names(host, '/switch'):
+            sys.exit('refused: %s is already there (nothing is overwritten)' % dst)
+        f = ftp_open(host)
+        try:
+            try:
+                f.rename(src, dst)
+            except Exception as e:
+                print('the rename answered', e, '- reading the state back')
+        finally:
+            try:
+                f.quit()
+            except Exception:
+                f.close()
+        time.sleep(0.5)
+        names = ftp_names(host, '/switch')
+        done = posixpath.basename(dst) in names and posixpath.basename(src) not in names
+        print('%s -> %s: %s' % (src, dst, 'done' if done else 'NOT done'))
+        if not done:
+            sys.exit(1)
     else:
         sys.exit('unknown command %s (no delete command: nothing on the card is deleted)' % cmd)
 

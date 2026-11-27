@@ -64,7 +64,7 @@ void Load(const void* table) {
 
 // after the settings load, before boot
 void Init() {
-    FormatUtilityDrive();  // MP-nx: the XBE's init flag 2 (src/game/mp.cpp)
+    FormatUtilityDrive();  // MPayne-nx: the XBE's init flag 2 (src/game/mp.cpp)
     BootLanguage();  // latched before the options can change the setting
     input::LoadBindings();
     audio::SetOutputMode(Opt().audio_output);
@@ -105,9 +105,9 @@ const app::GameInfo app::kGame = {
     .short_title = L"Max Payne",
     .name = L"MaxPayne",
     .log = "mp",
-    .settings = "MP-nx.toml",
+    .settings = "MPayne-nx.toml",
     .splash = nullptr,
-    .missing = L"Put the game in the MP-nx folder: its disc image (.iso), or default.xbe and the disc folders beside it.",
+    .missing = L"Put the game in the MPayne-nx folder: its disc image (.iso), or default.xbe and the disc folders beside it.",
     .images = {{"default.xbe", "MaxPayne"}},
     .options = {{"fps_counter", &game::Opt().fps_counter, nullptr},
                 {"screen_filter", nullptr, &game::Opt().screen_filter},

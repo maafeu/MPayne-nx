@@ -1,4 +1,4 @@
-# MP-nx: Max Payne (Xbox) for the Nintendo Switch and the PC
+# MPayne-nx: Max Payne (Xbox) for the Nintendo Switch and the PC
 
 A static recompilation port of the original Xbox **Max Payne** (Remedy / Rockstar, 2001, NTSC-U `TT-003`): the
 XBE's x86 code is translated to C++ and compiled for the Switch's ARM64 (and for Windows as a test build). The Xbox's
@@ -33,9 +33,9 @@ local copies of glslang, toml++, Dear ImGui, the Vulkan headers, SPIRV-Cross, th
 1. Extract the disc: `python tools/xiso_extract.py "<disc>.iso" <folder>`; copy its `default.xbe` to
    `exemplos/mp/assets/default.xbe`.
 2. Recompile: `powershell -ExecutionPolicy Bypass -File ferramentas\recompilar.ps1 exemplos\mp`.
-3. PC: `ferramentas\build_pc.bat exemplos\mp` (output `build\mp-pc\MP-nx_pc.exe <game folder>`).
-4. Switch: `powershell -ExecutionPolicy Bypass -File tools\build_switch.ps1` (output `build\mp-dk\MP-nx.nro`).
-5. On the card: `sdmc:/switch/MP-nx/MP-nx.nro` and the disc files in `sdmc:/switch/MP-nx/game/`. Start it from
+3. PC: `ferramentas\build_pc.bat exemplos\mp` (output `build\mp-pc\MPayne-nx_pc.exe <game folder>`).
+4. Switch: `powershell -ExecutionPolicy Bypass -File tools\build_switch.ps1` (output `build\mp-dk\MPayne-nx.nro`).
+5. On the card: `sdmc:/switch/MPayne-nx/MPayne-nx.nro` and the disc files in `sdmc:/switch/MPayne-nx/game/`. Start it from
    hbmenu while holding R on an installed game (title mode, all the memory).
 
 ## Credits and licences
@@ -43,7 +43,7 @@ local copies of glslang, toml++, Dear ImGui, the Vulkan headers, SPIRV-Cross, th
 - **XboxXBE-Recomp** by TGP482 (MIT): the recompiler and runtime.
 - **COLD-FEAR-NX-PORT** by gerisson1996: the XboxSwitchPortKit this port is built from (its `kit/`), MIT; the D3D8 and
   DirectSound layers come from **Black-Android** (MIT, `exemplos/mp/LICENSE-Black-Android`).
-- **MP2-nx** (the Max Payne 2 port on the same kit): its 37 fixes for the base, its deko3d / GL renderers, the
+- **MP2-nx**, now **MPayne2-nx** (the Max Payne 2 port on the same kit): its 37 fixes for the base, its deko3d / GL renderers, the
   render thread, the profiler and test tools, and its game layer, which this port's starts from.
 - **uam** (deko3d's shader compiler, zlib; Mesa's nouveau code generator inside it, MIT), as carried by the
   renut-ultimate base with SwitchWakerHD's and banjo-nx's fixes; glslang, SPIRV-Cross (Apache-2.0), Dear ImGui and
@@ -54,7 +54,7 @@ local copies of glslang, toml++, Dear ImGui, the Vulkan headers, SPIRV-Cross, th
   Xbox title, drawn through Direct3D 8.)
 - This repository's own code follows the base's licence (MIT, `LICENSE`, `NOTICE`).
 - **`installer/`**, the web installer page, is a copy of the renut-ultimate base's installer and stays under its
-  licence, **GPL-3.0** (`installer/LICENSE`, its third-party notices in `installer/NOTICES.md`); MP-nx's changes there
+  licence, **GPL-3.0** (`installer/LICENSE`, its third-party notices in `installer/NOTICES.md`); MPayne-nx's changes there
   (`game.json`, `README_MP.md`) are GPL-3.0 too.
 
 Do not distribute the game files, the generated code or a built NRO / exe: they contain the game's recompiled code.

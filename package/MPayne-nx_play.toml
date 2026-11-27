@@ -1,14 +1,20 @@
-# MP-nx in-run A/B: the shipped settings plus 30 s halves of the control target "none" (both halves the same: the
-# spread of the ab: lines between A and B halves is the console's own noise). Copy over MP-nx.toml for an A/B run.
+# MPayne-nx for play: the shipped settings with every diagnostic off (no FPS counter, no profile, no A/B, no captures:
+# those are only ever on when a file or a line asks for them). Copy over MPayne-nx.toml.
 anisotropic_filtering = 0
 audio_limiter = 1
 audio_output = 0
 brightness = 5
 cpu_clock = 0
+cpu_clock_docked = 1785
+cpu_clock_handheld = 0
+cpu_clock_level_mhz = 1785
+cpu_clock_levels = 'p2_l2b-1, p2_l2b-2'
 display_mode = 'borderless'
 fps_adaptive = 1
-fps_adaptive_ms = 20
+fps_adaptive_ms = 16
 fps_cap = 60
+fps_cap_docked = 60
+fps_cap_handheld = 30
 fps_counter = false
 gpu_clock = 0
 height = 0
@@ -30,6 +36,3 @@ thread_cores = 0
 touch_sensitivity = 1.0
 vsync = true
 width = 0
-ab_seconds = 30
-ab_target = 'none'
-

@@ -1,4 +1,4 @@
-# MP-nx: chosen levels on the Switch build in Ryujinx, one emulator run each (tools/run_ryujinx.ps1, which refuses to
+# MPayne-nx: chosen levels on the Switch build in Ryujinx, one emulator run each (tools/run_ryujinx.ps1, which refuses to
 # start while any Ryujinx runs or memory is short, stops only its own process and puts the SD's toml back), through
 # the game's developer menu with tools/scripts/make_dev_level.py's Ryujinx timing. For each: the level the game loaded,
 # errors and warnings, how many frame lines followed the load (the game kept running; their rates are emulator times
@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..").Path
 New-Item -ItemType Directory -Force $Out, "$Out\scripts", "$Out\shots" | Out-Null
 $out = (Resolve-Path $Out).Path
-$save = Join-Path (Resolve-Path $Ryujinx).Path 'MP\sdcard\switch\MP-nx\hdd\E\TDATA\54540003'
+$save = Join-Path (Resolve-Path $Ryujinx).Path 'MP\sdcard\switch\MPayne-nx\hdd\E\TDATA\54540003'
 $dev = Join-Path $save 'EnableDeveloperMode.txt'
 if (Test-Path "$dev.off") { Rename-Item "$dev.off" 'EnableDeveloperMode.txt' }
 elseif (-not (Test-Path $dev)) { New-Item -ItemType File $dev | Out-Null }

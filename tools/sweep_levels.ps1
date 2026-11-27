@@ -1,4 +1,4 @@
-# MP-nx: every level of the game on the PC test build, one after another, through the game's developer menu
+# MPayne-nx: every level of the game on the PC test build, one after another, through the game's developer menu
 # (Preview Levels). For each part and level index: a script from tools/scripts/make_dev_level.py, one run of
 # tools/run_pc.ps1, then a summary row (the level the game loaded, errors, the game's own time a frame in play, the
 # longest frame after the load) and the run's last shot. A part ends at the first index that loads no level (the cursor

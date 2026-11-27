@@ -87,7 +87,7 @@ nroInput.addEventListener('change', async (event) => {
   const head = new Uint8Array(await file.slice(0, 0x80).arrayBuffer());
   const magic = head.length >= 0x14 ? String.fromCharCode(...head.slice(0x10, 0x14)) : '';
   if (magic !== 'NRO0') {
-    show('bad', `${file.name} is not a Switch NRO: choose the MP-nx.nro your build made.`, nroDetected);
+    show('bad', `${file.name} is not a Switch NRO: choose the MPayne-nx.nro your build made.`, nroDetected);
     return;
   }
   const g = await game;

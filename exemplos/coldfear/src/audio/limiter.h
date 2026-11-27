@@ -1,5 +1,5 @@
 #pragma once
-// MP-nx (2026-11-25, the user's decision: the gunfire limiter on): a look-ahead peak limiter on the stereo output,
+// MPayne-nx (2026-11-25, the user's decision: the gunfire limiter on): a look-ahead peak limiter on the stereo output,
 // just before the hosts' clamp to 16 bits. Heavy gunfire stacks up to eight 3D gunshots at full level, and the fold
 // clamped about 0.45 % of such a stretch's samples (hard clipping, a crackle). The limiter lowers the gain smoothly
 // around such peaks instead: the gain needed by every frame of the next kLook is known before the frame is played

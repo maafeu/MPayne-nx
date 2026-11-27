@@ -1,4 +1,4 @@
-"""MP-nx: the level sweep's frame times, split the way the game's level start goes (tools/sweep_levels.ps1 writes the
+"""MPayne-nx: the level sweep's frame times, split the way the game's level start goes (tools/sweep_levels.ps1 writes the
 runs; this reads their logs).
 
     python tools/sweep_play.py [build/sweep/sweep.csv] [build/mp-pc/logs]

@@ -1,4 +1,4 @@
-// MP-nx: a sampling profiler for the PC test build, the PC's counterpart of host-switch/prof.cpp. The PC's costs are
+// MPayne-nx: a sampling profiler for the PC test build, the PC's counterpart of host-switch/prof.cpp. The PC's costs are
 // not the console's (a proxy only: it shows what a stretch of the game is made of, not how long it takes there).
 // A thread wakes every millisecond, finds the process's threads that ran during the last one (their cycle counts
 // moved by over a quarter of a millisecond's worth), pauses each, reads its context and walks its stack with the

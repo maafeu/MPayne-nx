@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rank candidate functions of an XBE for the XDK names of an existing signature set.
 
-Used to bring up a new XDK build (MP-nx: XDK 3911/3925), where the signature hashes find almost nothing because
+Used to bring up a new XDK build (MPayne-nx: XDK 3911/3925), where the signature hashes find almost nothing because
 the library code changed. For each named function of the signature files the candidates in the same section are
 scored by their constants (the `k` lists: NV2A methods, error codes and masks survive between XDK builds; structure
 offsets do not), the bytes their `ret` pops and their size, and the best few are printed for checking by hand.

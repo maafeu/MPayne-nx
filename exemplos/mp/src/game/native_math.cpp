@@ -1,4 +1,4 @@
-// MP-nx (2026-11-25): native versions of Max Payne's small vector and matrix routines (and its 16-bit float
+// MPayne-nx (2026-11-25): native versions of Max Payne's small vector and matrix routines (and its 16-bit float
 // conversions, below), the hottest cluster of the
 // title's thread in the console profile (0x11620-0x11A85: about 18 % of the thread in Docks B-2, with LTO too). Each
 // one does to memory, the registers, the stack pointer and the caller's x87 registers what the recompiled original

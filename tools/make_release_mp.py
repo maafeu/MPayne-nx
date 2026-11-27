@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the web installer's release/manifest.json for MP-nx (an original Xbox port; the template's make_release.py is
+"""Write the web installer's release/manifest.json for MPayne-nx (an original Xbox port; the template's make_release.py is
 for Xbox 360 XEX ports and does not apply).
 
 usage: make_release_mp.py VERSION XBE TOML OUT_DIR [--nro NRO]
@@ -32,16 +32,16 @@ def main():
         del a[i:i + 2]
     version, xbe, toml, out = a
     os.makedirs(out, exist_ok=True)
-    shutil.copyfile(toml, os.path.join(out, 'MP-nx.toml'))
+    shutil.copyfile(toml, os.path.join(out, 'MPayne-nx.toml'))
     build = {
         'edition': 'Xbox disc (NTSC-U, TT-003)',
         'exe_sha256': sha(xbe),
-        'nro': 'MP-nx.nro',
-        'files': [{'path': 'MP-nx.toml', 'source': 'MP-nx.toml', 'sha256': sha(os.path.join(out, 'MP-nx.toml'))}],
+        'nro': 'MPayne-nx.nro',
+        'files': [{'path': 'MPayne-nx.toml', 'source': 'MPayne-nx.toml', 'sha256': sha(os.path.join(out, 'MPayne-nx.toml'))}],
     }
     if nro:
-        shutil.copyfile(nro, os.path.join(out, 'MP-nx.nro'))
-        build['nro_sha256'] = sha(os.path.join(out, 'MP-nx.nro'))
+        shutil.copyfile(nro, os.path.join(out, 'MPayne-nx.nro'))
+        build['nro_sha256'] = sha(os.path.join(out, 'MPayne-nx.nro'))
     manifest = {'version': version, 'builds': [build]}
     with open(os.path.join(out, 'manifest.json'), 'w', newline='\n') as f:
         json.dump(manifest, f, indent=2)

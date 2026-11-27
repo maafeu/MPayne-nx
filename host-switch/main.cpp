@@ -40,7 +40,7 @@ bool Docked() { return g_op_mode.load(std::memory_order_relaxed) == AppletOperat
 
 app::Mode ScreenMode() { return Docked() ? app::Mode{1920, 1080} : app::Mode{1280, 720}; }
 
-// MP-nx (2026-11-26): the frame cap and the CPU rate for the mode the console is in (fps_cap_handheld / _docked,
+// MPayne-nx (2026-11-26): the frame cap and the CPU rate for the mode the console is in (fps_cap_handheld / _docked,
 // cpu_clock_handheld / _docked), fps_cap / cpu_clock where the mode's own is 0
 uint32_t ModeFpsCap() {
     const app::Settings& s = app::Get();
@@ -116,7 +116,7 @@ toml::table Table() {
 // longer on battery). The clocks (2026-11-23, the console survey): 1581 MHz with the memory at 1600 (the docked rate)
 // is the lowest pair measured that holds 60 in every level tested; 1428 or 1581 alone, or 1428 with memory 1600, left
 // the heaviest fights at 57-58.7 fps.
-// MP-nx (2026-11-25, the user's target: 60 fps locked at the stock CPU and memory clocks): no clock is asked for (0,
+// MPayne-nx (2026-11-25, the user's target: 60 fps locked at the stock CPU and memory clocks): no clock is asked for (0,
 // the system's own 1020 MHz CPU and its memory rate); cpu_clock / mem_clock stay settings for a test. Ryujinx also
 // stops at the clock service's SetClockRate (clkrst command 10), so an emulator run needs them at 0 anyway.
 Settings DefaultSettings() {
@@ -141,7 +141,7 @@ void Load() {
     try {
         t = toml::parse_file(File().string());
     } catch (const toml::parse_error& e) {
-        // MP-nx: said out loud (a malformed file used to leave every setting at its default without a word)
+        // MPayne-nx: said out loud (a malformed file used to leave every setting at its default without a word)
         LOGW("settings: %s not read (%s, line %u): the defaults are used", File().string().c_str(),
              std::string(e.description()).c_str(), unsigned(e.source().begin.line));
         return;
@@ -172,7 +172,7 @@ void Load() {
     s.profile = t["profile"].value_or(s.profile);  // test aids: read, never written back (Table leaves them out)
     s.profile_after = t["profile_after"].value_or(s.profile_after);
     s.guest_quantum_ms = t["guest_quantum_ms"].value_or(s.guest_quantum_ms);
-    s.ab_seconds = t["ab_seconds"].value_or(s.ab_seconds);  // MP-nx: test aids, never written back
+    s.ab_seconds = t["ab_seconds"].value_or(s.ab_seconds);  // MPayne-nx: test aids, never written back
     s.ab_target = t["ab_target"].value_or(s.ab_target);
     s.audio_meter = t["audio_meter"].value_or(s.audio_meter);
     for (const Option& o : kGame.options) {
@@ -288,7 +288,7 @@ void Pace() {
     static clock::time_point next = clock::now();
     static clock::time_point last_end = clock::now();
     g_last_frame_tick.store(armGetSystemTick(), std::memory_order_relaxed);
-    uint32_t cap = ModeFpsCap();  // MP-nx: the mode's own cap, else fps_cap
+    uint32_t cap = ModeFpsCap();  // MPayne-nx: the mode's own cap, else fps_cap
     auto now = clock::now();
     // MP2-nx: adaptive 60. The frame's work is the title's thread's CPU time since the last Pace; while its average
     // stays over 16 ms (60 cannot be held, vsync would show 40-57 fps with uneven frames) the cap drops to 30, and it
@@ -315,7 +315,7 @@ void Pace() {
         if (work < 0) work = std::chrono::duration<double, std::milli>(now - last_end).count();
         else work = std::max(work, render = ThreadWorkMs(Handle(g_render_thread.load()), last_render_ticks));
         if (work > 0 && work < 200) avg = avg ? avg * 0.9 + work * 0.1 : work;  // a load or a pause is not a frame
-        // MP-nx (2026-11-25, a test aid, only in an in-run A/B: ab_seconds): every 300 frames, what the cap weighed,
+        // MPayne-nx (2026-11-25, a test aid, only in an in-run A/B: ab_seconds): every 300 frames, what the cap weighed,
         // split between the title's thread and the render thread (the first console run stayed at 30 in play: run c2
         // showed the title's thread at 23.7 ms a frame there, the render thread 3.0)
         static double sum_title = 0, sum_render = 0, sum_work = 0;
@@ -348,7 +348,7 @@ void Pace() {
                 LOGI("app: frames take %.1f ms on average: back to 60 fps", avg);
             }
         }
-        // MP-nx (2026-11-25, a test aid): ab_target "adaptive" runs the B halves of an in-run A/B without the cap (60 free
+        // MPayne-nx (2026-11-25, a test aid): ab_target "adaptive" runs the B halves of an in-run A/B without the cap (60 free
         // with vsync), the A halves as shipped; the cap's own state goes on being kept in both
         if (at30 && !(app::AbB() && Get().ab_target == "adaptive")) cap = 30;
     }
@@ -488,7 +488,7 @@ int main(int, char**) {
     app::Load();
     if (app::kGame.init) app::kGame.init();
     app::LogSystem();
-    // MP-nx: the CPU rate of the mode the console starts in (cpu_clock_handheld / _docked, else cpu_clock)
+    // MPayne-nx: the CPU rate of the mode the console starts in (cpu_clock_handheld / _docked, else cpu_clock)
     clocks::Apply(ModeCpuMhz(), app::Get().gpu_clock, app::Get().mem_clock);
     clocks::Log();
     LOGI("app: %s: frame cap %u, CPU %u MHz (0: the system's)", Docked() ? "docked" : "handheld", ModeFpsCap(),
@@ -533,7 +533,7 @@ int main(int, char**) {
         if (m != g_op_mode) {
             g_op_mode = m;
             g_surface_epoch++;
-            // MP-nx: the new mode's frame cap applies at the next frame (Pace); its CPU rate here
+            // MPayne-nx: the new mode's frame cap applies at the next frame (Pace); its CPU rate here
             LOGI("app: %s: frame cap %u, CPU %u MHz (0: the system's)", Docked() ? "docked" : "handheld", ModeFpsCap(),
                  ModeCpuMhz());
             clocks::ModeCpu(ModeCpuMhz());

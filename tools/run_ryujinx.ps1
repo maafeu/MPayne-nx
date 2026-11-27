@@ -1,6 +1,6 @@
-# MP-nx (from MP2-nx's): one emulator run of the NRO in the user's Ryujinx with this port's own data folder (Ryujinx\MP, made from
+# MPayne-nx (from MP2-nx's): one emulator run of the NRO in the user's Ryujinx with this port's own data folder (Ryujinx\MP, made from
 # the SSX port's system folders: bis firmware and system keys, no sdcard). Refuses to start while any Ryujinx runs or
-# when the free commit memory is under -MinCommitGB; stops only the process it started; puts the SD's MP-nx.toml back
+# when the free commit memory is under -MinCommitGB; stops only the process it started; puts the SD's MPayne-nx.toml back
 # as it was after the run. Based on katamari-nx's tools/run_ryujinx.ps1.
 #   powershell -File tools/run_ryujinx.ps1 -Seconds 240 -Name emu1 [-Toml <an mp2-nx.toml for this run>]
 param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$MinCommitGB = 8,
@@ -17,21 +17,21 @@ param([int]$Seconds = 240, [string]$Name = "emu", [string]$Toml = "", [double]$M
       [string]$Capture = "",
       # the Ryujinx folder beside the port's parent folder (Desktop\Ryujinx next to Desktop\Max Payne 2)
       [string]$Ryujinx = "$PSScriptRoot\..\..\..\Ryujinx",
-      # MP-nx (2026-11-25): another build's exe, relative to that folder (publish-fork\Ryujinx.exe: the banjo-nx fork
+      # MPayne-nx (2026-11-25): another build's exe, relative to that folder (publish-fork\Ryujinx.exe: the banjo-nx fork
       # built from its own source, with the vertex BGRA fix); the default is the shared publish\Ryujinx.exe
       [string]$Exe = "publish\Ryujinx.exe")
 $root = Split-Path -Parent $PSScriptRoot
 $ryuDir = (Resolve-Path $Ryujinx).Path
 $ryu = Join-Path $ryuDir $Exe
 $data = Join-Path $ryuDir "MP"
-$sd = Join-Path $data "sdcard\switch\MP-nx"
-$sdNro = Join-Path $sd "MP-nx.nro"
+$sd = Join-Path $data "sdcard\switch\MPayne-nx"
+$sdNro = Join-Path $sd "MPayne-nx.nro"
 $out = Join-Path $root "build\emu_runs\$Name"
 if (Get-Process -Name Ryujinx -ErrorAction SilentlyContinue) { Write-Output "a Ryujinx is running (another port's?): not starting"; exit 2 }
 $os = Get-CimInstance Win32_OperatingSystem
 $freeCommit = $os.FreeVirtualMemory / 1MB
 if ($freeCommit -lt $MinCommitGB) { Write-Output ("free commit memory {0:N1} GB < {1} GB: not starting" -f $freeCommit, $MinCommitGB); exit 3 }
-if (-not $Nro) { $Nro = Join-Path $root "build\mp-dk\MP-nx.nro" }
+if (-not $Nro) { $Nro = Join-Path $root "build\mp-dk\MPayne-nx.nro" }
 if (-not (Test-Path $Nro)) { Write-Output "no NRO at $Nro"; exit 4 }
 New-Item -ItemType Directory -Force $sd | Out-Null
 # the disc files: a junction to the extracted game, not a 4 GB copy
@@ -44,13 +44,13 @@ Copy-Item $Nro $sdNro -Force
 Set-Content -Path (Join-Path $sd "capture") -Value $Capture -NoNewline
 # the game's scripted presses for this run (host-switch/input.cpp reads input_script.txt beside the NRO)
 $sdScript = Join-Path $sd "input_script.txt"
-# MP-nx: files no run asks for are made inert (a comment, "none"), never deleted
+# MPayne-nx: files no run asks for are made inert (a comment, "none"), never deleted
 if ($Script) { Copy-Item $Script $sdScript -Force } elseif (Test-Path $sdScript) { Set-Content -Path $sdScript -Value "# no presses" }
 $sdFlags = Join-Path $sd "gl_flags.txt"
 if ($GlFlags) { Set-Content -Path $sdFlags -Value $GlFlags -NoNewline } elseif (Test-Path $sdFlags) { Set-Content -Path $sdFlags -Value "none" -NoNewline }
 $sdDkFlags = Join-Path $sd "dk_flags.txt"
 if ($DkFlags) { Set-Content -Path $sdDkFlags -Value $DkFlags -NoNewline } elseif (Test-Path $sdDkFlags) { Set-Content -Path $sdDkFlags -Value "none" -NoNewline }
-$sdToml = Join-Path $sd "MP-nx.toml"
+$sdToml = Join-Path $sd "MPayne-nx.toml"
 $savedToml = $null
 if (Test-Path $sdToml) { $savedToml = Get-Content $sdToml -Raw }
 if ($Toml) { Copy-Item $Toml $sdToml -Force }
@@ -149,7 +149,7 @@ for ($try = 0; $try -lt 10; $try++) {
         break
     } catch { Start-Sleep -Seconds 1 }
 }
-if ($try -ge 10) { Write-Output "WARNING: the SD's MP-nx.toml could not be put back as it was" }
+if ($try -ge 10) { Write-Output "WARNING: the SD's MPayne-nx.toml could not be put back as it was" }
 $rlog = Get-ChildItem (Join-Path $data "Logs") -Filter "*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 if (-not $rlog) { $rlog = Get-ChildItem (Split-Path $ryu) -Recurse -Filter "*.log" -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $started } | Sort-Object LastWriteTime | Select-Object -Last 1 }
 if ($rlog) { Copy-Item $rlog.FullName (Join-Path $out "ryujinx.log") -Force }

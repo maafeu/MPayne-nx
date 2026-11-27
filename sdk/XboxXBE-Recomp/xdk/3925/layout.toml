@@ -1,4 +1,4 @@
-# XDK 3911 / 3925 library data layouts the runtime reads or writes (MP-nx, from Max Payne's default.xbe: D3D8 and
+# XDK 3911 / 3925 library data layouts the runtime reads or writes (MPayne-nx, from Max Payne's default.xbe: D3D8 and
 # DSOUND 3925, XAPI and the rest 3911). Each value is proven by the Max Payne code at the address given. The device is
 # a static object (D3D_Device 0x356990, D3D_pDevice 0x359520) and several fields differ from 5849 in kind, not only in
 # offset: the back and front buffers are surfaces embedded in the device, not pointers (see the notes).

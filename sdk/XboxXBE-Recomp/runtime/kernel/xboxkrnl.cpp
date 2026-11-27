@@ -1041,7 +1041,7 @@ KERNEL_EXPORT(302, RtlRaiseException, 1) {
             if (!c) break;
             text += c < 0x80 ? char(c) : '?';
         }
-        // MP-nx: the thrown type too (ThrowInfo +0xC: catchable types, the first one's TypeDescriptor name at +8) and
+        // MPayne-nx: the thrown type too (ThrowInfo +0xC: catchable types, the first one's TypeDescriptor name at +8) and
         // who threw: not every title throws strings (Max Payne's text was garbage)
         std::string type;
         uint32_t info = R32(rec + 28), types = mem::IsCommitted(info) ? R32(info + 12) : 0;

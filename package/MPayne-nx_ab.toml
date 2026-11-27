@@ -1,21 +1,14 @@
-# MP-nx at the system's clocks everywhere (the shipped settings before 0.1.8): no clock asked in either mode, 60 fps
-# cap with the adaptive cap (a steady 30 while frames take over 20 ms), vsync, the deko3d renderer on its own thread,
-# the picture stretched over the screen and the sound's limiter on. Copy over MP-nx.toml.
+# MPayne-nx in-run A/B: the shipped settings plus 30 s halves of the control target "none" (both halves the same: the
+# spread of the ab: lines between A and B halves is the console's own noise). Copy over MPayne-nx.toml for an A/B run.
 anisotropic_filtering = 0
 audio_limiter = 1
 audio_output = 0
 brightness = 5
 cpu_clock = 0
-cpu_clock_docked = 0
-cpu_clock_handheld = 0
-cpu_clock_level_mhz = 0
-cpu_clock_levels = ''
 display_mode = 'borderless'
 fps_adaptive = 1
 fps_adaptive_ms = 20
 fps_cap = 60
-fps_cap_docked = 0
-fps_cap_handheld = 0
 fps_counter = false
 gpu_clock = 0
 height = 0
@@ -37,3 +30,6 @@ thread_cores = 0
 touch_sensitivity = 1.0
 vsync = true
 width = 0
+ab_seconds = 30
+ab_target = 'none'
+

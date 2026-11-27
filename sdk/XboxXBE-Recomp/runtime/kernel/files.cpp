@@ -21,7 +21,7 @@ namespace fs = std::filesystem;
 
 namespace kernel {
 
-// MP-nx: the first 200 misses, and the first 400 of sound files beyond them (a level's probes of loose folders use up
+// MPayne-nx: the first 200 misses, and the first 400 of sound files beyond them (a level's probes of loose folders use up
 // the general count before its sounds load)
 static void LogMissing(const std::string& name) {
     static std::atomic<uint32_t> all{0}, sounds{0};
@@ -582,7 +582,7 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         if (done < chunk) break;
     }
     if (f->sync_io || !off || int64_t(R64(off)) < 0) f->pos = pos + n;
-    // MP-nx test aid (PC): MP_FILE_TRACE=<part of a path> logs every transfer on matching files
+    // MPayne-nx test aid (PC): MP_FILE_TRACE=<part of a path> logs every transfer on matching files
     static const std::string trace = [] {
         const char* t = std::getenv("MP_FILE_TRACE");
         return std::string(t ? t : "");
