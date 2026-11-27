@@ -43,6 +43,10 @@ proportions) and a limiter on the sound (`audio_limiter = 1`; `0` lets stacked g
 The NRO of 0.1.6 is the link-time-optimised build (LTO with inlining) with native versions of the game's six hottest
 math routines and its 16-bit float conversions: on this console, in Part II's Docks B-2, 20.9 ms of the game's thread a frame against 23.5 for the plain
 build of the morning (47.7 fps free against 42.6). It has an icon in hbmenu (your picture).
+**0.1.9 (2026-11-27)** adds native versions of the 4x3 matrix copy and its two constructors (the next ones down
+the console profile; compared with the originals on the PC in over 250 million calls with no difference): in Docks
+B-1, docked, 1.18 ms less of the game's thread a frame (5.8 %, an in-run A/B on this console, the control's halves
+within 0.05 ms). The picture is unchanged. **0.1.8** was the 30/60 profile and the rename to MPayne-nx.
 **0.1.7 (2026-11-26)** adds: the memory fix (the port no longer tells the game it has no free memory: the snow and the
 cars' wheel spray are drawn again, as on the Xbox, and the slowdown that grew the longer a level was left standing is
 gone); native versions of the skinning loop (7.9 % of the game's thread in Docks B-2) and of the bounding-sphere loops
