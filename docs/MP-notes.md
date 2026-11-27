@@ -1224,3 +1224,44 @@ unlisted level, and a docked run, which needs the console in its dock.
 - **The card** keeps NRO 85434f54 with the shipped settings. Package 0.1.10. Together tonight's five natives take
   about 8 % off Docks B-1's frame (docked at 1785: from about 20.5 to 18.9 ms by the A/Bs' halves; the two runs'
   scenes differ, so the figures are each run's own).
+
+## The recompiler's code toward 60 at stock (2026-11-27, morning; the user: "Yes, start it")
+
+- **Where the generated code spends** (the LTO ELF of 0.1.10 read statically, `objdump` over the `sub_*` functions):
+  stores 933 k, loads 654 k, 141 k calls. The calls the generated code makes into the runtime, apart from the guest's
+  own functions and the exception paths: `x86_icall` 7,444 sites and **`x87_compare` 2,313**, which GCC kept out of
+  line. A call that is passed `ctx` makes the caller store every guest register it holds in a host register and load
+  them again after, so each x87 compare cost a call plus those stores and loads (3.2 % self in `prof_035` before the
+  rest). And 4,652 parity computations (`X86_PARITY`, for `jp` / `jnp`) went through the vector unit (`fmov`, `cnt`,
+  `addv`, `fmov`), on the jump's path.
+- **The x87 compare chain.** 2,337 compares in the game's code; about 2,100 are read by `fnstsw ax`, `test ah, imm`
+  (imm within C0 C2 C3: 0x41, 0x05, 0x44, 0x01, ...) and `jz` / `jnz` / `jp` / `jnp`. The generator now keeps the
+  compare's two values (`x87ca`, `x87cb`, in the cached x87 path) and gives the jump the condition those bits stand
+  for: for each of the four results (greater: ah 0, less: C0, equal: C3, unordered: all three) `ah & imm` decides
+  the jump, so the jump is a fixed set of results, written as one comparison (`test ah, 0x41; jnz` is
+  `!(a > b)`, `test ah, 5; jp` is `!(a < b)`, `test ah, 0x44; jp` is `!(a == b)`). The compare, the status word,
+  ax and the flags are still written as before; only the jump stops waiting on them. `fwait` and `fstp st0` may stand
+  between (neither touches ax or C0 C2 C3); any other instruction, a label or a hook ends the chain. 2,133 jumps.
+  `RECOMP_X87_FUSE=0` turns it off. The 16 sets' expressions checked against their results (a script over the
+  generator's table), and **a checked PC build** (`RECOMP_X87_FUSE_CHECK=1`: every fused jump also evaluates the
+  flags' condition and traps where they differ): Docks B-1, Docks B-2 and `p2_l1-2`, 160-170 s each, no trap.
+- **`x87_compare` always inlined** (`x86_ops.h`), written as three ordered tests (a NaN fails all three: 0x4500, as
+  before). **`X86_PARITY` on AArch64** from the table 0x9669 (bit i set when i has an even number of bits) indexed
+  by the byte's two halves folded together: equal to `__builtin_parity(r & 0xFF) ^ 1` for all 256 bytes (checked).
+  The PC keeps `__builtin_parity` (one instruction there). Commit 96e862d. The LTO NRO with these (**B**,
+  `out/console/cg1/B_fuse.nro`, 1661e9bb..., 26,646,434 bytes): no call to `x87_compare` and no `cnt` left in the
+  game's code.
+- **The loop barrier.** Every backward jump (27,563 of them, and `loop`, and hooks' backward exits) has
+  `X86_BARRIER()`, there so a spin loop reads again what another thread writes. It was `asm volatile("" ::: "memory")`,
+  which also makes the compiler store every guest register it holds and load it again on every pass of every loop.
+  Now it names only the guest's memory (the 4 GB from `base`, an `"+m"` operand): `ctx` is `__restrict` and never
+  guest memory, so a loop's registers stay in host registers, and every load of guest memory after the barrier is
+  still made again (checked on a copy loop and a spin loop compiled with devkitA64's GCC: the copy loop lost its
+  context loads, the spin loop still loads each pass; clang-cl accepts it too). Each guest thread has its own context.
+  PC: Docks B-1 and `p2_l1-2` with it, no trap, no hang. One property: with the context no longer reloaded at a loop's
+  jump, GCC may fuse a multiply and an add across it, as it already does across forward jumps and across what LTO
+  inlined (the note under "LTO on the console"): a last-bit difference of the kind the builds already have, not a
+  picture setting.
+- **The PC as a proxy that morning:** its GPU sat in its lowest power state (display asleep), so the PC ran the
+  levels at 4-15 fps with the host waiting on the GPU; the game's own time a frame was normal (2.3 ms). Correctness
+  only, as always.

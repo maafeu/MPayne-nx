@@ -62,7 +62,15 @@ typedef double __attribute__((aligned(1), may_alias)) x86_f64u;
 
 #define X86_SAVE_FLAGS() (ctx.cf = cf, ctx.zf = zf, ctx.sf = sf, ctx.of = of, ctx.pf = pf)
 #define X86_LOAD_FLAGS() uint32_t cf = ctx.cf, zf = ctx.zf, sf = ctx.sf, of = ctx.of, pf = ctx.pf
-#define X86_BARRIER() __asm__ volatile("" ::: "memory")
+// The backward jumps' barrier, so a spin loop reads again the guest memory another thread writes. MPayne-nx
+// (2026-11-27): it names the guest's memory (the 4 GB from base) as read and written, no longer all memory. The context
+// is __restrict and never guest memory, so the guest registers a loop holds stay in host registers across its jump
+// instead of being stored and loaded again every pass; every load of guest memory after the barrier is still made
+// again. Each guest thread has its own context, which no other thread writes.
+struct X86GuestSpace {
+    uint8_t bytes[1ull << 32];
+};
+#define X86_BARRIER() __asm__ volatile("" : "+m"(*(X86GuestSpace*)base))
 #if defined(__aarch64__)
 // MPayne-nx (2026-11-27): the same value without __builtin_parity, which AArch64 builds through the vector unit (fmov,
 // cnt, addv, fmov: some fifteen cycles on the jump's path after every test that a jp reads). Bit i of 0x9669 is 1 when
