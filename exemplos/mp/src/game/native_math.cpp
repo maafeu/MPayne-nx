@@ -36,11 +36,15 @@ X86_EXTERN_FUNC(__imp__sub_00011891);
 X86_EXTERN_FUNC(__imp__sub_000118C0);
 X86_EXTERN_FUNC(__imp__sub_000E3390);
 X86_EXTERN_FUNC(__imp__sub_000E3300);
+X86_EXTERN_FUNC(__imp__sub_00011990);
+X86_EXTERN_FUNC(__imp__sub_00011A80);
+X86_EXTERN_FUNC(__imp__sub_00012190);
 
 namespace game {
 std::atomic<bool> g_native{true};
 std::atomic<bool> g_native_skin{true};  // native_skin.cpp's and native_bounds.cpp's loops; ab_target "skin" turns them alone off in B halves
 std::atomic<bool> g_native_shadow{false};
+std::atomic<bool> g_native_copy{true};  // the 4x3 matrix copies (2026-11-27); ab_target "copy" turns them alone off in B halves
 }  // namespace game
 
 namespace {
@@ -228,18 +232,109 @@ void NE3300(X86Context& ctx, uint8_t* base) {
 
 #undef F
 
+// MPayne-nx (2026-11-27): the 4x3 matrix (a 3x3 and a translation, 48 bytes) copied and constructed, the next ones
+// down the console profile of Docks B-1 (docked, 1785 MHz, the frame rate free; out/console/prof1): 0x11990 with its
+// second half 0x119CC 4.2 % of the title's thread, 0x11A80 / 0x11A85 1.5 %, 0x12190 with 0x121A0 1.4 %. The originals
+// move the same words two or three times over; here they are moved once, which leaves the same memory when the two
+// matrices lie apart from each other and from the stack slots the original writes (and, for 0x12190's rep movsd,
+// the direction flag is clear). Otherwise the original runs. The registers, the flags and every stack slot the
+// original writes (its own pushes, 0x11630's, the return addresses) are left as it leaves them.
+
+// [a, a + n) and [b, b + m) share no byte
+inline bool Apart(uint32_t a, uint32_t n, uint32_t b, uint32_t m) { return a + n <= b || b + m <= a; }
+
+// the two matrices apart, and both clear of the stack from lo (the deepest slot written) to sp + 8
+inline bool Clear(uint32_t dst, uint32_t src, uint32_t n, uint32_t lo, uint32_t sp) {
+    return Apart(dst, n, src, n) && Apart(dst, n, lo, sp + 8 - lo) && Apart(src, n, lo, sp + 8 - lo);
+}
+
+// 0x11990: *this = *src for the 4x3 matrix (thiscall, src on the stack, ret 4); returns this. It calls 0x11630 for
+// the 3x3, then copies the translation, the rows, the translation again, the rows again
+void N11990(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
+    if (!Clear(dst, src, 48, sp - 44, sp)) return __imp__sub_00011990(ctx, base);
+    const uint32_t ebx = ctx.ebx, ebp = ctx.ebp, esi = ctx.esi, edi = ctx.edi;
+    std::memcpy(base + dst, base + src, 48);
+    X86_MEM32(sp + 4) = src + 0xC;   // mov [esp+0x18], edx: the argument's slot reused for row 1's address
+    X86_MEM32(sp - 4) = src + 0x18;  // mov [esp+0x10], edx: the pushed ecx's slot reused for row 2's, popped into ecx
+    X86_MEM32(sp - 8) = ebx;         // push ebx, ebp, esi, edi
+    X86_MEM32(sp - 12) = ebp;
+    X86_MEM32(sp - 16) = esi;
+    X86_MEM32(sp - 20) = edi;
+    X86_MEM32(sp - 24) = src;        // 0x11630's argument
+    X86_MEM32(sp - 28) = 0x119A1u;   // its return address
+    X86_MEM32(sp - 32) = dst;        // 0x11630's pushes: ecx (this), ebx, esi (this), edi (src)
+    X86_MEM32(sp - 36) = ebx;
+    X86_MEM32(sp - 40) = dst;
+    X86_MEM32(sp - 44) = src;
+    ctx.eax = dst;
+    ctx.ecx = src + 0x18;
+    ctx.edx = X86_MEM32(src + 0x28);  // the translation's y, the last word moved through edx
+    ctx.esp = sp + 8;
+    // the flags: the entry's (the original saves its own, untouched, before the jump to 0x119CC)
+}
+
+// 0x11A80: the 3x3 matrix constructed from src (thiscall, src on the stack, ret 4); returns this. xor ecx, ecx, the
+// nine words zeroed twice (0x11A85), then 0x11630 copies src over them
+void N11A80(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
+    if (!Clear(dst, src, 36, sp - 28, sp)) return __imp__sub_00011A80(ctx, base);
+    std::memcpy(base + dst, base + src, 36);
+    X86_MEM32(sp - 4) = ctx.esi;    // push esi
+    X86_MEM32(sp - 8) = src;        // 0x11630's argument
+    X86_MEM32(sp - 12) = 0x11AC1u;  // its return address
+    X86_MEM32(sp - 16) = dst;       // 0x11630's pushes: ecx (this), ebx, esi (this), edi
+    X86_MEM32(sp - 20) = ctx.ebx;
+    X86_MEM32(sp - 24) = dst;
+    X86_MEM32(sp - 28) = ctx.edi;
+    ctx.eax = dst;
+    ctx.ecx = dst;
+    ctx.edx = X86_MEM32(src + 0x1C);  // 0x11630's last word moved through edx
+    ctx.cf = 0, ctx.zf = 1, ctx.sf = 0, ctx.of = 0, ctx.pf = 1;  // xor ecx, ecx's, saved for the jump to 0x11A85
+    ctx.esp = sp + 8;
+}
+
+// 0x12190: the 4x3 matrix copy-constructed from src (thiscall, src on the stack, ret 4); returns this. 0x11A80 for the
+// 3x3, the translation and the rows copied, the translation again, then all twelve words once more (rep movsd)
+void N12190(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
+    if (ctx.df || !Clear(dst, src, 48, sp - 52, sp)) return __imp__sub_00012190(ctx, base);
+    const uint32_t ebx = ctx.ebx, ebp = ctx.ebp, esi = ctx.esi, edi = ctx.edi;
+    std::memcpy(base + dst, base + src, 48);
+    X86_MEM32(sp - 4) = ebx;        // push ebx, ebp, esi, edi
+    X86_MEM32(sp - 8) = ebp;
+    X86_MEM32(sp - 12) = esi;
+    X86_MEM32(sp - 16) = edi;
+    X86_MEM32(sp - 20) = src;       // 0x11A80's argument
+    X86_MEM32(sp - 24) = 0x121A0u;  // its return address
+    X86_MEM32(sp - 28) = src;       // 0x11A80's push esi (esi is src by then)
+    X86_MEM32(sp - 32) = src;       // 0x11630's argument
+    X86_MEM32(sp - 36) = 0x11AC1u;  // its return address
+    X86_MEM32(sp - 40) = dst;       // 0x11630's pushes: ecx, ebx, esi (all this by then), edi
+    X86_MEM32(sp - 44) = dst;
+    X86_MEM32(sp - 48) = dst;
+    X86_MEM32(sp - 52) = edi;
+    ctx.eax = dst;
+    ctx.ecx = 0;                      // rep movsd's count, run down
+    ctx.edx = X86_MEM32(src + 0x28);  // the translation's y, the last word moved through edx
+    ctx.esp = sp + 8;
+    // the flags: the entry's (the original saves its own before the jump to 0x121A0, after 0x11A80 changed them)
+}
+
 // the shadow check: both from the same state, compared, the original's result kept
 struct ShadowStats {
     std::atomic<uint64_t> calls{0}, mismatches{0};
 };
-constexpr int kRoutines = 8;
+constexpr int kRoutines = 11;
 ShadowStats g_stats[kRoutines];
-const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300};
+const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300,
+                                 0x11990, 0x11A80, 0x12190};
 
 constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-visible state
-// what the routines write: the object (36 bytes for the matrix, 12 for a vector: the snapshot must not run past it,
-// an object can end at a page's end) and the stack from 16 bytes below the stack pointer to the slot at it
-constexpr uint32_t kObjMax = 36, kStkBelow = 16, kStkAbove = 4;
+// what the routines write: the object (36 bytes for the matrix, 48 with its translation, 12 for a vector: the snapshot
+// must not run past it, an object can end at a page's end) and the stack from 16 bytes below the stack pointer to the
+// first argument's slot (0x11990 reuses that slot: the original must start from it as the caller left it)
+constexpr uint32_t kObjMax = 48, kStkBelow = 16, kStkAbove = 8;
 
 void Shadow(X86Context& ctx, uint8_t* base, Impl native, Impl orig, int idx, int live, uint32_t kObj) {
     const uint32_t obj = ctx.ecx, sp = ctx.esp, top0 = ctx.top;
@@ -280,6 +375,14 @@ inline void Run(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, ui
     N(ctx, base);
 }
 
+// the same, for the 4x3 matrix copies, with their own switch for the in-run A/B
+template <void (*N)(X86Context&, uint8_t*)>
+inline void RunCopy(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
+    if (!game::g_native_copy.load(std::memory_order_relaxed)) return orig(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return Shadow(ctx, base, N, orig, idx, live, bytes);
+    N(ctx, base);
+}
+
 }  // namespace
 
 namespace game {
@@ -295,6 +398,8 @@ void UpdateNative() {
     g_native.store(Opt().test_native && !b_off, std::memory_order_relaxed);
     const bool skin_off = s.ab_seconds && s.ab_target == "skin" && app::AbB();
     g_native_skin.store(Opt().test_native && !b_off && !skin_off, std::memory_order_relaxed);
+    const bool copy_off = s.ab_seconds && s.ab_target == "copy" && app::AbB();
+    g_native_copy.store(Opt().test_native && !b_off && !copy_off, std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
     if (!shadow) return;
@@ -320,6 +425,10 @@ X86_FUNC(sub_000118C0) { Run<N118C0>(ctx, base, __imp__sub_000118C0, 5, 5, 12); 
 // the 16-bit float conversions (2026-11-25, the next two down the console profile: 2.8 % and 1.4 % of the thread)
 X86_FUNC(sub_000E3390) { Run<NE3390>(ctx, base, __imp__sub_000E3390, 6, 8, 2); }
 X86_FUNC(sub_000E3300) { Run<NE3300>(ctx, base, __imp__sub_000E3300, 7, 8, 2); }
+// the 4x3 matrix copy and the constructors (2026-11-27): no x87, the matrix's bytes
+X86_FUNC(sub_00011990) { RunCopy<N11990>(ctx, base, __imp__sub_00011990, 8, 8, 48); }
+X86_FUNC(sub_00011A80) { RunCopy<N11A80>(ctx, base, __imp__sub_00011A80, 9, 8, 36); }
+X86_FUNC(sub_00012190) { RunCopy<N12190>(ctx, base, __imp__sub_00012190, 10, 8, 48); }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
     ctx.esp -= 4;
