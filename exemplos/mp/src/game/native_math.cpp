@@ -42,6 +42,8 @@ X86_EXTERN_FUNC(__imp__sub_00012190);
 X86_EXTERN_FUNC(__imp__sub_00011680);
 X86_EXTERN_FUNC(__imp__sub_00233680);
 X86_EXTERN_FUNC(__imp__sub_002C85AB);
+X86_EXTERN_FUNC(__imp__sub_002C69C5);
+X86_EXTERN_FUNC(__imp__sub_001E8B30);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -50,7 +52,8 @@ std::atomic<bool> g_native_shadow{false};
 std::atomic<bool> g_native_copy{true};  // the 4x3 matrix copies (2026-11-27); ab_target "copy" turns them alone off in B halves
 std::atomic<bool> g_native_m2{true};    // the 3x3 product and the sort comparison (2026-11-27); ab_target "m2"
 std::atomic<bool> g_native_h16{true};   // 0xE3390's integer-register version (2026-11-27); ab_target "h16" runs the earlier one
-std::atomic<bool> g_native_crt{true};   // the C runtime's floor and dynamic_cast (2026-11-27); ab_target "crt"
+std::atomic<bool> g_native_crt{true};   // the C runtime's floor (2026-11-27); ab_target "crt"
+std::atomic<bool> g_native_rt{true};    // type_info::name and the once-only set-up's fast paths (2026-11-27); ab_target "rt"
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -60,6 +63,7 @@ std::atomic<bool> g_native_fast_h16{true};
 std::atomic<bool> g_native_fast_copy{true};
 std::atomic<bool> g_native_fast_m2{true};
 std::atomic<bool> g_native_fast_crt{true};
+std::atomic<bool> g_native_fast_rt{true};
 }  // namespace game
 
 namespace {
@@ -483,16 +487,46 @@ NATIVE_BODY void N2C85AB(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 4;
 }
 
+// 0x2C69C5 (2026-11-27): type_info::name (thiscall, no arguments): the undecorated name kept at [this+4], made once by
+// __unDName and the heap, then returned (1,080 call sites, 1.0 % of the frame in the profile of 0.1.14). Only the kept
+// name's path, which the routine below takes when [this+4] is set (else the original runs, once): push esi, push edi,
+// mov edi, ecx, cmp [edi+4], 0, jne, mov eax, [edi+4], pop edi, pop esi, ret. The two pushed slots stay written
+NATIVE_BODY void N2C69C5(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx;
+    X86_MEM32(sp - 4) = ctx.esi;
+    X86_MEM32(sp - 8) = ctx.edi;
+    ctx.eax = X86_MEM32(self + 4);
+    ctx.esp = sp + 4;
+}
+
+// 0x1E8B30 (2026-11-27): a once-only set-up (thiscall, one argument, ret 4; 823 call sites, 0.8 % of the frame) whose
+// done flag is the byte at [this+4]; with it set the routine still builds its SEH frame (fs:[0]) and takes it down:
+// mov eax, fs:[0], push -1, push 0x3175A8, push eax, mov fs:[0], esp, sub esp, 0x4C, push ebp, mov ebp, ecx,
+// mov al, [ebp+4], test al, al, jne: mov ecx, [esp+0x50] (the old head), mov byte [ebp+4], 1, pop ebp,
+// mov fs:[0], ecx, add esp, 0x58, ret 4. Only that path (the flag set: else the original runs, once); fs:[0] ends as
+// it began, the four pushed slots stay written, eax keeps the old head with the flag's byte in al, ecx the old head
+NATIVE_BODY void N1E8B30(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx, head = X86_MEM32(ctx.fs_base);
+    X86_MEM32(sp - 4) = 0xFFFFFFFFu;
+    X86_MEM32(sp - 8) = 0x3175A8u;
+    X86_MEM32(sp - 12) = head;
+    X86_MEM32(sp - 0x5C) = ctx.ebp;
+    ctx.eax = (head & 0xFFFFFF00u) | X86_MEM8(self + 4);
+    X86_MEM8(self + 4) = 1;
+    ctx.ecx = head;
+    ctx.esp = sp + 8;
+}
+
 #undef F
 
 // the shadow check: both from the same state, compared, the original's result kept
 struct ShadowStats {
     std::atomic<uint64_t> calls{0}, mismatches{0};
 };
-constexpr int kRoutines = 14;
+constexpr int kRoutines = 16;
 ShadowStats g_stats[kRoutines];
 const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300,
-                                 0x11990, 0x11A80, 0x12190, 0x11680, 0x233680, 0x2C85AB};
+                                 0x11990, 0x11A80, 0x12190, 0x11680, 0x233680, 0x2C85AB, 0x2C69C5, 0x1E8B30};
 
 constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-visible state
 // what the routines write: the object (36 bytes for the matrix, 48 with its translation, 12 for a vector: the snapshot
@@ -583,6 +617,8 @@ void UpdateNative() {
     g_native_m2.store(Opt().test_native && !b_off && !m2_off, std::memory_order_relaxed);
     const bool crt_off = s.ab_seconds && s.ab_target == "crt" && app::AbB();
     g_native_crt.store(Opt().test_native && !b_off && !crt_off, std::memory_order_relaxed);
+    const bool rt_off = s.ab_seconds && s.ab_target == "rt" && app::AbB();
+    g_native_rt.store(Opt().test_native && !b_off && !rt_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
@@ -595,9 +631,12 @@ void UpdateNative() {
     g_native_fast_copy.store(in_place && g_native_copy.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_m2.store(in_place && g_native_m2.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_crt.store(in_place && g_native_crt.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_rt.store(in_place && g_native_rt.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
+    // indirect calls testing x86_icall's cache in place (cpu/x86_ops.h, X86_ICALL): ab_target "icall" in B halves
+    x86_icall_fast = !(s.ab_seconds && s.ab_target == "icall" && app::AbB());
     if (!shadow) return;
     static uint32_t frames = 0;
     if (++frames % 600) return;
@@ -629,6 +668,8 @@ NATIVE_ROUTINE(sub_00012190);
 NATIVE_ROUTINE(sub_00011680);
 NATIVE_ROUTINE(sub_00233680);
 NATIVE_ROUTINE(sub_002C85AB);
+NATIVE_ROUTINE(sub_002C69C5);
+NATIVE_ROUTINE(sub_001E8B30);
 
 // the live x87 slots a caller can have under each routine (8 minus its own deepest stack) and the object's bytes
 X86_FUNC(sub_00011630) { Run<N11630>(ctx, base, __imp__sub_00011630, 0, 8, 36); }
@@ -656,6 +697,16 @@ X86_FUNC(sub_00233680) {
 }
 // the C runtime's floor (2026-11-27): every x87 slot compared (it pushes one), no object (ecx is not a pointer here)
 X86_FUNC(sub_002C85AB) { RunCopy<N2C85AB, &game::g_native_crt, &game::g_native_fast_crt>(ctx, base, __imp__sub_002C85AB, 13, 8, 0); }
+// type_info::name and the once-only set-up (2026-11-27): their natives cover the kept-name and done-flag paths only;
+// the other path runs the original here, once (it allocates and initialises: the shadow check must not run it twice)
+X86_FUNC(sub_002C69C5) {
+    if (!X86_MEM32(ctx.ecx + 4)) return __imp__sub_002C69C5(ctx, base);
+    RunCopy<N2C69C5, &game::g_native_rt, &game::g_native_fast_rt>(ctx, base, __imp__sub_002C69C5, 14, 8, 8);
+}
+X86_FUNC(sub_001E8B30) {
+    if (!X86_MEM8(ctx.ecx + 4)) return __imp__sub_001E8B30(ctx, base);
+    RunCopy<N1E8B30, &game::g_native_rt, &game::g_native_fast_rt>(ctx, base, __imp__sub_001E8B30, 15, 8, 8);
+}
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
     ctx.esp -= 4;

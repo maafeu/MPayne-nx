@@ -62,6 +62,22 @@ inline uint64_t x86_goff(A a) {
 #endif
 #define X86_WEAK_FUNC(name, impl) \
     extern "C" X86_WEAK_ATTRS void name(X86Context& __restrict ctx, uint8_t* base) { impl(ctx, base); }
+// MPayne-nx (2026-11-27): an indirect call tests x86_icall's per-thread cache of recent targets in place, so a hit
+// calls the target straight from the generated code, without the call into x86_icall; a miss, or x86_icall_fast false
+// (a game clears it for an in-run A/B's B half), goes through x86_icall as before. The cache never holds a catch
+// continuation (x86_icall's own first step relies on the same), so the target called is the same either way
+extern "C" bool x86_icall_fast;
+#define X86_ICALL(target)                                                                               \
+    do {                                                                                                \
+        const uint32_t x86_t = (target);                                                                \
+        X86Context::ICache& x86_e = ctx.icache[(x86_t ^ (x86_t >> 9)) & 511];                           \
+        if (__builtin_expect(x86_icall_fast && x86_e.guest == x86_t && x86_e.f != nullptr, 1)) {        \
+            ctx.last_icall = x86_t;                                                                     \
+            x86_e.f(ctx, base);                                                                         \
+        } else {                                                                                        \
+            x86_icall(ctx, base, x86_t);                                                                \
+        }                                                                                               \
+    } while (0)
 // [xbe] inline (MPayne-nx, 2026-11-27): a function placed in every caller. Under link-time optimisation its body and its
 // entry are always_inline, so the inliner takes it at each call site: the call and the stores and reloads of the guest
 // registers around it go, and its work joins the caller's. While x86_inline_on is false (an in-run A/B's B half) the

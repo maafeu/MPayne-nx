@@ -20,6 +20,8 @@
 // A/B's B half, when the callers use the functions' out-of-line copies
 extern "C" {
 bool x86_inline_on = true;
+// X86_ICALL (cpu/x86_ops.h): true tests the cache of recent targets in place; a game clears it for an A/B's B half
+bool x86_icall_fast = true;
 }
 
 namespace {
