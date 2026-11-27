@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstring>
+#include <vector>
 
 #include "app/app.h"
 #include "common/options.h"
@@ -44,6 +45,7 @@ X86_EXTERN_FUNC(__imp__sub_00233680);
 X86_EXTERN_FUNC(__imp__sub_002C85AB);
 X86_EXTERN_FUNC(__imp__sub_002C69C5);
 X86_EXTERN_FUNC(__imp__sub_001E8B30);
+X86_EXTERN_FUNC(__imp__sub_001A38F0);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -54,6 +56,7 @@ std::atomic<bool> g_native_m2{true};    // the 3x3 product and the sort comparis
 std::atomic<bool> g_native_h16{true};   // 0xE3390's integer-register version (2026-11-27); ab_target "h16" runs the earlier one
 std::atomic<bool> g_native_crt{true};   // the C runtime's floor (2026-11-27); ab_target "crt"
 std::atomic<bool> g_native_rt{true};    // type_info::name and the once-only set-up's fast paths (2026-11-27); ab_target "rt"
+std::atomic<bool> g_native_sort{true};  // the insertion sort 0x1A38F0 (2026-11-27); ab_target "sort"
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -64,6 +67,7 @@ std::atomic<bool> g_native_fast_copy{true};
 std::atomic<bool> g_native_fast_m2{true};
 std::atomic<bool> g_native_fast_crt{true};
 std::atomic<bool> g_native_fast_rt{true};
+std::atomic<bool> g_native_fast_sort{true};
 }  // namespace game
 
 namespace {
@@ -517,6 +521,72 @@ NATIVE_BODY void N1E8B30(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 8;
 }
 
+// 0x1A38F0 (2026-11-27): an insertion sort (cdecl: first, last; ret) over 56-byte elements (a dword at +0, a 4x3 matrix,
+// a float at +0x34) by 0x233680's "comes before" (the float, then the dword), each out-of-place element moved by
+// 0x1A1A60 (a rotate through copies). 4.0 % of the frame in prof_061, three quarters of it the moves (each element copied
+// through the matrix copies). Natively: the same comparisons in the same order, each move one memmove, the array left
+// as the original leaves it. Left as the original leaves them: eax (last), ebx esi edi ebp (pushed and popped), ecx and
+// edx (the last comparison's, mov ecx, esi and 0x233680's edx; or, when the last element moved, the rotate's last
+// assignment's: 0x11990 leaves ecx at its source + 0x18, the rotate's temporary at entry esp - 0x60, plus 4; edx the
+// temporary's dword at +0x34, the element first at dst + 56), the x87 slot below the top (the last comparison's float) and its condition bits.
+// Not written: the stack below the returned esp (the original's pushes, the rotate's temporary and the calls' frames),
+// which no later code can read without a fresh push: the HLE layer already leaves it unlike the Xbox's libraries
+// (docs/MP-notes.md, "Decision: the dead stack"). An unusual range (last before first, not whole elements) runs the original
+inline bool SortBefore(uint8_t* base, uint32_t a, uint32_t b) {  // 0x233680 with a = ecx (this), b = its argument
+    const double x = F(a + 0x34), y = F(b + 0x34);
+    if (x < y) return true;
+    if (x > y) return false;
+    return X86_MEM32(b) < X86_MEM32(a);
+}
+
+NATIVE_BODY void N1A38F0(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, first = X86_MEM32(sp + 4), last = X86_MEM32(sp + 8);
+    if (first != last && first + 56 != last && (last < first || (last - first) % 56 != 0))
+        return __imp__sub_001A38F0(ctx, base);
+    uint32_t ecx = ctx.ecx, edx = ctx.edx;
+    double cx = 0, cy = 0;
+    bool compared = false;
+    if (first != last && first + 56 != last) {
+        uint8_t tmp[56];
+        for (uint32_t cur = first + 56; cur != last; cur += 56) {
+            auto before = [&](uint32_t b) {
+                cx = F(cur + 0x34);
+                cy = F(b + 0x34);
+                compared = true;
+                ecx = cur;
+                edx = b;
+                return SortBefore(base, cur, b);
+            };
+            uint32_t dst;
+            if (before(first)) {
+                dst = first;
+            } else {
+                uint32_t edi = cur - 56;
+                if (!before(edi)) continue;
+                do {
+                    dst = edi;
+                    edi -= 56;
+                } while (before(edi));
+            }
+            // the rotate's one cycle (gcd(k + 1, k) = 1) starts at dst + 56: its temporary holds that element, and its
+            // last assignment (from the temporary) leaves edx at the element's dword at +0x34
+            std::memcpy(&edx, base + dst + 56 + 0x34, 4);
+            std::memcpy(tmp, base + cur, 56);
+            std::memmove(base + dst + 56, base + dst, cur - dst);
+            std::memcpy(base + dst, tmp, 56);
+            ecx = sp - 0x60 + 0x1C;
+        }
+    }
+    if (compared) {
+        ctx.st[(ctx.top + 7) & 7] = cx;
+        x87_compare(ctx, cx, cy);
+    }
+    ctx.eax = last;
+    ctx.ecx = ecx;
+    ctx.edx = edx;
+    ctx.esp = sp + 4;
+}
+
 #undef F
 
 // the shadow check: both from the same state, compared, the original's result kept
@@ -574,6 +644,40 @@ template <void (*N)(X86Context&, uint8_t*)>
     N(ctx, base);
 }
 
+// the sort's shadow check: both from the same state, the registers, the slot below the top and the whole array compared
+std::atomic<uint64_t> g_sort_calls{0}, g_sort_diffs{0};
+[[gnu::noinline]] void SortShadow(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, first = X86_MEM32(sp + 4), last = X86_MEM32(sp + 8), top0 = ctx.top;
+    if (last < first || (last - first) % 56 != 0 || last - first > (1u << 20)) return __imp__sub_001A38F0(ctx, base);
+    const size_t n = last - first;
+    std::vector<uint8_t> arr0(base + first, base + first + n), arrn;
+    uint8_t c0[kCtxBytes], cn[kCtxBytes];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    N1A38F0(ctx, base);
+    std::memcpy(cn, &ctx, kCtxBytes);
+    arrn.assign(base + first, base + first + n);
+    std::memcpy(&ctx, c0, kCtxBytes);
+    std::memcpy(base + first, arr0.data(), n);
+    __imp__sub_001A38F0(ctx, base);
+    g_sort_calls.fetch_add(1, std::memory_order_relaxed);
+    const X86Context& nc = *reinterpret_cast<const X86Context*>(cn);
+    const char* what = nullptr;
+    if (std::memcmp(cn, &ctx, offsetof(X86Context, st)) != 0) what = "registers, flags or control words";
+    else if (std::memcmp(&nc.st[(top0 + 7) & 7], &ctx.st[(top0 + 7) & 7], sizeof(double)) != 0) what = "the x87 slot";
+    else if (n && std::memcmp(arrn.data(), base + first, n) != 0) what = "the array";
+    if (what) {
+        g_sort_diffs.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(20, "native: 1A38F0 differs from the original in %s (%u elements, eax %08X/%08X ecx %08X/%08X edx "
+                  "%08X/%08X)", what, uint32_t(n / 56), nc.eax, ctx.eax, nc.ecx, ctx.ecx, nc.edx, ctx.edx);
+    }
+}
+
+[[gnu::noinline]] void SortSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_sort.load(std::memory_order_relaxed)) return __imp__sub_001A38F0(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return SortShadow(ctx, base);
+    N1A38F0(ctx, base);
+}
+
 // the same, with a switch of its own for the in-run A/B (g_native_copy, g_native_m2)
 template <void (*N)(X86Context&, uint8_t*), std::atomic<bool>* On>
 [[gnu::noinline]] void RunCopySlow(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
@@ -619,6 +723,8 @@ void UpdateNative() {
     g_native_crt.store(Opt().test_native && !b_off && !crt_off, std::memory_order_relaxed);
     const bool rt_off = s.ab_seconds && s.ab_target == "rt" && app::AbB();
     g_native_rt.store(Opt().test_native && !b_off && !rt_off, std::memory_order_relaxed);
+    const bool sort_off = s.ab_seconds && s.ab_target == "sort" && app::AbB();
+    g_native_sort.store(Opt().test_native && !b_off && !sort_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
@@ -632,6 +738,7 @@ void UpdateNative() {
     g_native_fast_m2.store(in_place && g_native_m2.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_crt.store(in_place && g_native_crt.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_rt.store(in_place && g_native_rt.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_sort.store(in_place && g_native_sort.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -647,6 +754,8 @@ void UpdateNative() {
          (unsigned long long)SkinShadowCalls(), (unsigned long long)SkinShadowDiffs());
     LOGI("native: shadow 2FC3C0 (bounds, src/game/native_bounds.cpp): %llu calls compared, %llu differ",
          (unsigned long long)BoundsShadowCalls(), (unsigned long long)BoundsShadowDiffs());
+    LOGI("native: shadow 1A38F0 (the insertion sort): %llu calls compared, %llu differ",
+         (unsigned long long)g_sort_calls.load(), (unsigned long long)g_sort_diffs.load());
 }
 }  // namespace game
 
@@ -706,6 +815,11 @@ X86_FUNC(sub_002C69C5) {
 X86_FUNC(sub_001E8B30) {
     if (!X86_MEM8(ctx.ecx + 4)) return __imp__sub_001E8B30(ctx, base);
     RunCopy<N1E8B30, &game::g_native_rt, &game::g_native_fast_rt>(ctx, base, __imp__sub_001E8B30, 15, 8, 8);
+}
+// the insertion sort (2026-11-27): its own shadow check compares the whole array (SortShadow)
+X86_FUNC(sub_001A38F0) {
+    if (__builtin_expect(game::g_native_fast_sort.load(std::memory_order_relaxed), 1)) return N1A38F0(ctx, base);
+    SortSlow(ctx, base);
 }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {

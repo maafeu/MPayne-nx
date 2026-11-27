@@ -1524,3 +1524,22 @@ unlisted level, and a docked run, which needs the console in its dock.
   the card's NRO was read back and its hash checked before each run): L 26.19 and 26.23 ms, K2 26.46 and 26.46 ms.
   **The float loops take 0.25 ms a frame (0.9 %).** **L is 0.1.16: 26.21 ms a frame (38.2 fps), 17.9 % less than
   0.1.10's 31.94.** No error lines. The card keeps L with the shipping settings (aa65e618).
+- **Decision: the dead stack (2026-11-27, 17:15, while the user is away).** Until now every native also wrote the stack
+  slots below the returned esp as the original leaves them (its pushes, its calls' return addresses). From the
+  insertion sort on, a native may leave the stack below the esp it returns with as it was: no code can read those slots
+  without first pushing over them, short of a bug that reads uninitialised locals, and such a bug already sees other
+  values on this port than on the Xbox, since the HLE layer's host functions (D3D, DirectSound, the kernel) never write
+  the guest stack the way the Xbox's libraries did. Everything else stays exact: every register, the x87 slots and
+  condition bits, the control words, all memory at or above the returned esp, all other memory. The shadow check
+  compares those.
+- **The insertion sort 0x1A38F0 as a native** (candidate M). 4.0 % of the frame in `prof_061`: an insertion sort over
+  56-byte elements (a dword, a 4x3 matrix, a float at +0x34) by 0x233680's "comes before", called once a frame from
+  0x1A5340; three quarters of its time was the moves (0x1A1A60, a rotate by cycles through the 56-byte copy
+  constructor and assignment, which go through the matrix copies). `N1A38F0` makes the same comparisons in the same
+  order and each move one memmove. Left as the original: eax (last), ecx and edx (the last comparison's, or when the
+  last element moved the rotate's last assignment's: ecx the rotate's temporary + 0x1C, the temporary at entry esp -
+  0x60; edx the dword at +0x34 of the element first at dst + 56, where the rotate's one cycle starts, since
+  gcd(k + 1, k) = 1: the first try took the moved element's and the shadow check found it), the x87 slot below the top
+  and the condition bits of the last comparison. Its own shadow check (`SortShadow`) compares the registers, the slot
+  and the whole array on every call: PC Docks B-2, 13,965 calls, 0 differences (every other native 0). Group switch
+  `g_native_sort`, `ab_target = "sort"`.
