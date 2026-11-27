@@ -1466,3 +1466,17 @@ unlisted level, and a docked run, which needs the console in its dock.
   slots and `fs:[0]`), the search helpers' frames, the registers their name-compare loop leaves and the `bad_cast` throw
   for reference casts as the original does, most of it below the shadow check's 16-byte window; the cast with its
   helpers is about 1.5 % of the frame, so a per-(type, target) cache might give 1 %. Left for after a fresh profile.
+- **J on the console** (the user: "Yes, run J"; `out/console/crt1`, 13:40-14:00, handheld at 1020 MHz, Docks B-1, one
+  NRO both runs). The Max Payne 2 session had ended (no other session on the machine): nobody to tell; the Home menu
+  had Virtual Game Cards selected (someone had used the console), then Max Payne 2 after one press up, then the Max
+  Payne tile after two presses left, read before A. **In-run A/B** (`ab_target = "crt"`, `mp_058`): A halves (the
+  native) 26.83, 26.79, 26.83 ms; B halves (the original floor) 27.06, 27.06, 27.08, 27.05 ms: 0.25 ms, B/A 1.009.
+  **The control** (`mp_059`): every half 26.76-26.84 ms. So **J takes 26.80 ms a frame (37.3 fps), 0.7 % less than
+  I and 16.1 % less than 0.1.10's 31.94**. No error lines. The card keeps NRO J with the shipping settings (aa65e618)
+  and the developer file off. Package 0.1.14.
+- **Decision (14:00, the user: "Please continue to work uninterrupted until game is completed without stopping to ask
+  me anything ... I'll be out for a number of hours, so please proceed with steps that need my attention").** Console
+  runs the plan needs go ahead without a separate word per series while the user is away. Every other rule stays:
+  another port session told before and after when one is running (none is now), the tile's name read before A, the
+  title ID checked after it, logs read only after closing, the card's settings and developer file restored after
+  each series, only `sdmc:/switch/MPayne-nx` touched, nothing pushed or published.
