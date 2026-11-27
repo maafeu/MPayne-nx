@@ -1509,3 +1509,14 @@ unlisted level, and a docked run, which needs the console in its dock.
 - **The lesson for the next steps:** an in-run A/B shows a change's work, not what its size costs the rest; a change
   that grows the code by hundreds of KB needs a control run against the earlier NRO too (as each of the day's steps
   had: I, J, K, K2).
+- **The skinning and bounds natives in float** (candidate L). Both computed every x87 operation in double and rounded it
+  to float (`R(dbl, ...)`), two conversions per operation on their dependency chains (skinning 3.3 % of the frame,
+  bounds 3.5 % in `prof_061`). With the precision control at 24 bits (the game's), every operand is a float (the mesh,
+  the matrices, the weights, the centre, the sums the original stores as floats), and for float operands the double
+  operation rounded to float is the float operation itself, bit for bit (a product of two floats is exact in double;
+  for + - * / double's 53 bits are at least 2 x 24 + 2, so rounding twice equals rounding once). So `LoopT<float>`
+  (skinning) and `DistLoop<float>` (the bounds' second loop) do each operation once in float; `<double>` is the
+  earlier code with the precision at 53 or 64 bits. Both files keep fused multiply-add off (`#pragma GCC
+  optimize("fp-contract=off")`, clang's `fp contract(off)`), which the PC cannot check (its x64 build has no FMA):
+  the Switch ELF is checked for fused instructions in the float loops. PC shadow check (Docks B-2; the PC's GPU idle
+  again, 4 fps): skinning 4,560 calls, bounds 280,275 calls, 0 differences.

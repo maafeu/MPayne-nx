@@ -49,7 +49,6 @@ namespace {
 constexpr uint32_t kTmp = 0x534A94, kNrm = 0x534AA0, kPos = 0x534AAC, kInit = 0x534AB8;
 constexpr uint32_t kRsqrtTable = 0x4ED138;  // 0xCC5D0's 256-byte mantissa table
 
-inline double R(bool dbl, double v) { return dbl ? v : double(float(v)); }
 inline uint32_t Bits(float f) {
     uint32_t u;
     std::memcpy(&u, &f, 4);
@@ -76,7 +75,15 @@ struct Result {
 
 // 0x2E8982-0x2E8B94: count vertices from the mesh a2 and the bones a4 into out (host memory), infl influences each,
 // the x87 at the precision dbl says; the temporaries start as tmp0 (only read when infl is 0: none are)
-void Loop(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count, uint8_t* out, bool dbl, Result& r) {
+// MPayne-nx (2026-11-27): one body for both precisions. T = double is the loop as it was with dbl true (R was the
+// identity there). T = float is dbl false: every operation was computed in double and rounded to float (R), and with
+// float operands that is the float operation itself, bit for bit (a product of two floats is exact in double; for
+// + - * / double's 53 bits are enough that rounding the double result to float equals rounding the exact one), so it
+// is done once, in float, without the two conversions each time on the dependency chains. Every operand is a float
+// (the mesh, the matrices, the weights, the sums, which are stored as floats), and this file keeps each operation
+// apart (fp-contract off above: no fused multiply-add)
+template <typename T>
+void LoopT(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count, uint8_t* out, Result& r) {
     const uint32_t pos_arr = X86_MEM32(a2 + 0x28), nrm_arr = X86_MEM32(a2 + 0x2C), uv_arr = X86_MEM32(a2 + 0x38);
     const uint32_t bones = X86_MEM32(a4 + 4);
     for (int32_t v = 0; v < count; v++) {
@@ -85,44 +92,44 @@ void Loop(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count,
         for (uint32_t k = 0; k < infl; k++) {
             const uint32_t wbits = X86_MEM32(X86_MEM32(a2 + 0x48 + 4 * k) + uint32_t(v) * 4);
             const uint32_t m = X86_MEM32(bones + (wbits & 0xFF) * 4);
-            const double s = double(Flt(wbits));
+            const T s = T(Flt(wbits));
             r.weight = wbits;
             // the position (copied by integer moves), 0x117E0: v * M + t
             uint32_t p = pos_arr + uint32_t(v) * 12;
-            double v0 = double(X86_MEMF32(p)), v1 = double(X86_MEMF32(p + 4)), v2 = double(X86_MEMF32(p + 8));
-            auto M = [&](uint32_t o) { return double(X86_MEMF32(m + o)); };
-            double x = R(dbl, R(dbl, R(dbl, v0 * M(0)) + R(dbl, v1 * M(12))) + R(dbl, v2 * M(24)));
-            double y = R(dbl, R(dbl, R(dbl, v0 * M(4)) + R(dbl, v1 * M(16))) + R(dbl, v2 * M(28)));
-            double z = R(dbl, R(dbl, R(dbl, v0 * M(8)) + R(dbl, v1 * M(20))) + R(dbl, v2 * M(32)));
-            float tx = float(R(dbl, x + M(36))), ty = float(R(dbl, y + M(40))), tz = float(R(dbl, z + M(44)));
+            T v0 = T(X86_MEMF32(p)), v1 = T(X86_MEMF32(p + 4)), v2 = T(X86_MEMF32(p + 8));
+            auto M = [&](uint32_t o) { return T(X86_MEMF32(m + o)); };
+            T x = (v0 * M(0) + v1 * M(12)) + v2 * M(24);
+            T y = (v0 * M(4) + v1 * M(16)) + v2 * M(28);
+            T z = (v0 * M(8) + v1 * M(20)) + v2 * M(32);
+            float tx = float(x + M(36)), ty = float(y + M(40)), tz = float(z + M(44));
             // 0x11860: *= s, 0x11891: the sum += it
-            tx = float(R(dbl, s * double(tx)));
-            ty = float(R(dbl, s * double(ty)));
-            tz = float(R(dbl, s * double(tz)));
-            px = float(R(dbl, double(px) + double(tx)));
-            py = float(R(dbl, double(py) + double(ty)));
-            pz = float(R(dbl, double(pz) + double(tz)));
+            tx = float(s * T(tx));
+            ty = float(s * T(ty));
+            tz = float(s * T(tz));
+            px = float(T(px) + T(tx));
+            py = float(T(py) + T(ty));
+            pz = float(T(pz) + T(tz));
             // the normal, 0x11770: v * M
             p = nrm_arr + uint32_t(v) * 12;
-            v0 = double(X86_MEMF32(p));
-            v1 = double(X86_MEMF32(p + 4));
-            v2 = double(X86_MEMF32(p + 8));
-            x = R(dbl, R(dbl, R(dbl, v0 * M(0)) + R(dbl, v1 * M(12))) + R(dbl, v2 * M(24)));
-            y = R(dbl, R(dbl, R(dbl, v0 * M(4)) + R(dbl, v1 * M(16))) + R(dbl, v2 * M(28)));
-            z = R(dbl, R(dbl, R(dbl, v0 * M(8)) + R(dbl, v1 * M(20))) + R(dbl, v2 * M(32)));
-            tx = float(R(dbl, s * double(float(x))));
-            ty = float(R(dbl, s * double(float(y))));
-            tz = float(R(dbl, s * double(float(z))));
-            nx = float(R(dbl, double(nx) + double(tx)));
-            ny = float(R(dbl, double(ny) + double(ty)));
-            nz = float(R(dbl, double(nz) + double(tz)));
+            v0 = T(X86_MEMF32(p));
+            v1 = T(X86_MEMF32(p + 4));
+            v2 = T(X86_MEMF32(p + 8));
+            x = (v0 * M(0) + v1 * M(12)) + v2 * M(24);
+            y = (v0 * M(4) + v1 * M(16)) + v2 * M(28);
+            z = (v0 * M(8) + v1 * M(20)) + v2 * M(32);
+            tx = float(s * T(float(x)));
+            ty = float(s * T(float(y)));
+            tz = float(s * T(float(z)));
+            nx = float(T(nx) + T(tx));
+            ny = float(T(ny) + T(ty));
+            nz = float(T(nz) + T(tz));
             r.tmp[0] = Bits(tx);
             r.tmp[1] = Bits(ty);
             r.tmp[2] = Bits(tz);
         }
         // 0x2E8ABA: the squared length, z first, stored as a float
-        const double zz = R(dbl, double(nz) * double(nz)), yy = R(dbl, double(ny) * double(ny));
-        const double l2 = R(dbl, R(dbl, zz + yy) + R(dbl, double(nx) * double(nx)));
+        const T zz = T(nz) * T(nz), yy = T(ny) * T(ny);
+        const T l2 = (zz + yy) + T(nx) * T(nx);
         const float len2 = float(l2);
         r.len2 = Bits(len2);
         // 0xCC5D0: 0 for 0, else the table's inverse square root; its fcomp sets C0, C2, C3
@@ -138,10 +145,10 @@ void Loop(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count,
             inv = float(double(Flt((((0xBE7FFFFFu - xb) >> 1) & 0xFF800000u) | (t << 15))));
         }
         // 0x11860: the normal *= it
-        const double si = double(inv);
-        nx = float(R(dbl, si * double(nx)));
-        ny = float(R(dbl, si * double(ny)));
-        nz = float(R(dbl, si * double(nz)));
+        const T si = T(inv);
+        nx = float(si * T(nx));
+        ny = float(si * T(ny));
+        nz = float(si * T(nz));
         // the vertex: position, normal, the texture coordinate pair
         uint8_t* o = out + size_t(v) * 32;
         const uint32_t w[6] = {Bits(px), Bits(py), Bits(pz), Bits(nx), Bits(ny), Bits(nz)};
@@ -154,6 +161,11 @@ void Loop(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count,
         r.nrm[1] = w[4];
         r.nrm[2] = w[5];
     }
+}
+
+void Loop(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count, uint8_t* out, bool dbl, Result& r) {
+    if (dbl) LoopT<double>(base, a2, a4, infl, count, out, r);
+    else LoopT<float>(base, a2, a4, infl, count, out, r);
 }
 
 // the stack locals the original leaves for count vertices (L: its esp after the four pushes), and its third

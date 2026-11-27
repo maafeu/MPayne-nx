@@ -47,7 +47,6 @@ namespace {
 
 constexpr uint32_t kCur = 0x540270, kMax = 0x54027C, kMin = 0x540288;
 
-inline double R(bool dbl, double v) { return dbl ? v : double(float(v)); }
 inline uint32_t Bits(float f) {
     uint32_t u;
     std::memcpy(&u, &f, 4);
@@ -65,6 +64,34 @@ inline uint16_t CmpD(double a, double b) {
     return a > b ? 0 : a < b ? 0x0100 : 0x4000;
 }
 inline uint16_t Cmp(uint32_t a, uint32_t b) { return CmpD(F(a), F(b)); }
+
+// MPayne-nx (2026-11-27): the second loop's body for both precisions. T = double is the loop as it was with dbl true
+// (R the identity); T = float is dbl false, each operation once in float instead of in double and then rounded to
+// float: with float operands the same bits (a float product is exact in double; for + - the double result rounded to
+// float equals the exact one rounded), and the centre, the vertices and every intermediate here are floats. This file
+// keeps each operation apart (fp-contract off above)
+template <typename T>
+void DistLoop(uint8_t* base, uint32_t arr, uint32_t first, int32_t n, double c0, double c1, double c2, uint32_t* cur,
+              uint32_t& best, uint16_t& cc, double& xx, double& l2) {
+    const T k0 = T(c0), k1 = T(c1), k2 = T(c2);
+    T txx = T(xx), tl2 = T(l2);
+    for (int32_t i = 0; i < n; i++) {
+        const uint32_t p = arr + (first + uint32_t(i)) * 12u;
+        // 0x118C0: the vertex less the centre, each rounded, stored as a float
+        cur[0] = Bits(float(T(Flt(X86_MEM32(p))) - k0));
+        cur[1] = Bits(float(T(Flt(X86_MEM32(p + 4u))) - k1));
+        cur[2] = Bits(float(T(Flt(X86_MEM32(p + 8u))) - k2));
+        const T z = T(Flt(cur[2])), y = T(Flt(cur[1])), x = T(Flt(cur[0]));
+        const T s = z * z + y * y;
+        txx = x * x;
+        tl2 = s + txx;
+        // fcom: above the largest so far (test ah, 0x41; jnz) -> fstp it there as a float
+        cc = CmpD(double(tl2), F(best));
+        if (cc == 0) best = Bits(float(tl2));
+    }
+    xx = double(txx);
+    l2 = double(tl2);
+}
 
 void Native2FC3C0(X86Context& ctx, uint8_t* base) {
 	X86_LOAD_FLAGS();
@@ -276,20 +303,8 @@ loc_002FC571:
 		const double c0 = F(X86_MEM32(kMax)), c1 = F(X86_MEM32(kMax + 4u)), c2 = F(X86_MEM32(kMax + 8u));
 		uint16_t cc = uint16_t(ctx.fsw & 0x4500);
 		double xx = 0, l2 = 0;
-		for (int32_t i = 0; i < n; i++) {
-			const uint32_t p = arr + (first + uint32_t(i)) * 12u;
-			// 0x118C0: the vertex less the centre, each rounded, stored as a float
-			cur[0] = Bits(float(R(dbl, F(X86_MEM32(p)) - c0)));
-			cur[1] = Bits(float(R(dbl, F(X86_MEM32(p + 4u)) - c1)));
-			cur[2] = Bits(float(R(dbl, F(X86_MEM32(p + 8u)) - c2)));
-			const double z = F(cur[2]), y = F(cur[1]), x = F(cur[0]);
-			const double s = R(dbl, R(dbl, z * z) + R(dbl, y * y));
-			xx = R(dbl, x * x);
-			l2 = R(dbl, s + xx);
-			// fcom: above the largest so far (test ah, 0x41; jnz) -> fstp it there as a float
-			cc = CmpD(l2, F(best));
-			if (cc == 0) best = Bits(float(l2));
-		}
+		if (dbl) DistLoop<double>(base, arr, first, n, c0, c1, c2, cur, best, cc, xx, l2);
+		else DistLoop<float>(base, arr, first, n, c0, c1, c2, cur, best, cc, xx, l2);
 		for (int c = 0; c < 3; c++) X86_MEM32(kCur + 4u * c) = cur[c];
 		X86_MEM32(slot) = best;
 		ctx.fsw = uint16_t((ctx.fsw & ~0x4500) | cc);
