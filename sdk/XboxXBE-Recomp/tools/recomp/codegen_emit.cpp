@@ -125,7 +125,14 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
             seh = true;
     }
     std::string out;
-    out += F("X86_FUNC(__imp__%s) {\n", FuncName(entry).c_str());
+    // [xbe] inline: placed in every caller (always_inline under LTO), unless it calls itself, which GCC cannot inline
+    bool inl = an_.cfg.inline_funcs.count(entry) != 0 && !an_.cfg.trace.count(entry);
+    if (inl && body_.find(FuncName(entry) + "(ctx, base)") != std::string::npos) {
+        std::fprintf(stderr, "inline: %s calls itself, left out of line\n", FuncName(entry).c_str());
+        inl = false;
+    }
+    if (inl) inline_count_++;
+    out += F("%s(__imp__%s) {\n", inl ? "X86_FUNC_INLINE" : "X86_FUNC", FuncName(entry).c_str());
     if (seh) out += "\tconst uint32_t x86_frame = ctx.esp;\n\ttry {\n";
     out += "\tX86_LOAD_FLAGS();\n\tuint32_t ca = 0, cb = 0;\n\t(void)ca; (void)cb;\n";
     if (xc_used_)
@@ -143,6 +150,8 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     out += "}\n";
     if (an_.cfg.trace.count(entry))
         out += F("X86_TRACED_FUNC(%s, __imp__%s, 0x%XU)\n\n", FuncName(entry).c_str(), FuncName(entry).c_str(), entry);
+    else if (inl)  // weak and placed in its callers, an out-of-line copy behind x86_inline_on
+        out += F("X86_WEAK_FUNC_INL(%s, __imp__%s)\n\n", FuncName(entry).c_str(), FuncName(entry).c_str());
     else  // weak, so a host function of the same name replaces it
         out += F("X86_WEAK_FUNC(%s, __imp__%s)\n\n", FuncName(entry).c_str(), FuncName(entry).c_str());
     return out;
@@ -323,6 +332,8 @@ bool CodeGen::Run() {
 
     std::string stats = F("functions %zu\ninstructions %zu\n", funcs.size(), insn_count_);
     if (fuse_enabled_) stats += F("x87 compare jumps fused %zu\n", fuse_count_);
+    if (!an_.cfg.inline_funcs.empty())
+        stats += F("functions inlined into their callers %zu of %zu listed\n", inline_count_, an_.cfg.inline_funcs.size());
     for (auto& [k, v] : unimpl_) stats += F("unimplemented %s %zu\n", k.c_str(), v);
     WriteIfChanged(out_ / "x86_recomp_stats.txt", stats);
     std::fprintf(stderr, "%s", stats.c_str());

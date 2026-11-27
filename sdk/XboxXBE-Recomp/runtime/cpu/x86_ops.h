@@ -62,6 +62,26 @@ inline uint64_t x86_goff(A a) {
 #endif
 #define X86_WEAK_FUNC(name, impl) \
     extern "C" X86_WEAK_ATTRS void name(X86Context& __restrict ctx, uint8_t* base) { impl(ctx, base); }
+// [xbe] inline (MPayne-nx, 2026-11-27): a function placed in every caller. Under link-time optimisation its body and its
+// entry are always_inline, so the inliner takes it at each call site: the call and the stores and reloads of the guest
+// registers around it go, and its work joins the caller's. While x86_inline_on is false (an in-run A/B's B half) the
+// callers use an out-of-line copy, as an ordinary call. The entry is not weak (GCC does not inline a body that can be
+// replaced at link time), so a listed function cannot also have a host definition. Without LTO, as X86_FUNC
+extern "C" bool x86_inline_on;
+#if defined(X86_LTO_INLINE)
+#define X86_FUNC_INLINE(name) extern "C" [[gnu::always_inline]] void name(X86Context& __restrict ctx, uint8_t* base)
+#define X86_WEAK_FUNC_INL(name, impl)                                                                            \
+    extern "C" __attribute__((noinline)) void name##_ool(X86Context& __restrict ctx, uint8_t* base) {            \
+        impl(ctx, base);                                                                                         \
+    }                                                                                                            \
+    extern "C" [[gnu::always_inline]] void name(X86Context& __restrict ctx, uint8_t* base) {                     \
+        if (__builtin_expect(x86_inline_on, 1)) impl(ctx, base);                                                 \
+        else name##_ool(ctx, base);                                                                              \
+    }
+#else
+#define X86_FUNC_INLINE(name) X86_FUNC(name)
+#define X86_WEAK_FUNC_INL(name, impl) X86_WEAK_FUNC(name, impl)
+#endif
 // [xbe] trace: logs the caller and arguments on entry, eax on return
 #define X86_TRACED_FUNC(name, impl, va)                                                                    \
     extern "C" __attribute__((weak, noinline)) void name(X86Context& __restrict ctx, uint8_t* base) {      \

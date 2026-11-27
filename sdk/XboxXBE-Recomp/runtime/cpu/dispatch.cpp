@@ -16,6 +16,12 @@
 #include <x86intrin.h>
 #endif
 
+// [xbe] inline (cpu/x86_ops.h): true places the listed functions in their callers; a game clears it for an in-run
+// A/B's B half, when the callers use the functions' out-of-line copies
+extern "C" {
+bool x86_inline_on = true;
+}
+
 namespace {
 
 std::vector<X86Func*> g_table;  // one slot per code byte

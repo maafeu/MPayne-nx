@@ -551,6 +551,9 @@ void UpdateNative() {
     g_native_fast_h16.store(fast && g_native_h16.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_copy.store(in_place && g_native_copy.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_m2.store(in_place && g_native_m2.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
+    // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
+    x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
     if (!shadow) return;
     static uint32_t frames = 0;
     if (++frames % 600) return;
