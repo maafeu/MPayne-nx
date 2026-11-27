@@ -1520,3 +1520,7 @@ unlisted level, and a docked run, which needs the console in its dock.
   optimize("fp-contract=off")`, clang's `fp contract(off)`), which the PC cannot check (its x64 build has no FMA):
   the Switch ELF is checked for fused instructions in the float loops. PC shadow check (Docks B-2; the PC's GPU idle
   again, 4 fps): skinning 4,560 calls, bounds 280,275 calls, 0 differences.
+- **L on the console** (`out/console/l1`, control settings only, order L, K2, K2, L; L and K2 have the same size, so
+  the card's NRO was read back and its hash checked before each run): L 26.19 and 26.23 ms, K2 26.46 and 26.46 ms.
+  **The float loops take 0.25 ms a frame (0.9 %).** **L is 0.1.16: 26.21 ms a frame (38.2 fps), 17.9 % less than
+  0.1.10's 31.94.** No error lines. The card keeps L with the shipping settings (aa65e618).
