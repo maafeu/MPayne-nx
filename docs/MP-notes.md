@@ -1285,3 +1285,15 @@ unlisted level, and a docked run, which needs the console in its dock.
 - **Candidates for the console** (`out/console/cg1`): A 0.1.10 (85434f54), B fused compares (1661e9bb), C B + the
   barrier (b602b1bb), D C + 64-bit addresses (cebc713a); each one Ryujinx run in Docks B-1, clean. Two NROs, so ABBA
   order with the do-nothing control's halves in each run.
+- **0xE3390 (the 16-bit float load) without the vector unit.** `NE3390` was 6.1 % of the title's thread in `prof_035`
+  for about 30 instructions on its common path. Its samples, placed by finding its bytes in the 0.1.8 NRO that the
+  profile ran (offset 0x79F30): 9.6 % on the half's load, **54 % and 10 % on the last two stores**, which waited on
+  GCC's choice to build the float's bits in a vector register (`fmov`, a vector add, `fcvt`) to read them back as the
+  float the original's `fld` loads. The PC counted 12.9 million calls in about 110 s of Docks B-1 (tens of thousands a
+  frame, set by the particles). `NE3390i` builds the pushed double in integer registers: every float the routine makes
+  is normal or zero (a 16-bit denormal is normalised; exponent 31 gives 255), and those convert to double exactly
+  (sign; exponent from 127 to 1023; mantissa shifted 29); exponent 255 keeps the float conversion. Checked against
+  `double(float)` for all 65,536 halves (bit for bit, 2,046 NaNs among them), and the PC shadow check in Docks B-1:
+  12.9 million calls, 0 differences (the other natives 0 too). `ab_target = "h16"` runs the earlier `NE3390` in B
+  halves. The LTO NRO with it (**F**, D + this, d544413e..., 26,261,410 bytes): one register move left before the
+  store; Ryujinx Docks B-1 clean.

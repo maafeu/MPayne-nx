@@ -48,6 +48,7 @@ std::atomic<bool> g_native_skin{true};  // native_skin.cpp's and native_bounds.c
 std::atomic<bool> g_native_shadow{false};
 std::atomic<bool> g_native_copy{true};  // the 4x3 matrix copies (2026-11-27); ab_target "copy" turns them alone off in B halves
 std::atomic<bool> g_native_m2{true};    // the 3x3 product and the sort comparison (2026-11-27); ab_target "m2"
+std::atomic<bool> g_native_h16{true};   // 0xE3390's integer-register version (2026-11-27); ab_target "h16" runs the earlier one
 }  // namespace game
 
 namespace {
@@ -202,6 +203,70 @@ void NE3390(X86Context& ctx, uint8_t* base) {
     ctx.top = t;
     ctx.ecx = bits;
     ctx.esp = sp + 4;
+}
+
+// MPayne-nx (2026-11-27): the same routine with the pushed double built in integer registers. GCC had computed the
+// float's bits in a vector register (to read them back as the float the original's fld loads), so the stores at the
+// end waited on moves between the register files (the console profile: 54 % of NE3390's samples on one store at its
+// end). Every float this routine makes is normal or zero (a 16-bit denormal is normalised, exponent 31 gives 255), and
+// a normal float or a zero converts to double exactly: sign, exponent rebased from 127 to 1023, mantissa shifted 29.
+// Exponent 255 (infinity, NaN) keeps the float conversion, as the hardware does it. ab_target "h16" runs NE3390
+// instead in B halves.
+inline double FloatBitsToDouble(uint32_t bits) {
+    const uint32_t e = (bits >> 23) & 0xFFu;
+    if (e == 0xFFu) {
+        float f;
+        std::memcpy(&f, &bits, 4);
+        return double(f);
+    }
+    uint64_t d = uint64_t(bits & 0x80000000u) << 32;
+    if (bits & 0x7FFFFFFFu) {
+        // e is never 0 here with a nonzero value: no float this routine makes is denormal
+        d |= (uint64_t(e - 127u + 1023u) << 52) | (uint64_t(bits & 0x7FFFFFu) << 29);
+    }
+    double r;
+    std::memcpy(&r, &d, 8);
+    return r;
+}
+
+void NE3390i(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp;
+    const uint32_t h = X86_MEM16(ctx.ecx);
+    const uint32_t sign = (h & 0x8000u) << 16;
+    uint32_t m = h & 0x3FFu;
+    int32_t e = int32_t((h >> 10) & 0x1Fu) - 15;
+    uint32_t bits = sign;
+    if (e >= 16) {
+        e = 0x80;
+    } else if (e == -15) {
+        if (m) {
+            e = -14;
+            do {
+                m <<= 1;
+                e--;
+            } while (!(m & 0x400u));
+        }
+    }
+    if (!(e == -15 && !m)) {
+        uint32_t eax = ((uint32_t(e + 0x7F) << 10) + (m & 0x3FFu)) << 13;
+        bits = sign + eax;
+        ctx.eax = eax;
+        ctx.edx = m & 0x3FFu;
+    } else {
+        ctx.eax = uint32_t(e);
+        ctx.edx = 0;
+    }
+    X86_MEM32(sp - 4) = bits;
+    const uint32_t t = (ctx.top + 7) & 7;
+    ctx.st[t] = FloatBitsToDouble(bits);
+    ctx.top = t;
+    ctx.ecx = bits;
+    ctx.esp = sp + 4;
+}
+
+void NE3390sel(X86Context& ctx, uint8_t* base) {
+    if (game::g_native_h16.load(std::memory_order_relaxed)) NE3390i(ctx, base);
+    else NE3390(ctx, base);
 }
 
 // 0xE3300: the float (its bits, on the stack) stored at [ecx] as a 16-bit float (thiscall, ret 4); returns ecx in eax.
@@ -448,6 +513,7 @@ void UpdateNative() {
     g_native_copy.store(Opt().test_native && !b_off && !copy_off, std::memory_order_relaxed);
     const bool m2_off = s.ab_seconds && s.ab_target == "m2" && app::AbB();
     g_native_m2.store(Opt().test_native && !b_off && !m2_off, std::memory_order_relaxed);
+    g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
     if (!shadow) return;
@@ -471,7 +537,7 @@ X86_FUNC(sub_00011860) { Run<N11860>(ctx, base, __imp__sub_00011860, 3, 5, 12); 
 X86_FUNC(sub_00011891) { Run<N11891>(ctx, base, __imp__sub_00011891, 4, 5, 12); }
 X86_FUNC(sub_000118C0) { Run<N118C0>(ctx, base, __imp__sub_000118C0, 5, 5, 12); }
 // the 16-bit float conversions (2026-11-25, the next two down the console profile: 2.8 % and 1.4 % of the thread)
-X86_FUNC(sub_000E3390) { Run<NE3390>(ctx, base, __imp__sub_000E3390, 6, 8, 2); }
+X86_FUNC(sub_000E3390) { Run<NE3390sel>(ctx, base, __imp__sub_000E3390, 6, 8, 2); }
 X86_FUNC(sub_000E3300) { Run<NE3300>(ctx, base, __imp__sub_000E3300, 7, 8, 2); }
 // the 4x3 matrix copy and the constructors (2026-11-27): no x87, the matrix's bytes
 X86_FUNC(sub_00011990) { RunCopy<N11990>(ctx, base, __imp__sub_00011990, 8, 8, 48); }
