@@ -34,7 +34,10 @@ cap 60, CPU 1785 MHz` line). `configs/MPayne-nx_stock.toml` is the earlier shipp
 no Horizon-OC profile back to the stock 1020 MHz within a second of the port's request (the log's `clock: CPU was
 reset to 1020 MHz` lines, and the 10 s `threads:` lines measuring about 1020), so give the forwarder's title a
 profile: start the game from its tile, open the Horizon OC overlay, Edit App Profile, Docked, CPU 1785 (it writes
-`[05F335E311153000]` `docked_cpu=1785` into `/config/horizon-oc/config.ini`). Handheld holds a steady 30 without one. Vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
+`[05F335E311153000]` `docked_cpu=1785` into `/config/horizon-oc/config.ini`). Handheld holds a steady 30 without one.
+Measured on this console (2026-11-26, 150 s standing at each level's start): handheld, Docks B-1 and Rooftops and
+Alleys-3 a steady 30.0 fps; docked with that profile (1785 held all run), Tenements A-1 60 fps (two short dips) and
+Docks B-1 an even 30.0 (longest frame 34 ms). Vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
 stretched over the whole screen (`stretch_wide = 1`; `0` shows it at 4:3 between black bars, the game's own
 proportions) and a limiter on the sound (`audio_limiter = 1`; `0` lets stacked gunshots clip as before).
 The NRO of 0.1.6 is the link-time-optimised build (LTO with inlining) with native versions of the game's six hottest

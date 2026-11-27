@@ -1133,6 +1133,24 @@ unlisted level, and a docked run, which needs the console in its dock.
   nothing else (`out/console/p/hoc_config_after_profile.ini`). Docked play will show whether Horizon-OC now holds
   1785 for the port (the log's `threads:` lines at about 1785, no `was reset` lines); not tested yet (handheld).
   TESTING.md says how to make the profile.
+- **Docked, with the Horizon-OC profile (the user: "Docked, run it", 2026-11-26 ~23:55; the Max Payne 2 session
+  told before and after).** The start split in two (a screenshot of the main menu read at 95 s before any menu
+  press, after run 4's early presses). **Run d1, Tenements A-1 (`p1_l3-1`), `mp_033`:** the CPU measured at **1785
+  MHz before any change** (Horizon-OC's profile already applied), the port's 1785 asked on top, `app: docked: frame
+  cap 60, CPU 1785 MHz`; **no `was reset` and no `under` line**, the census 1779-1789 MHz all run. In the level 60.0
+  fps in nearly every 5 s window; two dips 140 s in (frames of 1.1 s and 0.2 s, the adaptive cap at 30 for 8 s then
+  back to 60), an event of the level or a save (not followed up). **Run d2, Docks B-1 (`p2_l2b-1`), `mp_034`:**
+  1785 at the start and held (census 1779-1789, no reset); the level's raise logged `1785 -> 1785`; the adaptive cap
+  at 30 from the level's start, then 30.0 fps in every window with the longest frame 34 ms (an even 30), as
+  expected (this level takes about 21 ms at 1785). No error, `Exit (0)` both. So Horizon-OC holds what a title's
+  own profile sets and resets a title to stock where that title and mode have nothing set. The user's
+  profile-making run (`mp_032`, handheld): 1020 at the start, as the profile sets nothing handheld.
+- **Decision (2026-11-26, the user's "continue to work uninterrupted ... without stopping to ask me anything"):** the
+  console runs that the plan needs go ahead without a separate word for each series, with everything else the rules
+  ask unchanged: the Max Payne 2 session told before and after, the tile read on a screenshot before A, the title
+  checked after it (stop on a wrong one), logs read only after the close, the card's state restored after each
+  series, nothing outside `sdmc:/switch/MPayne-nx` touched.
 - **What it means for the profile:** handheld gives a steady 30 in both levels tried (Docks B-1 even with the
-  pull-back). Docked 60 at 1785 is hit directly: until the cause is found, docked play runs at 1020 for most of each
-  second, so the heavier scenes would show a steady 30 docked. Not tested docked (the console stayed handheld).
+  pull-back). Docked, with the Horizon-OC profile, 1785 holds: 60 in Tenements A-1, an even 30 in Docks B-1. On a
+  console with Horizon-OC the profile needs that app profile (TESTING.md says how); the handheld per-level raise
+  stays partly pulled back (enough for a steady 30 in Docks B-1).
