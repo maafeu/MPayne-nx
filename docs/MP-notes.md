@@ -1444,3 +1444,25 @@ unlisted level, and a docked run, which needs the console in its dock.
   with the shipping settings (aa65e618) and the developer file off; the Max Payne 2 session told before and after.
   Package 0.1.13. The list can grow by the next profile; `floor` and `__RTDynamicCast` as natives are the next
   candidates in the C runtime (about 1.9 % and 2.5 % of the frame).
+- **The C runtime's floor as a native** (the user: "Yes, go on"; commit bb356a1). 0x2C85AB with `_ctrlfp` (0x2D2164)
+  and `_frnd` (0x2D1FFF), about 1.9 % of the frame in `prof_053`: `_ctrlfp` loads the whole control word kept at
+  0x4DC010 (mask 0xFFFF) and returns the old one; a finite x goes through `_frnd` (`frndint` via the stack); the result
+  is compared with x (`fcomp`, then `fnstsw`, `test ah, 0x44`, `jp`); a differing result with the precision exception
+  unmasked in the old word (bit 0x20 clear) takes `_except1`'s path; else `_ctrlfp` puts the old word back. `N2C85AB`
+  does that path in place and runs the original for infinity, NaN and the unmasked inexact case. Left as the original
+  leaves them, traced instruction by instruction: `eax` the loaded word sign extended (the second `_ctrlfp`'s
+  `movsx`), `ecx` x's high word's top half with the old word (that call's rewritten mask slot, popped), `edx`, `edi`
+  untouched, `ebx`, `esi`, `ebp` restored, the result in the pushed x87 slot, `fcomp`'s condition bits, the old control
+  word, and the ten stack slots below the return address (saved `ebp`, the result over the two pushed `ecx`, saved
+  `ebx` / `esi`, the second `_ctrlfp`'s two argument slots, its return address, its saved `ebp`, and its pushed `ecx`
+  with `fnstcw`'s word in its low half). The flags stay the caller's: the generated code stores flags before a tail
+  jump only, and floor makes none. Inlined into its callers like the other natives (35 places: 0xF42D0, one of its
+  callers, is on the inline list at 11 sites); group switch `g_native_crt`, `ab_target = "crt"` for an in-run A/B.
+  Floor left the `[xbe] inline` list (a listed function cannot also have a native); its helpers stay on it. **PC
+  shadow check** (the pad script `build/docks_b1_pc.txt` reached Docks B-2, 200 s): 8.09 million calls compared, 0
+  differences; every other native 0 (E3390 185.7 million, 11860 192.2 million, ...). The PC settings file restored
+  (bce6c37a). LTO NRO **J** (`out/console/cg1/J_floor.nro`, 33d0d357..., 27,506,594 bytes); Ryujinx Docks B-1 clean.
+- **`__RTDynamicCast` (0x2C7140) not taken now.** An exact native would have to leave the SEH frame (about twenty stack
+  slots and `fs:[0]`), the search helpers' frames, the registers their name-compare loop leaves and the `bad_cast` throw
+  for reference casts as the original does, most of it below the shadow check's 16-byte window; the cast with its
+  helpers is about 1.5 % of the frame, so a per-(type, target) cache might give 1 %. Left for after a fresh profile.
