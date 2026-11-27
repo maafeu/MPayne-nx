@@ -1100,6 +1100,16 @@ unlisted level, and a docked run, which needs the console in its dock.
   beside `config.ini`) was refused by this session's permission check; the command added for it was taken out again.
   Remaining differences from 16:50: the forwarder's title (05F335E311153000 against 051CF0FC0E6CD000) and the NRO
   (0.1.8 against 0.1.7).
+- **Horizon-OC's own overlay put on the card** (the user asked about installing sys-clk; advised against a second
+  clock manager beside Horizon-OC, whose `hoc-clk` sysmodule sits at sys-clk's own title 00FF0000636C6BFF; the user:
+  "Please proceed with option 1 i give you permission", the overlay of the Horizon-OC that is installed). No download:
+  the PC has `Desktop\Downloads Old\MegaPackage 23.0.0 V2` with Horizon-OC (`hoc.kip`, the `hoc-clk` sysmodule,
+  `config/horizon-oc/config.ini.template`, `switch/.overlays/horizon-oc-overlay.ovl`, all built 07-26). The card's
+  `config.ini` begins byte for byte with that package's template, so its Horizon-OC is that one. The card's
+  `/switch/.overlays` (listed first, `out/console/p/overlays_before.txt`) had the old `sys-clk-overlay.ovl` (which
+  talks to sys-clk's service, so "not running") and no Horizon-OC overlay. `horizon-oc-overlay.ovl` put there
+  (1,540,156 bytes, read back: SHA-256 eb78e9aa..., the package's). Nothing else changed: the old overlay left in
+  place, the package's `config/horizon-oc/lang` not copied (needed only if the overlay shows no texts).
 - **What it means for the profile:** handheld gives a steady 30 in both levels tried (Docks B-1 even with the
   pull-back). Docked 60 at 1785 is hit directly: until the cause is found, docked play runs at 1020 for most of each
   second, so the heavier scenes would show a steady 30 docked. Not tested docked (the console stayed handheld).
