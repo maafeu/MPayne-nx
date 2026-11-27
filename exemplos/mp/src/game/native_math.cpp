@@ -41,6 +41,7 @@ X86_EXTERN_FUNC(__imp__sub_00011A80);
 X86_EXTERN_FUNC(__imp__sub_00012190);
 X86_EXTERN_FUNC(__imp__sub_00011680);
 X86_EXTERN_FUNC(__imp__sub_00233680);
+X86_EXTERN_FUNC(__imp__sub_002C85AB);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -49,6 +50,7 @@ std::atomic<bool> g_native_shadow{false};
 std::atomic<bool> g_native_copy{true};  // the 4x3 matrix copies (2026-11-27); ab_target "copy" turns them alone off in B halves
 std::atomic<bool> g_native_m2{true};    // the 3x3 product and the sort comparison (2026-11-27); ab_target "m2"
 std::atomic<bool> g_native_h16{true};   // 0xE3390's integer-register version (2026-11-27); ab_target "h16" runs the earlier one
+std::atomic<bool> g_native_crt{true};   // the C runtime's floor and dynamic_cast (2026-11-27); ab_target "crt"
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -57,6 +59,7 @@ std::atomic<bool> g_native_fast{true};
 std::atomic<bool> g_native_fast_h16{true};
 std::atomic<bool> g_native_fast_copy{true};
 std::atomic<bool> g_native_fast_m2{true};
+std::atomic<bool> g_native_fast_crt{true};
 }  // namespace game
 
 namespace {
@@ -442,16 +445,54 @@ NATIVE_BODY void N233680(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 8;
 }
 
+// 0x2C85AB (2026-11-27): the C runtime's floor (cdecl, the double on the stack, the result pushed on the x87 stack).
+// The original: _ctrlfp (0x2D2164) loads the control word kept at 0x4DC010 (mask 0xFFFF) and returns the old one; a
+// finite x goes to _frnd (0x2D1FFF: frndint, through the stack); the result is compared with x, and if it differs
+// and the old control word leaves the precision exception unmasked, an exception path; else _ctrlfp loads the old
+// control word again and the result is pushed. In place: a finite x whose result is x or whose old control word
+// masks the exception (bit 0x20); infinity, NaN or an unmasked inexact result run the original. Left as the original
+// leaves them: eax (the control word it loaded, sign extended: _ctrlfp's return), ecx (x's high word's top half with
+// the old control word: the second _ctrlfp's argument slot, popped), the pushed x87 slot (the result), the compare's
+// condition bits, the control word, and the ten stack slots below the return address its frame and its calls write.
+// The flags are the caller's, as after any call (the generated code stores them before a tail jump only)
+NATIVE_BODY void N2C85AB(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, xhi = X86_MEM32(sp + 8);
+    if (((xhi >> 16) & 0x7FF0u) == 0x7FF0u) return __imp__sub_002C85AB(ctx, base);  // infinity or NaN: _sptype's path
+    const double x = X86_MEMF64(sp + 4);
+    const uint16_t old_cw = ctx.fcw, cw = uint16_t(X86_MEM32(0x4DC010));
+    ctx.fcw = cw;
+    const double r = x87_round(ctx, x);  // frndint under the loaded control word
+    ctx.fcw = old_cw;
+    if (!(r == x) && !(old_cw & 0x20u)) return __imp__sub_002C85AB(ctx, base);  // inexact, unmasked: _except1's path
+    const uint32_t hi = xhi & 0xFFFF0000u;
+    X86_MEM32(sp - 4) = ctx.ebp;                                       // push ebp
+    X86_MEMF64(sp - 12) = r;                                           // fst qword [ebp-8], over the two pushed ecx
+    X86_MEM32(sp - 16) = ctx.ebx;                                      // push ebx
+    X86_MEM32(sp - 20) = ctx.esi;                                      // push esi
+    X86_MEM32(sp - 24) = hi | old_cw;                                  // the second _ctrlfp's mask slot, rewritten
+    X86_MEM32(sp - 28) = uint32_t(int32_t(int16_t(old_cw)));           // its new control word (ebx)
+    X86_MEM32(sp - 32) = 0x2C864Cu;                                    // its return address
+    X86_MEM32(sp - 36) = sp - 4;                                       // its push ebp
+    X86_MEM32(sp - 40) = hi | cw;                                      // its push ecx (x's high word), then fnstcw
+    const uint32_t t = (ctx.top + 7) & 7;
+    ctx.st[t] = r;
+    ctx.top = t;
+    x87_compare(ctx, r, x);  // fcomp qword [ebp+8]
+    ctx.eax = uint32_t(int32_t(int16_t(cw)));
+    ctx.ecx = hi | old_cw;
+    ctx.esp = sp + 4;
+}
+
 #undef F
 
 // the shadow check: both from the same state, compared, the original's result kept
 struct ShadowStats {
     std::atomic<uint64_t> calls{0}, mismatches{0};
 };
-constexpr int kRoutines = 13;
+constexpr int kRoutines = 14;
 ShadowStats g_stats[kRoutines];
 const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300,
-                                 0x11990, 0x11A80, 0x12190, 0x11680, 0x233680};
+                                 0x11990, 0x11A80, 0x12190, 0x11680, 0x233680, 0x2C85AB};
 
 constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-visible state
 // what the routines write: the object (36 bytes for the matrix, 48 with its translation, 12 for a vector: the snapshot
@@ -540,6 +581,8 @@ void UpdateNative() {
     g_native_copy.store(Opt().test_native && !b_off && !copy_off, std::memory_order_relaxed);
     const bool m2_off = s.ab_seconds && s.ab_target == "m2" && app::AbB();
     g_native_m2.store(Opt().test_native && !b_off && !m2_off, std::memory_order_relaxed);
+    const bool crt_off = s.ab_seconds && s.ab_target == "crt" && app::AbB();
+    g_native_crt.store(Opt().test_native && !b_off && !crt_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
@@ -551,6 +594,7 @@ void UpdateNative() {
     g_native_fast_h16.store(fast && g_native_h16.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_copy.store(in_place && g_native_copy.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_m2.store(in_place && g_native_m2.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_crt.store(in_place && g_native_crt.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -584,6 +628,7 @@ NATIVE_ROUTINE(sub_00011A80);
 NATIVE_ROUTINE(sub_00012190);
 NATIVE_ROUTINE(sub_00011680);
 NATIVE_ROUTINE(sub_00233680);
+NATIVE_ROUTINE(sub_002C85AB);
 
 // the live x87 slots a caller can have under each routine (8 minus its own deepest stack) and the object's bytes
 X86_FUNC(sub_00011630) { Run<N11630>(ctx, base, __imp__sub_00011630, 0, 8, 36); }
@@ -609,6 +654,8 @@ X86_FUNC(sub_00011680) {
 X86_FUNC(sub_00233680) {
     RunCopy<N233680, &game::g_native_m2, &game::g_native_fast_m2>(ctx, base, __imp__sub_00233680, 12, 7, 4);
 }
+// the C runtime's floor (2026-11-27): every x87 slot compared (it pushes one), no object (ecx is not a pointer here)
+X86_FUNC(sub_002C85AB) { RunCopy<N2C85AB, &game::g_native_crt, &game::g_native_fast_crt>(ctx, base, __imp__sub_002C85AB, 13, 8, 0); }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
     ctx.esp -= 4;
