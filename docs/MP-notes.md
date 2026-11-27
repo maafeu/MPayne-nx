@@ -970,3 +970,53 @@ unlisted level, and a docked run, which needs the console in its dock.
   new forwarder while the path stays. Kept plain: three cores, as with title takeover; banjo-nx's four-core NPDM would
   move work to another core, which the user's rules exclude. Installing it is the user's (outside
   `sdmc:/switch/MP-nx`).
+
+## Renamed MPayne-nx (2026-11-26)
+
+- **The user's word** (2026-11-26, 20:00): "rename all our work from MP-nx to MPayne-nx in all the areas we did for
+  MPayne2", and, for later, "when we do [create the GitHub repository], can we make the repo name MPayne-nx". These
+  notes above and `progress-log.md` keep the name each step had (MP-nx); everything current says MPayne-nx.
+- **What MPayne2 did, and what of it applies here** (its commits bd56d71, d2887a0, f52f320, 9755d4b): the source and
+  the game's file names, the local folders, the build folders made again from nothing, the emulator's SD folder, the
+  console's folder moved (with the owner's word), the owner's PC folder, the private installer, the GitHub repository,
+  its page and a release. This port has no GitHub repository (no remote, nothing pushed), no published page or
+  release, and no PC folder of the user's, so those parts do not apply; the repository's name when it is made is
+  MPayne-nx.
+- **The source (commit 0cb3ee9):** `PORT_NAME MPayne-nx` in `exemplos/mp/port.cmake`, which names the NRO
+  (`MPayne-nx.nro`), its folder on the card (`sdmc:/switch/MPayne-nx`, written into the NRO) and the PC exe
+  (`MPayne-nx_pc.exe`); `PORT_AUTHOR`; the settings file `MPayne-nx.toml` (`game_info.cpp`, and the "put the game in
+  the MPayne-nx folder" message); the package's settings files `package/MPayne-nx{,_ab,_play,_stock}.toml` (git mv);
+  the scripts (`make_package.ps1`, `run_ryujinx.ps1`, `run_pc.ps1`, `sweep_ryujinx.ps1`, `make_release_mp.py`); the
+  installer (`game.json` package and nro, `app.js`, the release's file names); `README.md`, `TESTING.md` and every
+  comment: 201 places in 61 files, replaced byte for byte (line endings and encodings kept). Kept: `exemplos/mp`, the
+  notes' file names (`MP-notes.md`), the environment variables (`MP_*`), the save folder inside the port's folder,
+  and the earlier files in `out/` (`mp-nx-base-fixes.patch` and the diffs, made before the rename).
+- **`tools/switch_remote.py` gains `move-root /switch/OLD`** (from MPayne2's): the port's folder renamed under
+  `/switch` to `--root`, refused when the target exists, the state read back, never retried (a rename whose reply was
+  lost must not be sent twice). Still no delete command.
+- **The local folders:** `Max Payne\MP-nx` -> `Max Payne\MPayne-nx` (the first try failed while this session's
+  working directory was inside it: the desktop app watches that folder; with the session in the parent folder the
+  rename went through), `MP-nx-tools-staging` -> `MPayne-nx-tools-staging`, the emulator's SD folder
+  `Ryujinx\MP\sdcard\switch\MP-nx` -> `MPayne-nx` (its `game` link points at `Max Payne\game` by an absolute path, so
+  it still works; the old NRO there kept as `out\old\ryujinx-sd-MP-nx.nro`; there was no settings file on the
+  emulator's card, and there is none now), the build helpers `build\MPayne-nx_emu_profile.toml` / `_emu_test.toml`.
+- **The build folders made again from nothing** (their CMake caches held the old path; the old ones kept in
+  `out\old\build-MP-nx`, not deleted): the LTO NRO `build\mp-dk-lto` in 4.5 min (SHA-256 ae43d45f..., 26,642,338
+  bytes, the GCS step's 8 instructions rewritten by the build); the PC exe `build\mp-pc` in 1.1 min (six jobs:
+  started from PowerShell through `Start-Process cmd.exe`, as a bare `cmd /c` in the agent's PowerShell ran nothing);
+  the plain deko3d NRO `build\mp-dk` in 3.9 min (6cd63a26..., 26,498,978 bytes; the emulator script's default NRO;
+  three `sdmc:/switch/MPayne-nx`, no `MP-nx`). The PGO build folder `mp-dk-pgo` was not made again: PGO was not
+  adopted. The PC folder's test settings and saves copied over from the old one (`MPayne-nx.toml`, `hdd`).
+- **Checked:** the NRO holds no `MP-nx` (13 `MPayne-nx`, `MPayne-nx.toml`, three `sdmc:/switch/MPayne-nx`); the code
+  is the same source but the layout moved with the longer names (2.4 million bytes differ from the 0.1.8 candidate
+  NRO 99629831, the same length). Ryujinx, one run (150 s, the emulator profile: clocks 0): `Path:
+  sdmc:/switch/MPayne-nx`, the game read from `sdmc:/switch/MPayne-nx/game` (sha1 3badc17e...), docked frame cap 60,
+  the menu at 60.0 fps, no errors. The PC: the menu and its music after 60 s, the settings read from the new folder,
+  no errors.
+- **The console is not touched yet.** The card still has `sdmc:/switch/MP-nx` with 0.1.7, the user's settings
+  (`MP-nx.toml`), the game files and the saves. Moving it over (with the user's word): `switch_remote.py --root
+  /switch/MPayne-nx move-root /switch/MP-nx`, then `mv MP-nx.toml MPayne-nx.toml` and the new NRO put as
+  `MPayne-nx.nro` (the old `MP-nx.nro` is left in place: nothing is deleted). **The forwarder must be made again:**
+  Sphaira's forwarder starts `sdmc:/switch/MP-nx/MP-nx.nro` by its path, and its title ID comes from the path, so the
+  new one is a different title, **05F335E311153000** (for `sdmc:/switch/MPayne-nx/MPayne-nx.nro`, by the formula
+  above that gave 051CF0FC0E6CD000). The old forwarder's tile is the user's to remove.
