@@ -1079,6 +1079,16 @@ unlisted level, and a docked run, which needs the console in its dock.
   and the user used hbmenu through the Arkanoid tile (Horizon-OC's 1581 profile) and Sphaira. **The cause is open.**
   Something outside the port sets the CPU back to 1020 within a second of each set: Horizon-OC's sysmodule (a
   temporary override or a governor from its overlay is not kept in `config.ini`) is the first suspect.
+- **Is Horizon-OC running? Yes (22:45).** The user opened Ultrahand (L + D-pad Down + right stick): its only clock
+  entry, sys-clk, says "Fatal error: sys-clk is not running", and there is no Horizon-OC overlay. So nothing on the
+  console shows Horizon-OC's live settings. The user then started MPayne-nx from hbmenu, under the Arkanoid title, and
+  left it suspended; on the user's word it was closed (an X on the Home menu, the dialog did not show, the title
+  empty after it), and the log read after that (`out/console/p/hb_mp_030.log`): **`clock: CPU measured at 1581 MHz
+  before any change`**. Horizon-OC is running and applying the `[010091D01597C000]` profile; the sys-clk overlay is a
+  leftover that cannot reach Horizon-OC's own service. Horizon-OC is the first suspect for the pull-back, and why it
+  let 1785 stand at 16:50 is open. One difference: tonight the Arkanoid title (with its profile) ran before the
+  runs; whether Horizon-OC goes on resetting later titles after a profiled one could be tested by a run straight
+  after a restart.
 - **What it means for the profile:** handheld gives a steady 30 in both levels tried (Docks B-1 even with the
   pull-back). Docked 60 at 1785 is hit directly: until the cause is found, docked play runs at 1020 for most of each
   second, so the heavier scenes would show a steady 30 docked. Not tested docked (the console stayed handheld).
