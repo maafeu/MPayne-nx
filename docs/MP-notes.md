@@ -1017,7 +1017,7 @@ unlisted level, and a docked run, which needs the console in its dock.
   sdmc:/switch/MPayne-nx`, the game read from `sdmc:/switch/MPayne-nx/game` (sha1 3badc17e...), docked frame cap 60,
   the menu at 60.0 fps, no errors. The PC: the menu and its music after 60 s, the settings read from the new folder,
   no errors.
-- **The console's folder moved (the user's word, "Yes, move it", 2026-11-26 ~21:00).** The console was asleep at the
+- **The console's folder moved (the user's word, "Yes, move it", 2026-11-26 ~20:50).** The console was asleep at the
   first try (no answer to ping: nothing touched); once the user woke it, the Max Payne 2 session (idle, finished)
   agreed to keep off the console, and was told when it was done. Before: the Home menu with nothing running (no title,
   the screenshot), the folder listed (`out/console/rename/before_ls.txt`: `game`, `hdd`, `logs`, `shadercache`,
@@ -1043,3 +1043,42 @@ unlisted level, and a docked run, which needs the console in its dock.
   menu at 60.0 fps, `Exit (0)`. The boot as in the six runs before the rename (the first 1,500 frames 5.5 fps, the
   longest 21.7 s against 21.5-22.7). The one 14 s stall at the end is the game suspended behind the Home menu
   before the close.
+
+## The 30/60 profile on the console, handheld (2026-11-26 21:55-22:20)
+
+- **The user's word:** "Put the 30/60 profile on the card and test it". The Max Payne 2 session told before and after
+  (it was idle, its work finished). Records in `out/console/p/` (screenshots, `times.txt`, the three logs).
+- **The card:** the user's settings (0.1.7's, 62e6f787) kept beside as `MPayne-nx_0.1.7.toml`; the package's
+  `MPayne-nx.toml` (aa65e618, read back) put in their place; the developer file on and `input_script.txt` `99999
+  NONE` (auto-sleep off) for the runs. Afterwards the developer file `.off` again and the script `# no presses`
+  again; **the profile stays as the card's settings** (that was the request). The console handheld throughout.
+  Each run: the tile read "Max Payne" on a screenshot before A, the title 05F335E311153000, the main menu at ~97 s,
+  the developer menu to the level (its list read on a screenshot before A), 150 s standing at the level's start, then
+  HOME, X, the dialog read, Close; each log read only after the close.
+- **Run 1, Docks B-1 (`p2_l2b-1`, on the 1785 list), `mp_027`:** at boot `app: handheld: frame cap 30, CPU 0 MHz`;
+  at the level `mp: level p2_l2b-1: the CPU raised for it`, `CPU 1020 -> 1785`, measured at 1785. **Then the clock
+  was pulled back to 1020 within a second, every second**: the keeper (once a second) found clkrst reporting 1020
+  and set 1785 again (it logs the first 8 of these, then goes on silently), and the census every 10 s measured
+  1016-1022 MHz on its own ticks each time (16 `measured ... under the 1785 asked` lines to the end). Frames: 30.0
+  fps in every 10 s window but one (29.9, one 163 ms frame), 0-2 game-thread intervals over 40 ms per 300 (the
+  longest 39-44 ms), no error, `Exit (0)`. At a constant 1020 MHz this spot took 34.7 ms a frame (F3), which cannot
+  hold 30, so part of each second still runs at 1785.
+- **Run 2, Rooftops and Alleys-3 (`p1_l4-3`, not listed: the system's 1020 MHz), `mp_028`:** 30.0 fps in every 10 s
+  window, 3-7 intervals over 40 ms per 300 (the longest 41-46 ms), the census 1017-1019 MHz, no error, `Exit (0)`.
+  With each frame shown for two refreshes, a window of exactly 30.0 fps has no missed refresh (a frame held for
+  three refreshes could not be made up); the 40-46 ms figures are the game thread's own timing around the queue.
+- **Run 3, a diagnostic, Docks B-1 again with `fps_cap_handheld = 0`** (so handheld used `fps_cap` 60 with the
+  adaptive cap, the conditions of 16:50's F6), `mp_029`: the adaptive cap took it to 30 (frames over 16 ms); **the
+  same pull-back** (16 `under the 1785` lines, the census 1017-1022 MHz). So the 30 cap is not the cause.
+- **At 16:50 the same request held** (F6: 0.1.7, the old forwarder 051CF0FC0E6CD000, also a title without a
+  Horizon-OC section; one reset 0.4 s after the raise, then the census at 1781-1788 MHz to the end). Unchanged since:
+  Horizon-OC's `config.ini` (read again: only the `[010091D01597C000]` section, which is Max Payne 2's profile under
+  the Arkanoid title it starts from, so the Max Payne 2 session pointed out; never to be changed from here), the
+  battery icon (full, not charging, on both screenshots). Changed since: the forwarder (a new title), the NRO (0.1.8:
+  nothing in the host sets a clock outside `clocks.cpp`, which logs every set it makes), the console slept and woke,
+  and the user used hbmenu through the Arkanoid tile (Horizon-OC's 1581 profile) and Sphaira. **The cause is open.**
+  Something outside the port sets the CPU back to 1020 within a second of each set: Horizon-OC's sysmodule (a
+  temporary override or a governor from its overlay is not kept in `config.ini`) is the first suspect.
+- **What it means for the profile:** handheld gives a steady 30 in both levels tried (Docks B-1 even with the
+  pull-back). Docked 60 at 1785 is hit directly: until the cause is found, docked play runs at 1020 for most of each
+  second, so the heavier scenes would show a steady 30 docked. Not tested docked (the console stayed handheld).
