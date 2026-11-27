@@ -1017,10 +1017,18 @@ unlisted level, and a docked run, which needs the console in its dock.
   sdmc:/switch/MPayne-nx`, the game read from `sdmc:/switch/MPayne-nx/game` (sha1 3badc17e...), docked frame cap 60,
   the menu at 60.0 fps, no errors. The PC: the menu and its music after 60 s, the settings read from the new folder,
   no errors.
-- **The console is not touched yet.** The card still has `sdmc:/switch/MP-nx` with 0.1.7, the user's settings
-  (`MP-nx.toml`), the game files and the saves. Moving it over (with the user's word): `switch_remote.py --root
-  /switch/MPayne-nx move-root /switch/MP-nx`, then `mv MP-nx.toml MPayne-nx.toml` and the new NRO put as
-  `MPayne-nx.nro` (the old `MP-nx.nro` is left in place: nothing is deleted). **The forwarder must be made again:**
+- **The console's folder moved (the user's word, "Yes, move it", 2026-11-26 ~21:00).** The console was asleep at the
+  first try (no answer to ping: nothing touched); once the user woke it, the Max Payne 2 session (idle, finished)
+  agreed to keep off the console, and was told when it was done. Before: the Home menu with nothing running (no title,
+  the screenshot), the folder listed (`out/console/rename/before_ls.txt`: `game`, `hdd`, `logs`, `shadercache`,
+  `MP-nx.nro`, `MP-nx.toml` 1,135 bytes, SHA-256 62e6f787 (0.1.7's shipped settings), `input_script.txt`) and the
+  settings kept on the PC. Then, through `switch_remote.py` with `SWITCH_SD_ROOT=/switch/MPayne-nx`: `move-root
+  /switch/MP-nx` (read back: done), `mv MP-nx.toml MPayne-nx.toml`, `put` of the 0.1.8 candidate's `MPayne-nx.nro`
+  (read back: ae43d45f, the package's), `mv MP-nx.nro MP-nx.nro.old` (hbmenu lists only `.nro` files: kept, out of
+  the way, not deleted). The settings read back after the move: 62e6f787, unchanged. So the card now has 0.1.8's NRO
+  with the user's 0.1.7 settings: they name none of the per-mode keys, so the NRO runs as 0.1.7 did (one cap, no clock
+  asked); the 30/60 profile is `MPayne-nx.toml` from the package, for its console test. **The forwarder must be made
+  again:**
   Sphaira's forwarder starts `sdmc:/switch/MP-nx/MP-nx.nro` by its path, and its title ID comes from the path, so the
   new one is a different title, **05F335E311153000** (for `sdmc:/switch/MPayne-nx/MPayne-nx.nro`, by the formula
   above that gave 051CF0FC0E6CD000). The old forwarder's tile is the user's to remove.
