@@ -1089,6 +1089,17 @@ unlisted level, and a docked run, which needs the console in its dock.
   let 1785 stand at 16:50 is open. One difference: tonight the Arkanoid title (with its profile) ran before the
   runs; whether Horizon-OC goes on resetting later titles after a profiled one could be tested by a run straight
   after a restart.
+- **Run 4, Docks B-1 straight after a restart** (the user restarted the console; no hbmenu or Arkanoid before it),
+  `mp_031`: **the same pull-back**, the first reset 0.5 s after the raise, 15 `under the 1785` lines, the census
+  1017-1021 MHz; 30.0 fps, no error, `Exit (0)`. So it is not state left by the Arkanoid session. The port is not
+  the cause either: one `app: handheld` line at boot and no mode change after it (nothing in the host sets a clock
+  but `clocks.cpp`, which logs every set). On the way the main menu was still loading at 97 s (the first boot after a
+  restart is slower), so the scripted presses landed one menu early and ticked the developer menu's "Display FPS":
+  seen on the screenshot, unticked again before going on (the sliders untouched, as the screenshots show).
+- **Not looked at:** a listing of `/config/horizon-oc` (to see whether Horizon-OC keeps a log or other profile files
+  beside `config.ini`) was refused by this session's permission check; the command added for it was taken out again.
+  Remaining differences from 16:50: the forwarder's title (05F335E311153000 against 051CF0FC0E6CD000) and the NRO
+  (0.1.8 against 0.1.7).
 - **What it means for the profile:** handheld gives a steady 30 in both levels tried (Docks B-1 even with the
   pull-back). Docked 60 at 1785 is hit directly: until the cause is found, docked play runs at 1020 for most of each
   second, so the heavier scenes would show a steady 30 docked. Not tested docked (the console stayed handheld).
