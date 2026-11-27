@@ -1265,3 +1265,23 @@ unlisted level, and a docked run, which needs the console in its dock.
 - **The PC as a proxy that morning:** its GPU sat in its lowest power state (display asleep), so the PC ran the
   levels at 4-15 fps with the host waiting on the GPU; the game's own time a frame was normal (2.3 ms). Correctness
   only, as always.
+- **Register + small displacement addresses as 64-bit offsets** (commit 9e136d3). About 780 k of the game code's 4.1
+  million host instructions were 32-bit adds and subtracts with an immediate, most of them an address's displacement:
+  `(uint32_t)(reg + disp)` wraps at 4 GB, so GCC adds in 32 bits and loads with `[base, w, uxtw]`. A memory operand
+  that is one 32-bit register plus a displacement within 64 KB (no index, no `fs`) is now a 64-bit offset from base
+  (`(uint64_t)ctx.esi + 0x1C`), read through the generated code's own `X86_GMEM*` / `X86_GPTR` (a 32-bit address
+  still zero extended as before, by `x86_goff`; host code keeps `X86_MEM*`); `lea` stays 32-bit. It differs from the
+  32-bit sum only where that would wrap past 0 or 4 GB, which no pointer the game can use plus such an offset does.
+  `RECOMP_ADDR64=0` turns it off. In the LTO ELF (**D**, cebc713a..., 26,261,410 bytes): 226 k fewer 32-bit adds, 191 k
+  more 64-bit ones (`add x, base, w, uxtw`, shared by about four accesses each), 45 k fewer single loads and stores
+  (immediate offsets pair into `ldp` / `stp`); 0.6 % fewer instructions in all. On the A57 an add with an extend may
+  take the single multi-cycle pipe, so whether D gains is the console's to say. PC (Docks B-1, B-2, `p2_l1-2`) and
+  Ryujinx (Docks B-1) clean.
+- **The inliner's limit, tried and dropped**: `PORT_LTO_EXTRA` (new, empty by default; `host-switch/CMakeLists.txt`)
+  passes options to the generated code's compile and the link-time compile. On the link alone
+  `--param=max-inline-insns-auto=30` changed nothing (GCC records the inliner's limits per function at compile time);
+  on both (**E**): 6 % more instructions in the game's code for 1,280 fewer calls of 138,767 (0.9 %). Not worth the
+  code size; not taken to the console. The build folder set back to empty after.
+- **Candidates for the console** (`out/console/cg1`): A 0.1.10 (85434f54), B fused compares (1661e9bb), C B + the
+  barrier (b602b1bb), D C + 64-bit addresses (cebc713a); each one Ryujinx run in Docks B-1, clean. Two NROs, so ABBA
+  order with the do-nothing control's halves in each run.

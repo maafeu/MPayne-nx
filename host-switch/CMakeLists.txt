@@ -193,6 +193,14 @@ if(PORT_LTO)
     # (the console: the same calls, the same frame time); the linker's resolution still keeps a replaced body out
     set_property(SOURCE ${GEN_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS X86_LTO_INLINE)
     target_link_options(${PORT_NAME} PRIVATE -flto=${PORT_LTO_JOBS} -O2)
+    # MPayne-nx (2026-11-27): more options for the generated code's compile and the link-time compile, for trials (for
+    # example the inliner's limits, which GCC records per function at compile time); empty by default
+    set(PORT_LTO_EXTRA "" CACHE STRING "more options for the generated code and the link-time compile (a ;-list)")
+    if(PORT_LTO_EXTRA)
+        set_property(SOURCE ${GEN_SOURCES} APPEND PROPERTY COMPILE_OPTIONS ${PORT_LTO_EXTRA})
+        target_link_options(${PORT_NAME} PRIVATE ${PORT_LTO_EXTRA})
+        message(STATUS "LTO: more options ${PORT_LTO_EXTRA}")
+    endif()
     message(STATUS "LTO: on, ${PORT_LTO_JOBS} jobs")
 endif()
 if(PORT_XBE_PATCH)
