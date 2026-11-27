@@ -49,6 +49,14 @@ std::atomic<bool> g_native_shadow{false};
 std::atomic<bool> g_native_copy{true};  // the 4x3 matrix copies (2026-11-27); ab_target "copy" turns them alone off in B halves
 std::atomic<bool> g_native_m2{true};    // the 3x3 product and the sort comparison (2026-11-27); ab_target "m2"
 std::atomic<bool> g_native_h16{true};   // 0xE3390's integer-register version (2026-11-27); ab_target "h16" runs the earlier one
+// MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
+// group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
+// otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
+// same natives run through an out-of-line call there, as before
+std::atomic<bool> g_native_fast{true};
+std::atomic<bool> g_native_fast_h16{true};
+std::atomic<bool> g_native_fast_copy{true};
+std::atomic<bool> g_native_fast_m2{true};
 }  // namespace game
 
 namespace {
@@ -61,8 +69,12 @@ inline double R(bool dbl, double v) { return dbl ? v : double(float(v)); }
 // a float in guest memory as the x87 loads it
 #define F(a) double(X86_MEMF32(a))
 
+// a native body: always inlined where it runs in place (the routines at the end of this file), so its caller keeps
+// the guest registers it holds and reads what the native leaves straight from host registers
+#define NATIVE_BODY [[gnu::always_inline]] inline
+
 // 0x11630: a 3x3 matrix copied, *this = *src (thiscall, src on the stack, ret 4); returns this
-void N11630(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N11630(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
     X86_MEM32(sp - 4) = ctx.ecx;  // push ecx, ebx, esi, edi: the slots stay below the stack as the original leaves them
     X86_MEM32(sp - 8) = ctx.ebx;
@@ -89,7 +101,7 @@ void N11630(X86Context& ctx, uint8_t* base) {
 }
 
 // 0x11770: v = v * M, M 3x3 by rows (thiscall, M on the stack, ret 4); returns this
-void N11770(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N11770(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, v = ctx.ecx, m = X86_MEM32(sp + 4);
     X86_MEM32(sp - 4) = v;
     const bool dbl = (ctx.fcw & 0x300) != 0;
@@ -106,7 +118,7 @@ void N11770(X86Context& ctx, uint8_t* base) {
 }
 
 // 0x117E0: v = v * M + t, M 4x3 by rows, the translation its fourth row (thiscall, M on the stack, ret 4)
-void N117E0(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N117E0(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, v = ctx.ecx, m = X86_MEM32(sp + 4);
     X86_MEM32(sp - 4) = v;
     const bool dbl = (ctx.fcw & 0x300) != 0;
@@ -124,7 +136,7 @@ void N117E0(X86Context& ctx, uint8_t* base) {
 }
 
 // 0x11860: v *= s (thiscall, the float s on the stack, ret 4); returns this, edx points at s
-void N11860(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N11860(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, v = ctx.ecx;
     X86_MEM32(sp - 4) = v;
     const bool dbl = (ctx.fcw & 0x300) != 0;
@@ -139,7 +151,7 @@ void N11860(X86Context& ctx, uint8_t* base) {
 }
 
 // 0x11891: the body of v += w after 0x11890's push of ecx (w on the stack above the return address, ret 4)
-void N11891(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N11891(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, v = ctx.ecx;
     X86_MEM32(sp) = v;  // mov [esp], ecx (the slot 0x11890 pushed)
     const uint32_t w = X86_MEM32(sp + 8);
@@ -155,7 +167,7 @@ void N11891(X86Context& ctx, uint8_t* base) {
 }
 
 // 0x118C0: v -= w (thiscall, w on the stack, ret 4); returns this
-void N118C0(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N118C0(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, v = ctx.ecx, w = X86_MEM32(sp + 4);
     X86_MEM32(sp - 4) = v;
     const bool dbl = (ctx.fcw & 0x300) != 0;
@@ -170,7 +182,7 @@ void N118C0(X86Context& ctx, uint8_t* base) {
 
 // 0xE3390: a 16-bit float at [ecx] pushed on the x87 stack as a float (thiscall, no arguments, ret). Zero keeps its
 // sign, a denormal is normalised, exponent 31 becomes 255 (infinity / NaN). The pushed slot of the stack keeps the bits
-void NE3390(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void NE3390(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp;
     const uint32_t h = X86_MEM16(ctx.ecx);
     const uint32_t sign = (h & 0x8000u) << 16;
@@ -229,7 +241,7 @@ inline double FloatBitsToDouble(uint32_t bits) {
     return r;
 }
 
-void NE3390i(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void NE3390i(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp;
     const uint32_t h = X86_MEM16(ctx.ecx);
     const uint32_t sign = (h & 0x8000u) << 16;
@@ -264,14 +276,14 @@ void NE3390i(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 4;
 }
 
-void NE3390sel(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void NE3390sel(X86Context& ctx, uint8_t* base) {
     if (game::g_native_h16.load(std::memory_order_relaxed)) NE3390i(ctx, base);
     else NE3390(ctx, base);
 }
 
 // 0xE3300: the float (its bits, on the stack) stored at [ecx] as a 16-bit float (thiscall, ret 4); returns ecx in eax.
 // The mantissa rounded by adding 0x1000 before the shift; exponents over 15 add 0x7C00, under -14 shift a denormal
-void NE3300(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void NE3300(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, out = ctx.ecx, f = X86_MEM32(sp + 4);
     X86_MEM32(sp - 4) = ctx.esi;  // push esi
     const int32_t e = int32_t((f >> 23) & 0xFFu) - 0x7F;
@@ -316,7 +328,7 @@ inline bool Clear(uint32_t dst, uint32_t src, uint32_t n, uint32_t lo, uint32_t 
 
 // 0x11990: *this = *src for the 4x3 matrix (thiscall, src on the stack, ret 4); returns this. It calls 0x11630 for
 // the 3x3, then copies the translation, the rows, the translation again, the rows again
-void N11990(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N11990(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
     if (!Clear(dst, src, 48, sp - 44, sp)) return __imp__sub_00011990(ctx, base);
     const uint32_t ebx = ctx.ebx, ebp = ctx.ebp, esi = ctx.esi, edi = ctx.edi;
@@ -342,7 +354,7 @@ void N11990(X86Context& ctx, uint8_t* base) {
 
 // 0x11A80: the 3x3 matrix constructed from src (thiscall, src on the stack, ret 4); returns this. xor ecx, ecx, the
 // nine words zeroed twice (0x11A85), then 0x11630 copies src over them
-void N11A80(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N11A80(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
     if (!Clear(dst, src, 36, sp - 28, sp)) return __imp__sub_00011A80(ctx, base);
     std::memcpy(base + dst, base + src, 36);
@@ -362,7 +374,7 @@ void N11A80(X86Context& ctx, uint8_t* base) {
 
 // 0x12190: the 4x3 matrix copy-constructed from src (thiscall, src on the stack, ret 4); returns this. 0x11A80 for the
 // 3x3, the translation and the rows copied, the translation again, then all twelve words once more (rep movsd)
-void N12190(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N12190(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
     if (ctx.df || !Clear(dst, src, 48, sp - 52, sp)) return __imp__sub_00012190(ctx, base);
     const uint32_t ebx = ctx.ebx, ebp = ctx.ebp, esi = ctx.esi, edi = ctx.edi;
@@ -391,7 +403,7 @@ void N12190(X86Context& ctx, uint8_t* base) {
 // of this becomes a0 * m's row 0 + a1 * m's row 1 + a2 * m's row 2: the first two rows' products summed column by
 // column, then the third's added, each operation rounded as the precision control says, stored as floats. m is read
 // row by row after the earlier rows were stored, as the original reads it (it may be this)
-void N11680(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N11680(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, t = ctx.ecx, m = X86_MEM32(sp + 4);
     X86_MEM32(sp - 4) = ctx.ebp;  // push ebp; push ecx (stored there again through [ebp-4]); push ebx
     X86_MEM32(sp - 8) = t;
@@ -417,7 +429,7 @@ void N11680(X86Context& ctx, uint8_t* base) {
 // then, equal or unordered, by the dword at +0 (unsigned, the other's below this one's). fld / fcomp twice: al 1 when
 // this one's float is below (ah the status word's high byte), al 0 when above (likewise), else eax 0 or 1. The pushed
 // x87 slot keeps the float, as the original leaves it
-void N233680(X86Context& ctx, uint8_t* base) {
+NATIVE_BODY void N233680(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, a = ctx.ecx, b = X86_MEM32(sp + 4);
     const double x = F(a + 0x34), y = F(b + 0x34);
     ctx.st[(ctx.top + 7) & 7] = x;
@@ -479,19 +491,34 @@ void Shadow(X86Context& ctx, uint8_t* base, Impl native, Impl orig, int idx, int
     }
 }
 
+// the earlier dispatch, out of line: the original when the natives are off, the shadow check, else the native
 template <void (*N)(X86Context&, uint8_t*)>
-inline void Run(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
+[[gnu::noinline]] void RunSlow(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
     if (!game::g_native.load(std::memory_order_relaxed)) return orig(ctx, base);
     if (game::g_native_shadow.load(std::memory_order_relaxed)) return Shadow(ctx, base, N, orig, idx, live, bytes);
     N(ctx, base);
 }
 
 // the same, with a switch of its own for the in-run A/B (g_native_copy, g_native_m2)
-template <void (*N)(X86Context&, uint8_t*), std::atomic<bool>* On = &game::g_native_copy>
-inline void RunCopy(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
+template <void (*N)(X86Context&, uint8_t*), std::atomic<bool>* On>
+[[gnu::noinline]] void RunCopySlow(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
     if (!On->load(std::memory_order_relaxed)) return orig(ctx, base);
     if (game::g_native_shadow.load(std::memory_order_relaxed)) return Shadow(ctx, base, N, orig, idx, live, bytes);
     N(ctx, base);
+}
+
+// the native in place when its group's flag is set (no other test on the way), else the dispatch above
+template <void (*N)(X86Context&, uint8_t*)>
+[[gnu::always_inline]] inline void Run(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
+    if (__builtin_expect(game::g_native_fast.load(std::memory_order_relaxed), 1)) return N(ctx, base);
+    RunSlow<N>(ctx, base, orig, idx, live, bytes);
+}
+
+template <void (*N)(X86Context&, uint8_t*), std::atomic<bool>* On = &game::g_native_copy,
+          std::atomic<bool>* Fast = &game::g_native_fast_copy>
+[[gnu::always_inline]] inline void RunCopy(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
+    if (__builtin_expect(Fast->load(std::memory_order_relaxed), 1)) return N(ctx, base);
+    RunCopySlow<N, On>(ctx, base, orig, idx, live, bytes);
 }
 
 }  // namespace
@@ -516,6 +543,14 @@ void UpdateNative() {
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
+    // the natives in place unless the earlier dispatch has something to decide (natives off, the shadow check, an A/B
+    // half), or ab_target "inline" asks for the out-of-line call in B halves
+    const bool in_place = !shadow && !(s.ab_seconds && s.ab_target == "inline" && app::AbB());
+    const bool fast = in_place && g_native.load(std::memory_order_relaxed);
+    g_native_fast.store(fast, std::memory_order_relaxed);
+    g_native_fast_h16.store(fast && g_native_h16.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_copy.store(in_place && g_native_copy.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_m2.store(in_place && g_native_m2.load(std::memory_order_relaxed), std::memory_order_relaxed);
     if (!shadow) return;
     static uint32_t frames = 0;
     if (++frames % 600) return;
@@ -529,6 +564,24 @@ void UpdateNative() {
 }
 }  // namespace game
 
+// The routines below inline into the generated code that calls them (link-time optimisation: the prevailing definition
+// is this one, and always_inline makes the inliner take it at every call site, a few hundred each). The native's work
+// is the same; the call, the dispatch's tests and the caller's stores and reloads of the guest registers around it go.
+#define NATIVE_ROUTINE(name) extern "C" [[gnu::always_inline]] void name(X86Context& __restrict ctx, uint8_t* base)
+NATIVE_ROUTINE(sub_00011630);
+NATIVE_ROUTINE(sub_00011770);
+NATIVE_ROUTINE(sub_000117E0);
+NATIVE_ROUTINE(sub_00011860);
+NATIVE_ROUTINE(sub_00011891);
+NATIVE_ROUTINE(sub_000118C0);
+NATIVE_ROUTINE(sub_000E3390);
+NATIVE_ROUTINE(sub_000E3300);
+NATIVE_ROUTINE(sub_00011990);
+NATIVE_ROUTINE(sub_00011A80);
+NATIVE_ROUTINE(sub_00012190);
+NATIVE_ROUTINE(sub_00011680);
+NATIVE_ROUTINE(sub_00233680);
+
 // the live x87 slots a caller can have under each routine (8 minus its own deepest stack) and the object's bytes
 X86_FUNC(sub_00011630) { Run<N11630>(ctx, base, __imp__sub_00011630, 0, 8, 36); }
 X86_FUNC(sub_00011770) { Run<N11770>(ctx, base, __imp__sub_00011770, 1, 2, 12); }
@@ -537,15 +590,22 @@ X86_FUNC(sub_00011860) { Run<N11860>(ctx, base, __imp__sub_00011860, 3, 5, 12); 
 X86_FUNC(sub_00011891) { Run<N11891>(ctx, base, __imp__sub_00011891, 4, 5, 12); }
 X86_FUNC(sub_000118C0) { Run<N118C0>(ctx, base, __imp__sub_000118C0, 5, 5, 12); }
 // the 16-bit float conversions (2026-11-25, the next two down the console profile: 2.8 % and 1.4 % of the thread)
-X86_FUNC(sub_000E3390) { Run<NE3390sel>(ctx, base, __imp__sub_000E3390, 6, 8, 2); }
+X86_FUNC(sub_000E3390) {
+    if (__builtin_expect(game::g_native_fast_h16.load(std::memory_order_relaxed), 1)) return NE3390i(ctx, base);
+    RunSlow<NE3390sel>(ctx, base, __imp__sub_000E3390, 6, 8, 2);
+}
 X86_FUNC(sub_000E3300) { Run<NE3300>(ctx, base, __imp__sub_000E3300, 7, 8, 2); }
 // the 4x3 matrix copy and the constructors (2026-11-27): no x87, the matrix's bytes
 X86_FUNC(sub_00011990) { RunCopy<N11990>(ctx, base, __imp__sub_00011990, 8, 8, 48); }
 X86_FUNC(sub_00011A80) { RunCopy<N11A80>(ctx, base, __imp__sub_00011A80, 9, 8, 36); }
 X86_FUNC(sub_00012190) { RunCopy<N12190>(ctx, base, __imp__sub_00012190, 10, 8, 48); }
 // the 3x3 product (six x87 slots of its own: two of the caller's live) and the sort comparison (one of its own)
-X86_FUNC(sub_00011680) { RunCopy<N11680, &game::g_native_m2>(ctx, base, __imp__sub_00011680, 11, 2, 36); }
-X86_FUNC(sub_00233680) { RunCopy<N233680, &game::g_native_m2>(ctx, base, __imp__sub_00233680, 12, 7, 4); }
+X86_FUNC(sub_00011680) {
+    RunCopy<N11680, &game::g_native_m2, &game::g_native_fast_m2>(ctx, base, __imp__sub_00011680, 11, 2, 36);
+}
+X86_FUNC(sub_00233680) {
+    RunCopy<N233680, &game::g_native_m2, &game::g_native_fast_m2>(ctx, base, __imp__sub_00233680, 12, 7, 4);
+}
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
     ctx.esp -= 4;
