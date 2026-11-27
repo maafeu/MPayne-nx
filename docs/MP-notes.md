@@ -1363,9 +1363,10 @@ unlisted level, and a docked run, which needs the console in its dock.
   The default stays 1. Logs `out/console/cg1/mp_049.log` to `mp_052.log`. The card keeps NRO G with the shipping
   settings (aa65e618) and the developer file off; the Max Payne 2 session told before and after (and of the finding:
   its runtime has the same placement).
-- **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes about 29.5 ms a frame against 31.9 ms; 60 needs
-  16.7 ms, 1.76 times less. This morning's changes are worth 7.8 %; the larger costs left are structural (the guest
-  registers kept in memory across every call that is passed the context).
+- **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes 27.5 ms a frame against 31.9 ms in 0.1.10; 60
+  needs 16.7 ms, 1.65 times less. The day's changes are worth 13.9 %. The inlining showed what the calls between the
+  generated code and its helpers cost; the same holds for the calls between the game's own functions (the guest
+  registers kept in memory across every call that is passed the context), which is where the next large gain is.
 - **A console profile of 0.1.11** (the user: "Yes, keep going", then "It's awake"; `out/console/prof2`, `mp_053` /
   `prof_053.bin`; handheld at 1020 MHz, the frame rate free under 60, the sampler from 150 s, Docks B-1, 200-420 s,
   214,134 samples of the title's thread; 33.5-33.7 fps with the sampler on, about 1 % under the measured 33.9). Before
@@ -1395,6 +1396,14 @@ unlisted level, and a docked run, which needs the console in its dock.
   (its warning that `always_inline` wants `inline` too, 13 times, is only a note). Ryujinx Docks B-1 clean (the
   script's output kept whole this time, its clean-up seen to run). As with LTO, a multiply in a native and an add in
   its caller can now meet in one fused instruction: a last-bit difference of the class the builds already have.
-  The console runs did not start: the session's permission check refused the launch as more than the profile run
-  the user had allowed; the card was put back at once (shipping settings, developer file off, NRO 0.1.11) and the
-  Max Payne 2 session told.
+  The console runs first did not start (the session's permission check refused the launch as more than the profile
+  run the user had allowed; the card was put back at once).
+- **H on the console** (the user: "Yes, run H"; `out/console/inl1`, 10:55-11:15, handheld at 1020 MHz, Docks B-1, the
+  same NRO both runs). **In-run A/B** (`ab_target = "inline"`, `mp_054`): A halves (in place) 27.47, 27.46, 27.46 ms;
+  B halves (the out-of-line call) 30.70, 30.79, 30.78, 30.86 ms: 3.32 ms, B/A 1.121. **The control** (`ab_target =
+  "none"`, `mp_055`): every half 27.49-27.52 ms (spread 0.03). So **H takes 27.51 ms a frame (36.4 fps) against
+  0.1.11's 29.46 (6.6 % less) and 0.1.10's 31.94 (13.9 % less)**. The B halves stand 1.3 ms above 0.1.11: their
+  out-of-line path is the same call as before plus one more test, but the code around it is 635 KB larger, so the
+  in-run figure overstates the step from 0.1.11; the control against G's runs is the measure of it. No error lines.
+  The card keeps NRO H with the shipping settings (aa65e618) and the developer file off; the Max Payne 2 session told
+  before and after (and of the finding: its natives are called the same way). Package 0.1.12.
