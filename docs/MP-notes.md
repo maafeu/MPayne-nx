@@ -1297,3 +1297,55 @@ unlisted level, and a docked run, which needs the console in its dock.
   12.9 million calls, 0 differences (the other natives 0 too). `ab_target = "h16"` runs the earlier `NE3390` in B
   halves. The LTO NRO with it (**F**, D + this, d544413e..., 26,261,410 bytes): one register move left before the
   store; Ryujinx Docks B-1 clean.
+- **The console, series cg1** (2026-11-27 07:00-08:35; the user woke the console: "It's awake", and allowed the runs:
+  "Allowed, go on"). The console was in **handheld at the system's clock (1020 MHz)**, not docked at 1785 as in the
+  earlier series: the stock-clock case the target is about. Settings `out/console/ab1/none.toml` (in-run A/B with the
+  do-nothing control, 30 s halves, the frame rate free under 60, no level clock); Docks B-1 through `[developer]`,
+  held 270 s with no input; the title's thread 98 % busy, so a frame's time is the CPU's own. Each run's in-level
+  halves (the load's half and the next dropped, the HOME press's half dropped; `cg_halves.py` in the session's
+  scratchpad), mean frame time:
+
+  | Run | NRO | ms a frame | spread of its halves |
+  | --- | --- | --- | --- |
+  | A1 | A 0.1.10 | 31.733 | 0.07 |
+  | B1 | B fused compares | 31.549 | 0.12 |
+  | C1 | C + barrier | 30.708 | 0.07 |
+  | F1 | F + addresses + 0xE3390 | 30.106 | 0.08 |
+  | F2 | F | 30.293 | 0.17 |
+  | C2 | C | 29.857 | 0.14 |
+  | B2 | B | 31.459 | 0.07 |
+  | A2 | A | 32.150 | 0.07 |
+
+  Inside a run the halves agree within 0.07-0.17 ms; **between runs of the same NRO they differ by 0.3-2.8 %** (C1
+  and C2 by 0.85 ms), more than any one step but the barrier. Each NRO's two runs averaged (the ABBA order cancels a
+  steady drift): **A 31.94 ms (31.3 fps), B 31.50 (-1.4 %), C 30.28 (-5.2 %, the barrier -3.9 % of it), F 30.20
+  (-5.45 %, 33.1 fps)**. The step from C to F (64-bit addresses and the 0xE3390 native together) is 0.3 %, inside the
+  run-to-run spread: not shown to gain, not shown to lose. **In-run A/B of 0xE3390** (run Fh, F with `ab_target =
+  "h16"`, `out/console/cg1/h16.toml`): A halves (NE3390i) 30.247 ms, B halves (the earlier NE3390) 30.283 ms, 0.12 %,
+  about the halves' own spread: the 6.1 % the profile gave the routine was mostly the load and stores it must make.
+  Logs `out/console/cg1/mp_040.log` to `mp_048.log` (mp_039 is a launch closed at the menu).
+- **The session's procedure, as it ran.** The first launch missed the menu (polling from 80 s, the attract film
+  already playing) and the second's matcher took the **Loading** screen for the menu (its wide area held the title,
+  which both show: 4.8 against the threshold 6), so B1's first presses were lost and its navigation was finished by
+  hand from the screenshot. Fixed for the rest: `menu_match.py` scores only the menu list (the real menu is 0.0 against
+  one of its two looks, the Loading screen 13, the film 19 or more), the match is confirmed on a second screenshot,
+  and each screen on the way (`[developer]`, the parts, the levels) is scored against A1's before the next press and
+  the script stops on a miss. The level's line was read on its screenshot before every A, the tile's name before
+  every launch, the title ID after it. The card: the settings backed up (`card_toml_before.toml`, aa65e618) and put
+  back, the developer file back to `.off`, 0.1.10 back as the NRO; the Max Payne 2 session told before and after.
+- **The spread between runs, and the guest space's placement** (commit below; not yet measured on the console). The 4
+  GB guest space sat wherever `virtmemFindAslr` put it (any 4 KB boundary: 0x...5C3000, 0x...239000, ... in cg1) and
+  its backing heap blocks at 4 KB boundaries. The kernel maps a range with 2 MB (or 64 KB) entries only where the
+  virtual address, the physical one and the length all allow it, so the game's memory was almost certainly mapped
+  4 KB at a time, and the A57's translation cache (about 4 MB of reach at 4 KB) misses on its scattered reads, by an
+  amount that may change with the launch's address. **`guest_align`** (new setting, boot only, read but never written
+  back, default 1; `kernel/memory.cpp`): the space at a 2 MB boundary (found with 2 MB to spare and rounded up), each
+  backing block 2 MB-aligned when it is 2 MB or more at a 2 MB guest address (the two 64 MB blocks, the 8 MB ones),
+  64 KB-aligned otherwise; the 4 KB placement if an aligned block cannot be had. `guest_align = 0` is the earlier
+  placement, so one NRO measures both ways. Only where the memory sits changes. The LTO NRO (**G**, F + this,
+  `out/console/cg1/G_align.nro`, 3a9ef4ae..., 26,265,506 bytes); Ryujinx Docks B-1 clean, the log showing the space
+  at 0xB53400000 and every block on a 2 MB boundary. Its console runs (off, on, on, off: `goff.toml`, `gon.toml`) did
+  not start: the session's permission check refused the launch, as an addition to the series the user had allowed.
+- **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes about 30.2 ms a frame against 31.9 ms; 60 needs
+  16.7 ms, 1.8 times less. The code changes so far are worth 5 %; the larger costs left are structural (the guest
+  registers kept in memory across every call that is passed the context).

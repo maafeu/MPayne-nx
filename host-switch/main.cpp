@@ -174,6 +174,7 @@ void Load() {
     s.guest_quantum_ms = t["guest_quantum_ms"].value_or(s.guest_quantum_ms);
     s.ab_seconds = t["ab_seconds"].value_or(s.ab_seconds);  // MPayne-nx: test aids, never written back
     s.ab_target = t["ab_target"].value_or(s.ab_target);
+    s.guest_align = t["guest_align"].value_or(s.guest_align);  // MPayne-nx: boot only, never written back
     s.audio_meter = t["audio_meter"].value_or(s.audio_meter);
     for (const Option& o : kGame.options) {
         if (o.flag) *o.flag = t[o.key].value_or(*o.flag);

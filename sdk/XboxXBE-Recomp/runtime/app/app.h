@@ -54,6 +54,11 @@ struct Settings {
     std::string ab_target = "none";
     // MPayne-nx, a test aid read but never written back: 1 logs the sound output's level every 10 s (the Switch host)
     uint32_t audio_meter = 0;
+    // MPayne-nx, the Switch, read but never written back, used at boot only (2026-11-27): 1 places the 4 GB guest space
+    // at a 2 MB boundary and its backing heap blocks at 2 MB (64 KB for the 1 MB granules), so the kernel can map the
+    // guest's memory with large blocks instead of 4 KB pages (kernel/memory.cpp); 0 is the earlier placement (any 4 KB
+    // boundary). Only where the memory sits changes, never what the game computes
+    uint32_t guest_align = 1;
 };
 
 // MPayne-nx: true in the B half of an in-run A/B (ab_seconds), for the code of the setting ab_target names
