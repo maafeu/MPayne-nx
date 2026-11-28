@@ -59,6 +59,7 @@ std::atomic<bool> g_native_shadow{false};
 std::atomic<bool> g_native_copy{true};  // the 4x3 matrix copies (2026-11-27); ab_target "copy" turns them alone off in B halves
 std::atomic<bool> g_native_m2{true};    // the 3x3 product and the sort comparison (2026-11-27); ab_target "m2"
 std::atomic<bool> g_native_h16{true};   // 0xE3390's integer-register version (2026-11-27); ab_target "h16" runs the earlier one
+std::atomic<bool> g_native_hcvt{true};  // 0xE3390 by the CPU's half-precision conversion (2026-11-27); ab_target "hcvt" runs NE3390i
 std::atomic<bool> g_native_crt{true};   // the C runtime's floor (2026-11-27); ab_target "crt"
 std::atomic<bool> g_native_rt{true};    // type_info::name and the once-only set-up's fast paths (2026-11-27); ab_target "rt"
 std::atomic<bool> g_native_sort{true};  // the insertion sort 0x1A38F0 (2026-11-27); ab_target "sort"
@@ -298,8 +299,38 @@ NATIVE_BODY void NE3390i(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 4;
 }
 
+// MPayne-nx (2026-11-27, later): 0xE3390's format is IEEE 754 half precision (sign, five exponent bits with bias 15,
+// ten mantissa bits; denormals normalised, exponent 31 to 255 with the mantissa kept), so the CPU's own conversion
+// (fcvt from a half register) gives the same float for every finite value, zeros and denormals included. Exponent 31
+// (infinity, NaN) keeps the integer path: the hardware would quieten a signalling NaN. eax and edx as the integer path
+// leaves them (the float's bits without the sign and its ten mantissa bits; for a zero -15 and 0). The pushed float's
+// slot lies below the returned esp (the dead stack): not written. ab_target "hcvt" runs NE3390i in B halves
+NATIVE_BODY void NE3390h(X86Context& ctx, uint8_t* base) {
+#if defined(__aarch64__)
+    const uint32_t sp = ctx.esp;
+    const uint16_t h = X86_MEM16(ctx.ecx);
+    if ((h & 0x7C00u) == 0x7C00u) return NE3390i(ctx, base);
+    __fp16 hv;
+    std::memcpy(&hv, &h, 2);
+    const float f = hv;
+    uint32_t bits;
+    std::memcpy(&bits, &f, 4);
+    const bool zero = !(h & 0x7FFFu);
+    ctx.eax = zero ? 0xFFFFFFF1u : (bits & 0x7FFFFFFFu);
+    ctx.edx = zero ? 0u : ((bits >> 13) & 0x3FFu);
+    const uint32_t t = (ctx.top + 7) & 7;
+    ctx.st[t] = double(f);
+    ctx.top = t;
+    ctx.ecx = bits;
+    ctx.esp = sp + 4;
+#else
+    NE3390i(ctx, base);
+#endif
+}
+
 NATIVE_BODY void NE3390sel(X86Context& ctx, uint8_t* base) {
-    if (game::g_native_h16.load(std::memory_order_relaxed)) NE3390i(ctx, base);
+    if (game::g_native_hcvt.load(std::memory_order_relaxed)) NE3390h(ctx, base);
+    else if (game::g_native_h16.load(std::memory_order_relaxed)) NE3390i(ctx, base);
     else NE3390(ctx, base);
 }
 
@@ -922,6 +953,15 @@ std::atomic<uint64_t> g_curve_calls{0}, g_curve_diffs{0};
     NF42D0(ctx, base);
 }
 
+// 0xE3390's dispatch out of line: every x87 slot and the 16-bit value compared, not the pushed float's dead slot
+// (NE3390h leaves it unwritten)
+[[gnu::noinline]] void H16Slow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native.load(std::memory_order_relaxed)) return __imp__sub_000E3390(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed))
+        return Shadow(ctx, base, NE3390sel, __imp__sub_000E3390, 6, 8, 2, false);
+    NE3390sel(ctx, base);
+}
+
 [[gnu::noinline]] void SortSlow(X86Context& ctx, uint8_t* base) {
     if (!game::g_native_sort.load(std::memory_order_relaxed)) return __imp__sub_001A38F0(ctx, base);
     if (game::g_native_shadow.load(std::memory_order_relaxed)) return SortShadow(ctx, base);
@@ -982,6 +1022,7 @@ void UpdateNative() {
     const bool curve_off = s.ab_seconds && s.ab_target == "curve" && app::AbB();
     g_native_curve.store(Opt().test_native && !b_off && !curve_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
+    g_native_hcvt.store(!(s.ab_seconds && s.ab_target == "hcvt" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
     // the natives in place unless the earlier dispatch has something to decide (natives off, the shadow check, an A/B
@@ -989,7 +1030,9 @@ void UpdateNative() {
     const bool in_place = !shadow && !(s.ab_seconds && s.ab_target == "inline" && app::AbB());
     const bool fast = in_place && g_native.load(std::memory_order_relaxed);
     g_native_fast.store(fast, std::memory_order_relaxed);
-    g_native_fast_h16.store(fast && g_native_h16.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_h16.store(fast && g_native_h16.load(std::memory_order_relaxed) &&
+                                g_native_hcvt.load(std::memory_order_relaxed),
+                            std::memory_order_relaxed);
     g_native_fast_copy.store(in_place && g_native_copy.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_m2.store(in_place && g_native_m2.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_crt.store(in_place && g_native_crt.load(std::memory_order_relaxed), std::memory_order_relaxed);
@@ -1054,8 +1097,8 @@ X86_FUNC(sub_00011891) { Run<N11891>(ctx, base, __imp__sub_00011891, 4, 5, 12); 
 X86_FUNC(sub_000118C0) { Run<N118C0>(ctx, base, __imp__sub_000118C0, 5, 5, 12); }
 // the 16-bit float conversions (2026-11-25, the next two down the console profile: 2.8 % and 1.4 % of the thread)
 X86_FUNC(sub_000E3390) {
-    if (__builtin_expect(game::g_native_fast_h16.load(std::memory_order_relaxed), 1)) return NE3390i(ctx, base);
-    RunSlow<NE3390sel>(ctx, base, __imp__sub_000E3390, 6, 8, 2);
+    if (__builtin_expect(game::g_native_fast_h16.load(std::memory_order_relaxed), 1)) return NE3390h(ctx, base);
+    H16Slow(ctx, base);
 }
 X86_FUNC(sub_000E3300) { Run<NE3300>(ctx, base, __imp__sub_000E3300, 7, 8, 2); }
 // the 4x3 matrix copy and the constructors (2026-11-27): no x87, the matrix's bytes

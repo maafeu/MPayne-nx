@@ -254,23 +254,26 @@ std::string CodeGen::FusedCond(ZydisMnemonic m) const {
         if (jump) set |= 1u << o;
     }
     const unsigned GT = 1, LT = 2, EQ = 4, UN = 8;
+    // MPayne-nx (2026-11-27): the quiet comparisons (the same truth for every pair, NaNs included; only the host's
+    // floating-point exception flags differ, which nothing reads). C's < > <= >= are signalling: on AArch64 GCC
+    // emitted an fcmpe for the branch beside x87_compare's quiet fcmp of the same two values; quiet, they can share it
     switch (set) {
         case 0: return "false";
         case GT | LT | EQ | UN: return "true";
-        case GT: return "x87ca > x87cb";
-        case LT: return "x87ca < x87cb";
+        case GT: return "__builtin_isgreater(x87ca, x87cb)";
+        case LT: return "__builtin_isless(x87ca, x87cb)";
         case EQ: return "x87ca == x87cb";
         case UN: return "__builtin_isunordered(x87ca, x87cb)";
-        case LT | EQ | UN: return "!(x87ca > x87cb)";
-        case GT | EQ | UN: return "!(x87ca < x87cb)";
+        case LT | EQ | UN: return "!__builtin_isgreater(x87ca, x87cb)";
+        case GT | EQ | UN: return "!__builtin_isless(x87ca, x87cb)";
         case GT | LT | UN: return "!(x87ca == x87cb)";
         case GT | LT | EQ: return "!__builtin_isunordered(x87ca, x87cb)";
-        case LT | EQ: return "x87ca <= x87cb";
-        case GT | EQ: return "x87ca >= x87cb";
-        case GT | LT: return "(x87ca < x87cb || x87ca > x87cb)";
-        case EQ | UN: return "!(x87ca < x87cb || x87ca > x87cb)";
-        case GT | UN: return "!(x87ca <= x87cb)";
-        case LT | UN: return "!(x87ca >= x87cb)";
+        case LT | EQ: return "__builtin_islessequal(x87ca, x87cb)";
+        case GT | EQ: return "__builtin_isgreaterequal(x87ca, x87cb)";
+        case GT | LT: return "__builtin_islessgreater(x87ca, x87cb)";
+        case EQ | UN: return "!__builtin_islessgreater(x87ca, x87cb)";
+        case GT | UN: return "!__builtin_islessequal(x87ca, x87cb)";
+        case LT | UN: return "!__builtin_isgreaterequal(x87ca, x87cb)";
     }
     return "";
 }
