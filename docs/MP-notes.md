@@ -1626,3 +1626,30 @@ unlisted level, and a docked run, which needs the console in its dock.
   and the shipping settings (aa65e618) read back by FTP and hashed; the developer file `.off`. From here on the
   emulator's shadow check holds every native to the Switch build's own generated code, bit for bit: a native that
   differs there is wrong, not a fusing artefact. The PC build needs no change (x64 without FMA does not fuse).
+- **The profile by innermost function** (2026-11-27, 22:00; `prof_inner.py` in the session's scratchpad: every sample
+  of `prof_081` resolved to the innermost inlined function, so a routine inlined into many callers shows its total):
+  `x87_compare` 3.74 %, `NE3390i` 3.18 %, the float skinning loop 2.75 %, the render thread's wait 2.47 %, the bounds
+  native 2.14 %, `svcSendSyncRequest` 1.73 %, 0xF42D0 1.66 %, 0x281380 1.66 %, `x86_icall` 1.49 %, 0x281C90 1.34 %, ...,
+  0x1A820 0.88 %, 0x1A880 0.63 %; the natives' flag loads 0.99 % (spread over 502 sites: the samples land on the load
+  after a store; the flags have a cache line of their own, nothing to fix there). Inside 0x281C90 (`prof_lines.py`):
+  27 % its own code, 24 % 0xF42D0, 22 % the two float-to-int routines (with `x87_to_i32` 4 %), 12 % `NE3390i`.
+- **The x87 compare, branch-free** (`runtime/cpu/x86_ops.h`): `a > b ? 0 : a < b ? 0x100 : a == b ? 0x4000 : 0x4500`
+  compiled to a signalling compare, two branches and a second, quiet compare at each of its thousands of inlined sites.
+  Now each bit on its own (C0 = !(a >= b), C3 = !(a <> b), C2 = unordered, with the quiet builtins): one `fcmp` and
+  three conditional sets, no branch. The same bits for every pair: 80,681,445 pairs checked on the PC (zeros,
+  infinities, NaNs, denormals, random bit patterns, five starting status words), 0 differ. The NRO 61 KB smaller.
+- **The float-to-int routines 0x1A820 / 0x1A880 as natives** (`NFtol`): round to nearest / truncate whatever the
+  control word says; the original stores the control word in its frame, changes the rounding when it differs, fistp,
+  restores. The native leaves eax (the int; the integer indefinite out of range), ecx (the dword it reads back where
+  it stored the control word: that word and the two stack bytes above it, as they were), the x87 slot it loaded, the
+  control word and the flags as the original does; its frame is dead stack. Both left the `[xbe] inline` list (a
+  listed function cannot have a host definition). ab_target "ftol".
+- **The curve sample 0xF42D0 as a native** (`NF42D0`): the particles' colour and size curves (four calls a particle
+  in 0x281C90, and elsewhere). i = floor((n - 1) t) through the floor's in-place path (its condition bits stay in the
+  status word), frac as the original computes it (stored over t's slot), each of up to three components constant,
+  16-bit (0xF4140's format: 3 exponent bits, bias 3, 12 mantissa bits; `F4140Bits`) or float, lerped with every x87
+  operation rounded as the generated code does. Left as the original: eax the flags byte, ecx its component count (for
+  none, the rounding routine's ecx: the floor's pushed ebp's top half over the control word), edx the last
+  component's, out's floats; not its frame, the floor's, t's slot (dead stack) nor its own two x87 slots. The floor's
+  other paths and an out or this in the dead stack run the original. Its own shadow check compares out (`CurveShadow`).
+  Off the inline list too. ab_target "curve".

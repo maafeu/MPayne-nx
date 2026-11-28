@@ -169,9 +169,15 @@ inline double x87_prec(X86Context& ctx, double v) { return (ctx.fcw & 0x300) ? v
 // MPayne-nx (2026-11-27): always inlined. GCC kept it out of line (2,313 call sites in Max Payne), and each call, being
 // passed ctx, made the caller store the guest registers it held and load them again after (3.2 % of the title's
 // thread on the console, the call alone). The same results: a NaN on either side fails all three tests (0x4500).
+// MPayne-nx (2026-11-27): one quiet compare and no branches. The nested a > b / a < b / a == b made GCC emit a signalling
+// compare, two branches and a second, quiet compare at every site (3.7 % of the title's thread on the console, 0.1.18,
+// innermost). Each bit on its own: C0 less or unordered, C2 unordered, C3 equal or unordered; on AArch64 one fcmp and
+// three conditional sets. The same bits as before for every pair (80 million pairs checked: zeros, infinities, NaNs,
+// denormals, random bits).
 __attribute__((always_inline)) inline void x87_compare(X86Context& ctx, double a, double b) {
-    uint16_t c = a > b ? 0 : a < b ? 0x0100 : a == b ? 0x4000 : 0x4500;
-    ctx.fsw = uint16_t((ctx.fsw & ~0x4500) | c);
+    const uint32_t c0 = !__builtin_isgreaterequal(a, b), c3 = !__builtin_islessgreater(a, b),
+                   c2 = __builtin_isunordered(a, b);
+    ctx.fsw = uint16_t((ctx.fsw & ~0x4500) | (c0 << 8) | (c2 << 10) | (c3 << 14));
 }
 
 // TOP lives in status word bits 11 to 13

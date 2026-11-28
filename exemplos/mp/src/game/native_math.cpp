@@ -19,6 +19,7 @@
 #endif
 
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <vector>
@@ -47,6 +48,9 @@ X86_EXTERN_FUNC(__imp__sub_002C69C5);
 X86_EXTERN_FUNC(__imp__sub_001E8B30);
 X86_EXTERN_FUNC(__imp__sub_001A38F0);
 X86_EXTERN_FUNC(__imp__sub_00280DE0);
+X86_EXTERN_FUNC(__imp__sub_0001A820);
+X86_EXTERN_FUNC(__imp__sub_0001A880);
+X86_EXTERN_FUNC(__imp__sub_000F42D0);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -59,6 +63,8 @@ std::atomic<bool> g_native_crt{true};   // the C runtime's floor (2026-11-27); a
 std::atomic<bool> g_native_rt{true};    // type_info::name and the once-only set-up's fast paths (2026-11-27); ab_target "rt"
 std::atomic<bool> g_native_sort{true};  // the insertion sort 0x1A38F0 (2026-11-27); ab_target "sort"
 std::atomic<bool> g_native_part{true};  // the particles' 16-bit vector add 0x280DE0 (2026-11-27); ab_target "part"
+std::atomic<bool> g_native_ftol{true};  // the float-to-int routines 0x1A820 and 0x1A880 (2026-11-27); ab_target "ftol"
+std::atomic<bool> g_native_curve{true}; // the curve sample 0xF42D0 (2026-11-27); ab_target "curve"
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -71,6 +77,8 @@ std::atomic<bool> g_native_fast_crt{true};
 std::atomic<bool> g_native_fast_rt{true};
 std::atomic<bool> g_native_fast_sort{true};
 std::atomic<bool> g_native_fast_part{true};
+std::atomic<bool> g_native_fast_ftol{true};
+std::atomic<bool> g_native_fast_curve{true};
 }  // namespace game
 
 namespace {
@@ -663,17 +671,129 @@ NATIVE_BODY void N1A38F0(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 4;
 }
 
+// 0x1A820 and 0x1A880 (2026-11-27): a float on the stack to an int (stdcall, ret 4), rounded to nearest (0x1A820) or
+// truncated (0x1A880) whatever the control word's rounding. The original stores the control word in its frame, sets
+// the rounding when it differs, fistp, sets the control word back. 1.5 % of the frame in prof_081 (innermost, inlined
+// into their callers), a quarter of the particle set-up 0x281C90's time. Left as the original leaves them: eax the
+// int (the integer indefinite out of range, as fistp), ecx the dword it reads back where it stored the control word
+// (the word, and above it the two bytes of the stack as they were: it writes the same dword back), the x87 slot below
+// the top (the float loaded), the control word and the flags unchanged (its flags are never stored). Its frame (the
+// pushes, the saved word, the int) lies below the returned esp: not written (the dead stack, docs/MP-notes.md)
+template <bool Trunc>
+NATIVE_BODY void NFtol(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp;
+    const double v = F(sp + 4);
+    const double r = Trunc ? std::trunc(v) : std::nearbyint(v);
+    ctx.eax = (r >= -2147483648.0 && r <= 2147483647.0) ? uint32_t(int32_t(r)) : 0x80000000u;
+    ctx.ecx = (uint32_t(X86_MEM16(sp - 6)) << 16) | ctx.fcw;
+    ctx.st[(ctx.top + 7) & 7] = v;
+    ctx.esp = sp + 8;
+}
+NATIVE_BODY void N1A820(X86Context& ctx, uint8_t* base) { NFtol<false>(ctx, base); }
+NATIVE_BODY void N1A880(X86Context& ctx, uint8_t* base) { NFtol<true>(ctx, base); }
+
+// 0xF4140's 16-bit format to float bits: sign bit 15, exponent bits 12-14 (bias 3; 7 is infinity / NaN), 12 mantissa
+// bits; exponent 0 with a mantissa is normalised by shifts (as the original's loop), 0 with none is a signed zero
+inline uint32_t F4140Bits(uint32_t h) {
+    const uint32_t sign = (h & 0x8000u) << 16;
+    int32_t e = int32_t((h >> 12) & 7u) - 3;
+    uint32_t m = h & 0xFFFu;
+    if (e >= 4) {
+        e = 0x80;
+    } else if (e == -3) {
+        if (!m) return sign;
+        e = -2;
+        do {
+            m <<= 1;
+            e--;
+        } while (!(m & 0x1000u));
+    }
+    return sign + (((uint32_t(e + 0x7F) << 12) + (m & 0xFFFu)) << 11);
+}
+
+// 0xF42D0 (2026-11-27): a curve sampled at t (thiscall: out, t; ret 8), from the particle set-up 0x281C90 (four calls a
+// particle) and elsewhere: 1.7 % of the frame in prof_081 (innermost), with the floor, the rounding and 0xF4140 inside.
+// [this] a flags byte: bits 0-1 the component count k, bit 2 + 2j component j constant ([this + 3 + 4j] its bits),
+// bit 3 + 2j component j in 0xF4140's 16-bit format, else floats ([this + 3 + 4j] the points); [this + 1] the point
+// count n. i = floor((n - 1) t) (0x2C85AB), frac = (t - i / (n - 1)) (n - 1) as a float (stored over t's slot), each
+// component lerped between points i and i + 1, each x87 operation as the generated code rounds it. Left as the
+// original leaves them: eax the flags byte (read again after each component), ecx its k (or, for k = 0, the rounding
+// routine's ecx: the floor's pushed ebp's top half over the control word), edx the last component's (out for a lerp,
+// 4 << 2j for a constant; 0 for k = 0), the floor's compare bits in the status word, out's k floats. Not written: its
+// frame, the floor's and the calls' below the returned esp, t's slot (the dead stack), and the x87 slots its own
+// temporaries used (two below the top). The floor's other paths (t infinite or NaN, an inexact result with the
+// precision exception unmasked) and an out or this in that stack run the original
+NATIVE_BODY void NF42D0(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx, out = X86_MEM32(sp + 4);
+    if (!Apart(out, 12, sp - 0x50, 0x5C) || !Apart(self, 15, sp - 0x50, 0x5C)) return __imp__sub_000F42D0(ctx, base);
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    const double t = F(sp + 8);
+    const double nm1 = double(int32_t(uint32_t(X86_MEM16(self + 1)) - 1u));  // movzx, dec, fild
+    const double fn = double(float(nm1));                                       // fst dword [esp+0x10]
+    const double x = R(dbl, nm1 * t);                                           // fmul t, fstp qword (the floor's argument)
+    if (!std::isfinite(x)) return __imp__sub_000F42D0(ctx, base);
+    const uint16_t old_cw = ctx.fcw;
+    ctx.fcw = uint16_t(X86_MEM32(0x4DC010));
+    const double r = x87_round(ctx, x);  // the floor's frndint under the C runtime's control word
+    ctx.fcw = old_cw;
+    if (!(r == x) && !(old_cw & 0x20u)) return __imp__sub_000F42D0(ctx, base);
+    x87_compare(ctx, r, x);  // the floor's fcomp: its condition bits stay
+    const double fl = double(float(r));                 // fstp dword [esp+0x14]
+    const double one = F(0x3B21D4);
+    const double inv = R(dbl, one / fn);                // fld 1, fdiv
+    const double q = R(dbl, inv * fl);                  // fmul
+    const double d = R(dbl, t - q);                     // fsubr t
+    const double frac = double(float(R(dbl, d * fn)));  // fmul, fstp dword over t
+    const uint32_t i = (fl >= -2147483648.0 && fl <= 2147483647.0) ? uint32_t(int32_t(std::nearbyint(fl))) : 0x80000000u;
+    uint32_t flags = X86_MEM8(self);
+    uint32_t edx = 0;
+    if (flags & 3u) {
+        for (uint32_t j = 0; j < (flags & 3u); j++) {
+            const uint32_t src = X86_MEM32(self + 3 + 4 * j);
+            if (flags & (4u << (2 * j))) {
+                X86_MEM32(out + 4 * j) = src;
+                edx = 4u << (2 * j);
+            } else {
+                double s;
+                if (flags & (8u << (2 * j))) {
+                    const uint32_t p = src + 2 * i;
+                    const double b = FloatBitsToDouble(F4140Bits(X86_MEM16(p + 2)));
+                    const double bf = double(float(R(dbl, b * frac)));  // fmul frac, fstp dword
+                    const double a = FloatBitsToDouble(F4140Bits(X86_MEM16(p)));
+                    const double om = R(dbl, one - frac);               // fld 1, fsub frac
+                    s = R(dbl, R(dbl, a * om) + bf);                    // fmulp, fadd
+                } else {
+                    const uint32_t p = src + 4 * i;
+                    const double om = R(dbl, one - frac);               // fld 1, fsub frac
+                    const double p1 = R(dbl, om * F(p));                // fmul [eax]
+                    const double p2 = R(dbl, frac * F(p + 4));          // fld frac, fmul [eax+4]
+                    s = R(dbl, p1 + p2);                                // faddp
+                }
+                X86_MEMF32(out + 4 * j) = float(s);
+                edx = out;
+            }
+            flags = X86_MEM8(self);  // movzx eax, byte [ebx]: read again after each component
+        }
+        ctx.ecx = flags & 3u;
+    } else {
+        ctx.ecx = (ctx.ebp & 0xFFFF0000u) | ctx.fcw;
+    }
+    ctx.eax = flags;
+    ctx.edx = edx;
+    ctx.esp = sp + 12;
+}
+
 #undef F
 
 // the shadow check: both from the same state, compared, the original's result kept
 struct ShadowStats {
     std::atomic<uint64_t> calls{0}, mismatches{0};
 };
-constexpr int kRoutines = 17;
+constexpr int kRoutines = 19;
 ShadowStats g_stats[kRoutines];
 const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300,
                                  0x11990, 0x11A80, 0x12190, 0x11680, 0x233680, 0x2C85AB, 0x2C69C5, 0x1E8B30,
-                                 0x280DE0};
+                                 0x280DE0, 0x1A820, 0x1A880};
 
 constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-visible state
 // what the routines write: the object (36 bytes for the matrix, 48 with its translation, 12 for a vector: the snapshot
@@ -758,6 +878,50 @@ std::atomic<uint64_t> g_sort_calls{0}, g_sort_diffs{0};
     N280DE0(ctx, base);
 }
 
+// the float-to-int routines: every x87 slot compared (they load one), no object (ecx is not a pointer), not the dead stack
+template <void (*N)(X86Context&, uint8_t*), Impl Orig, int Idx>
+[[gnu::noinline]] void FtolSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_ftol.load(std::memory_order_relaxed)) return Orig(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return Shadow(ctx, base, N, Orig, Idx, 8, 0, false);
+    N(ctx, base);
+}
+
+// the curve's shadow check: both from the same state; the registers (the status word's compare bits among them), the
+// caller's six live x87 slots and out's 12 bytes compared, not the dead stack
+std::atomic<uint64_t> g_curve_calls{0}, g_curve_diffs{0};
+[[gnu::noinline]] void CurveShadow(X86Context& ctx, uint8_t* base) {
+    const uint32_t self = ctx.ecx, out = X86_MEM32(ctx.esp + 4), top0 = ctx.top;
+    uint8_t c0[kCtxBytes], cn[kCtxBytes], o0[12], on[12];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    std::memcpy(o0, base + out, 12);
+    NF42D0(ctx, base);
+    std::memcpy(cn, &ctx, kCtxBytes);
+    std::memcpy(on, base + out, 12);
+    std::memcpy(&ctx, c0, kCtxBytes);
+    std::memcpy(base + out, o0, 12);
+    __imp__sub_000F42D0(ctx, base);
+    g_curve_calls.fetch_add(1, std::memory_order_relaxed);
+    const X86Context& n = *reinterpret_cast<const X86Context*>(cn);
+    const char* what = nullptr;
+    if (std::memcmp(cn, &ctx, offsetof(X86Context, st)) != 0) what = "registers, flags or control words";
+    for (int k = 0; !what && k < 6; k++)
+        if (std::memcmp(&n.st[(top0 + k) & 7], &ctx.st[(top0 + k) & 7], sizeof(double)) != 0) what = "a caller's x87 slot";
+    if (!what && std::memcmp(&n.mm, &ctx.mm, kCtxBytes - offsetof(X86Context, mm)) != 0) what = "mm / xmm";
+    if (!what && std::memcmp(on, base + out, 12) != 0) what = "out";
+    if (what) {
+        g_curve_diffs.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(20, "native: F42D0 differs from the original in %s (eax %08X/%08X ecx %08X/%08X edx %08X/%08X fsw "
+                  "%04X/%04X, this %08X, out %08X)", what, n.eax, ctx.eax, n.ecx, ctx.ecx, n.edx, ctx.edx, n.fsw,
+                  ctx.fsw, self, out);
+    }
+}
+
+[[gnu::noinline]] void CurveSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_curve.load(std::memory_order_relaxed)) return __imp__sub_000F42D0(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return CurveShadow(ctx, base);
+    NF42D0(ctx, base);
+}
+
 [[gnu::noinline]] void SortSlow(X86Context& ctx, uint8_t* base) {
     if (!game::g_native_sort.load(std::memory_order_relaxed)) return __imp__sub_001A38F0(ctx, base);
     if (game::g_native_shadow.load(std::memory_order_relaxed)) return SortShadow(ctx, base);
@@ -813,6 +977,10 @@ void UpdateNative() {
     g_native_sort.store(Opt().test_native && !b_off && !sort_off, std::memory_order_relaxed);
     const bool part_off = s.ab_seconds && s.ab_target == "part" && app::AbB();
     g_native_part.store(Opt().test_native && !b_off && !part_off, std::memory_order_relaxed);
+    const bool ftol_off = s.ab_seconds && s.ab_target == "ftol" && app::AbB();
+    g_native_ftol.store(Opt().test_native && !b_off && !ftol_off, std::memory_order_relaxed);
+    const bool curve_off = s.ab_seconds && s.ab_target == "curve" && app::AbB();
+    g_native_curve.store(Opt().test_native && !b_off && !curve_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
@@ -828,6 +996,8 @@ void UpdateNative() {
     g_native_fast_rt.store(in_place && g_native_rt.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_sort.store(in_place && g_native_sort.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_part.store(in_place && g_native_part.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_ftol.store(in_place && g_native_ftol.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_curve.store(in_place && g_native_curve.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -845,6 +1015,8 @@ void UpdateNative() {
          (unsigned long long)BoundsShadowCalls(), (unsigned long long)BoundsShadowDiffs());
     LOGI("native: shadow 1A38F0 (the insertion sort): %llu calls compared, %llu differ",
          (unsigned long long)g_sort_calls.load(), (unsigned long long)g_sort_diffs.load());
+    LOGI("native: shadow F42D0 (the curve sample): %llu calls compared, %llu differ",
+         (unsigned long long)g_curve_calls.load(), (unsigned long long)g_curve_diffs.load());
 }
 }  // namespace game
 
@@ -869,6 +1041,9 @@ NATIVE_ROUTINE(sub_002C85AB);
 NATIVE_ROUTINE(sub_002C69C5);
 NATIVE_ROUTINE(sub_001E8B30);
 NATIVE_ROUTINE(sub_00280DE0);
+NATIVE_ROUTINE(sub_0001A820);
+NATIVE_ROUTINE(sub_0001A880);
+NATIVE_ROUTINE(sub_000F42D0);
 
 // the live x87 slots a caller can have under each routine (8 minus its own deepest stack) and the object's bytes
 X86_FUNC(sub_00011630) { Run<N11630>(ctx, base, __imp__sub_00011630, 0, 8, 36); }
@@ -915,6 +1090,20 @@ X86_FUNC(sub_00280DE0) {
 X86_FUNC(sub_001A38F0) {
     if (__builtin_expect(game::g_native_fast_sort.load(std::memory_order_relaxed), 1)) return N1A38F0(ctx, base);
     SortSlow(ctx, base);
+}
+// the float-to-int routines (2026-11-27): every x87 slot compared, no object, not the dead stack (FtolSlow)
+X86_FUNC(sub_0001A820) {
+    if (__builtin_expect(game::g_native_fast_ftol.load(std::memory_order_relaxed), 1)) return N1A820(ctx, base);
+    FtolSlow<N1A820, __imp__sub_0001A820, 17>(ctx, base);
+}
+X86_FUNC(sub_0001A880) {
+    if (__builtin_expect(game::g_native_fast_ftol.load(std::memory_order_relaxed), 1)) return N1A880(ctx, base);
+    FtolSlow<N1A880, __imp__sub_0001A880, 18>(ctx, base);
+}
+// the curve sample (2026-11-27): its own shadow check compares out (CurveShadow)
+X86_FUNC(sub_000F42D0) {
+    if (__builtin_expect(game::g_native_fast_curve.load(std::memory_order_relaxed), 1)) return NF42D0(ctx, base);
+    CurveSlow(ctx, base);
 }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
