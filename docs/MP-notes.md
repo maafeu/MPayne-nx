@@ -1561,3 +1561,15 @@ unlisted level, and a docked run, which needs the console in its dock.
   24.87-24.89 ms, B (the original) 25.19-25.33 ms: 0.39 ms. Control runs P, M, P (the card's NRO hash checked): P
   25.07 and 25.18 ms, M 25.61 ms (as in both its runs before). **P is 0.1.18: 25.13 ms a frame (39.8 fps), 1.9 % less
   than 0.1.17 and 21.3 % less than 0.1.10's 31.94.** No error lines. The card keeps P with the shipping settings.
+- **The profile of 0.1.18** (`out/console/prof4`, `mp_081` / `prof_081.bin`, Docks B-1 at 1020 MHz, 185-420 s, 230,233
+  samples): the particle routines 0x281C90 5.2 % and 0x281380 4.3 % (now with the vector add in it), the bounds native
+  3.8 %, the float skinning loop 2.8 %, 0x23BFC6 2.5 %, the render thread's wait 2.4 %, 0x1B3C70 2.0 %, `x86_icall`
+  1.8 %, the render thread's hand-off 1.7 %, then a flat run of game functions near 1 % each. 0x281380 is 438 lines of
+  x86 with 81 x87 instructions, 18 calls of 0xE3390, 15 of 0xE3300, six of 0x11860, two of the vector add and one of
+  itself; 0x281C90 316 lines, 57 x87 instructions, 32 calls. Natives for them are the next large step (each a few
+  hours with the shadow check), with the render thread's wait and the hand-off on the host side.
+- **The day at the stock clock (handheld, 1020 MHz), Docks B-1, ms a frame:** 0.1.10 31.94; F (the recompiler's four
+  changes) 30.20; G (aligned guest memory) 29.46; H (natives inlined) 27.51; I (game functions inlined) 26.98; J (floor)
+  26.80; K2 (type_info::name and the set-up's fast paths, six more inlined) 26.42; L (float skinning and bounds) 26.21;
+  M (the depth sort) 25.61; **P (the particles' vector add) 25.13, 39.8 fps: 21.3 % less**. 60 at stock needs 16.7 ms,
+  1.5 times less than now.
