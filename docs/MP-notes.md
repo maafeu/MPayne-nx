@@ -1805,3 +1805,68 @@ unlisted level, and a docked run, which needs the console in its dock.
   thread's wait 2.31 %, 0x1B3C70 2.18 %, `PsetPartA` 1.94 % (0x281C90 was 3.32 %), `x86_icall` 1.87 %, 0x10CCE0
   1.87 %, `PartStep` 1.63 %, 0x235A60 1.50 %, 0xCCE40 1.44 %, 0x2E9960 1.39 %, `N220230` 1.34 %; `SendState` 0.70 %
   (1.76 % in prof_096).
+
+## The bounds function whole, the skinning loop two vertices a pass, the 16-bit floats, 0xCCE40 (2026-11-28, from 10:45; the user: "Please go ahead")
+
+From `prof_120` (0.1.24, Docks B-1). Every change is exact and has its own ab_target; commit 4d1f67f for the first three.
+
+- **Where the bounds native's time went**: `prof_pcs.py` over `Native2FC3C0` put a fifth of its samples in its two
+  loops and the rest on single instructions around them (each push and call of the seven calls it still made, about
+  2.5 % apiece). The function runs some 1,600 times a second in Ryujinx's `p2_l2b-1`, on few vertices each, so what
+  a call costs besides its loops is most of it. **`Full2FC3C0`** (native_bounds.cpp) is the whole function: 0x116F0
+  twice (the corners at +-FLT_MAX), the first loop with selects, 0x11891 and 0x11860 (the centre), 0xE3300 three
+  times, the second loop, the square root, 0xE3300 on the radius, 0xE3390 on its 16 bits and the fcomp that decides
+  the nudge, all in place, each operation rounded as the precision control says in the original's order. It leaves
+  the registers (0xE3390's and fnstsw's eax, ecx and edx, or the nudge's), the condition bits of the last fcomp, the
+  temporaries and the output's eight bytes; not the frame, the callees' pushes or the argument's slot (all below the
+  esp it returns with) nor the x87 slots its callees used below the top. Its shadow check compares everything but the
+  frame and the argument's slot. ab_target "bounds" runs `Native2FC3C0` in B halves.
+- **The skinning loop** (`LoopT<float>`): a quarter of its samples sat on the zero test of the squared length, which
+  waits for the whole chain before it; a vertex is some 170 instructions, more than the core looks ahead.
+  **`LoopN<T, INFL>`** (native_skin.cpp) writes every statement for two vertices side by side, with the influence loop
+  unrolled for 1-4 influences, the weights' arrays read once and the zero test a select; each vertex's operations are
+  `LoopT`'s. Other counts keep `LoopT`. The skinning shadow check covers it (it calls `Loop`). ab_target "skin2" runs
+  `LoopT` in B halves.
+- **`H16f` by the CPU's conversion**: the 16-bit floats that `PsetPartA`, `PartStep` and `N280DE0` read went through
+  the integer path (`Half16ToFloatBits`, a loop for denormals, then `FloatBitsToDouble`): 14 % of `PsetPartA`'s
+  samples and 12 % of `PartStep`'s. Now the CPU's half-precision conversion for every exponent but 31, as `NE3390h`
+  already does (the same float for every finite value). ab_target "hcvt" runs the integer path in B halves, with
+  `NE3390i`. (`PartStep`'s other 15 %, the float-to-16-bit rounding, stays: the game rounds half up in magnitude and
+  has its own overflow and denormal handling, which the CPU's conversion does not reproduce.)
+- **Ryujinx** (`p1_l1b-1` and `p2_l2b-1`, 120 s each, every shadow check on): **AA** (bounds and skinning; NRO
+  9cc663e9, 27,801,506 bytes; `mp_145`, `mp_146`): no error lines; bounds 1,147,496 and 487,534 calls compared,
+  skinning 27,388 and 14,864, every other native 0 differences, the state marks 200,000 sends checked with 0 misses.
+  **AB** (AA plus `H16f`; NRO 0e168504, the same size as AA, so the card's NRO hash decides; `mp_147`, `mp_148`): no
+  error lines, every native 0 differences (the particle set-up 557,415 calls with part B, the particle step 557,416,
+  the 16-bit vector add 1,117,248; bounds 1,171,619 and 397,183; skinning 28,404 and 14,743).
+- **0xCCE40 as a native** (`NCCE40`, a renderable's world and inverse matrices, 1.44 % of the game thread): unless
+  bit 5 of +0xEC says they are current, the parent's first (the game's own call of this routine), the world from the
+  local matrix times the parent's world (`Mul33`, `Vec33`, `Add3`: N11680's, N11770's and N11891's work), the scale
+  at +0xC8 (0xCC920: the largest squared row length times 0xCC5D0's table inverse square root of it), the inverse
+  (the world copied, its 3x3 inverted as 0x33410 does it: the adjugate over the determinant, the reciprocal kept in
+  the register for the first element and read back as a float for the others; its translation taken through it and
+  negated through the x87), then bit 5 set. The original runs while 0x127F0's identity matrix is not made (its first
+  call makes it) or when the matrices lie in the stack the original uses. Its shadow check runs the native, then the
+  original; the parent is made current by the native's pass (its own check, nested), and the original's pass finds it
+  so. ab_target "world". **The first Ryujinx check** (NRO 984a524e): about 40 % of calls "differed" in a caller's x87
+  slot, the registers and status word equal in every one logged: the check's own mistake again. It compared three of
+  the caller's slots, but the original calls 0x11770 (and 0x11680 with a parent), whose generated code uses six slots
+  below the top, the caller's st2-st7 in a ring of eight (their own checks compare two). Now two. **AC** (that fix;
+  NRO 939761bd, 27,809,698 bytes; `mp_151`, `mp_152`): no error lines; 0xCCE40 1,117,197 and 1,112,846 calls
+  compared, 0 differ, the matrices compared in every one; every other native 0.
+- **The console: not run.** The a1 series (`out/console/a1`: none, bounds, skin2, hcvt and world tomls; the plan Z2,
+  AB, AB bounds, AB skin2, AB hcvt, AB, Z2) got as far as A1's preparation: the card took 0.1.24's NRO (7986e578, as
+  it was) and the A/B settings, and the Home menu's selected tile was **Arkanoid - Eternal Battle** (another title
+  had been played since), so the selection was moved one tile right and read again ("Max Payne"). The launch itself
+  was then refused by this session's permission check: a console run needs the user's word, and the note that runs
+  go ahead while the user is away (written by this session) does not count as that. Nothing was launched. The card
+  was put back at once: the shipping settings (aa65e618, read back), the developer file `.off`; the NRO is 0.1.24.
+  **Waiting for the user's word** for the a1 series; the Max Payne 2 session no longer runs, so nothing else shares
+  the console. With AC checked, the plan adds AC after AB's controls: Z2, AC, AC bounds, AC skin2, AC hcvt, AC world,
+  AC, Z2 (AC holds every change; each A/B turns one off in its B halves).
+- **Leads read on the way, not taken**: the game thread's 2.31 % in `svcWait` is `BlockOnResource` waiting for the
+  render thread to pass the last draw that read a buffer the game is about to write; the hand-off already goes in
+  batches of 64 commands, so the wait is fine-grained and means the render thread really is behind there.
+  0x1B3C70 spreads over its whole 0x1300 bytes (no 64-byte block over 8 %). The per-object loop at 0x23BF30 (2.1 %)
+  is ten calls an object pair (the matrix natives inlined, 0x23A080 a vector's insert of a 0x38-byte record): a
+  candidate for a native that keeps its temporaries in registers.
