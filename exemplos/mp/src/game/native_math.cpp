@@ -53,6 +53,8 @@ X86_EXTERN_FUNC(__imp__sub_0001A880);
 X86_EXTERN_FUNC(__imp__sub_000F42D0);
 X86_EXTERN_FUNC(__imp__sub_00281380);
 X86_EXTERN_FUNC(__imp__sub_00220230);
+X86_EXTERN_FUNC(__imp__sub_000CCE40);
+X86_EXTERN_FUNC(sub_000CCE40);
 X86_EXTERN_FUNC(__imp__sub_00281C90);
 X86_EXTERN_FUNC(__imp__sub_002D8330);
 
@@ -92,6 +94,8 @@ std::atomic<bool> g_native_fast_curve{true};
 std::atomic<bool> g_native_fast_pupd{true};
 std::atomic<bool> g_native_fast_ray{true};
 std::atomic<bool> g_native_fast_pset{true};
+std::atomic<bool> g_native_world{true};  // a renderable's world and inverse matrices 0xCCE40 (2026-11-28); ab_target "world"
+std::atomic<bool> g_native_fast_world{true};
 }  // namespace game
 
 namespace {
@@ -1054,6 +1058,149 @@ inline void Copy3(uint8_t* base, uint32_t dst, uint32_t src) {
     X86_MEM32(dst + 8) = c;
 }
 
+// MPayne-nx (2026-11-28): 0xCCE40, a renderable's world and inverse matrices brought up to date (thiscall, no
+// arguments, ret). 1.44 % of the title's thread in the console profile of 0.1.24 (prof_120), most of it in the calls it
+// makes. Unless bit 5 of [this+0xEC] says they are up to date: the parent's first (this+0x100, through the game's own
+// call of this routine), then the world (this+0x68) = the local matrix (this+0x38), times the parent's world when
+// there is one (0x11680, 0x11770, 0x11891); the scale at this+0xC8 (0xCC920: the world's largest squared row length
+// times 0xCC5D0's table inverse square root of it); the inverse (this+0x98) = the world (0x11990), its 3x3 inverted
+// (0x33410: the adjugate over the determinant, through a local matrix that 0x12B00 makes as the identity), its
+// translation taken through it (0x11770) and negated (0x11620 three times, through the x87); then bit 5 set. Each
+// operation rounded as the precision control says, in the original's order (N11680's, N11770's and N11891's; the
+// inverse's below). Left as the original leaves them: eax, ecx and edx (the inverse translation's y, z and x before the
+// negation), the other registers, the condition bits of 0xCC5D0's zero test, the x87 top, the object's matrices, scale
+// and flags. Not left: what lies below the esp it returns with (its frame, its callees' and the local matrix) and the
+// x87 slots its callees used below the top. The original runs instead while 0x127F0's identity matrix is not made yet
+// (its first call makes it), or when the object's matrices or the parent's lie in the stack the original uses or
+// overlap each other. ab_target "world" runs the original in B halves.
+
+// 0x33410 on the 3x3 matrix at m, in place: the cofactors of the first column, the determinant, its reciprocal (kept
+// in the register for the first element, as a float for the rest), the adjugate's elements times it
+inline void Inverse33(uint8_t* base, uint32_t m, bool dbl) {
+    const double m0 = F(m), m1 = F(m + 4), m2 = F(m + 8), m3 = F(m + 12), m4 = F(m + 16), m5 = F(m + 20),
+                 m6 = F(m + 24), m7 = F(m + 28), m8 = F(m + 32);
+    const double c0 = R(dbl, R(dbl, m4 * m8) - R(dbl, m7 * m5));
+    const double c1 = R(dbl, R(dbl, m6 * m5) - R(dbl, m3 * m8));
+    const double c2 = R(dbl, R(dbl, m7 * m3) - R(dbl, m6 * m4));
+    const double fc2 = double(float(c2));  // fst [esp+8]
+    const double det = R(dbl, R(dbl, R(dbl, c2 * m2) + R(dbl, c1 * m1)) + R(dbl, c0 * m0));
+    const double inv = R(dbl, F(0x3B21D4) / det);  // fdivr
+    const double fi = double(float(inv));          // fst [esp+4], read back by the rest
+    float L[9];
+    L[0] = float(R(dbl, inv * c0));
+    L[3] = float(R(dbl, fi * c1));
+    L[6] = float(R(dbl, fi * fc2));
+    L[1] = float(R(dbl, R(dbl, R(dbl, m7 * m2) - R(dbl, m1 * m8)) * fi));
+    L[4] = float(R(dbl, R(dbl, R(dbl, m0 * m8) - R(dbl, m6 * m2)) * fi));
+    L[7] = float(R(dbl, R(dbl, R(dbl, m6 * m1) - R(dbl, m7 * m0)) * fi));
+    L[2] = float(R(dbl, R(dbl, R(dbl, m1 * m5) - R(dbl, m2 * m4)) * fi));
+    L[5] = float(R(dbl, R(dbl, R(dbl, m3 * m2) - R(dbl, m0 * m5)) * fi));
+    L[8] = float(R(dbl, R(dbl, R(dbl, m4 * m0) - R(dbl, m3 * m1)) * fi));
+    for (uint32_t i = 0; i < 9; i++) X86_MEMF32(m + 4 * i) = L[i];  // 0x11630: the local copied over m
+}
+
+// N11770's work: v = v * M (M 3x3 by rows)
+inline void Vec33(uint8_t* base, uint32_t v, uint32_t m, bool dbl) {
+    const double v0 = F(v), v1 = F(v + 4), v2 = F(v + 8);
+    const double x = R(dbl, R(dbl, R(dbl, v0 * F(m)) + R(dbl, v1 * F(m + 12))) + R(dbl, v2 * F(m + 24)));
+    const double y = R(dbl, R(dbl, R(dbl, v0 * F(m + 4)) + R(dbl, v1 * F(m + 16))) + R(dbl, v2 * F(m + 28)));
+    const double z = R(dbl, R(dbl, R(dbl, v0 * F(m + 8)) + R(dbl, v1 * F(m + 20))) + R(dbl, v2 * F(m + 32)));
+    X86_MEMF32(v) = float(x);
+    X86_MEMF32(v + 4) = float(y);
+    X86_MEMF32(v + 8) = float(z);
+}
+
+// N11680's work: t = t * m (3x3), m read row by row after the earlier rows were stored
+inline void Mul33(uint8_t* base, uint32_t t, uint32_t m, bool dbl) {
+    for (uint32_t row = t; row != t + 36; row += 12) {
+        const double a0 = F(row), a1 = F(row + 4), a2 = F(row + 8);
+        const double p0 = R(dbl, a0 * F(m)), p1 = R(dbl, a0 * F(m + 4)), p2 = R(dbl, a0 * F(m + 8));
+        const double q0 = R(dbl, a1 * F(m + 12)), q1 = R(dbl, a1 * F(m + 16)), q2 = R(dbl, a1 * F(m + 20));
+        const double s0 = R(dbl, p0 + q0), s1 = R(dbl, p1 + q1), s2 = R(dbl, p2 + q2);
+        const double r0 = R(dbl, a2 * F(m + 24)), r1 = R(dbl, a2 * F(m + 28)), r2 = R(dbl, a2 * F(m + 32));
+        X86_MEMF32(row) = float(R(dbl, s0 + r0));
+        X86_MEMF32(row + 4) = float(R(dbl, s1 + r1));
+        X86_MEMF32(row + 8) = float(R(dbl, s2 + r2));
+    }
+}
+
+// 0xCC920 on the matrix w: the first row's squared length kept in the register (x x + y y, then + z z), the other two
+// stored as floats (z z + y y, then + x x: Sq3); the largest (fcom / fcomp; test ah, 0x41: above), then 0xCC5D0 on it
+// (fcomp against the 0.0 at 0x3B21D8: equal gives that 0.0, else the table's inverse square root from the bits) times
+// it. Returns the scale's float; the condition bits are 0xCC5D0's compare
+inline float Scale(X86Context& ctx, uint8_t* base, uint32_t w, bool dbl) {
+    const double w0 = F(w), w1 = F(w + 4), w2 = F(w + 8);
+    const double l0 = R(dbl, R(dbl, R(dbl, w0 * w0) + R(dbl, w1 * w1)) + R(dbl, w2 * w2));
+    const float l1 = float(Sq3(base, w + 12, dbl)), l2 = float(Sq3(base, w + 24, dbl));
+    float top = l0 > double(l1) ? float(l0) : l1;
+    if (double(l2) > double(top)) top = l2;
+    const uint32_t xb = Bits(top);
+    const double zero = F(0x3B21D8);
+    x87_compare(ctx, double(top), zero);
+    double inv;
+    if ((ctx.fsw & 0x4400) == 0x4000) {  // test ah, 0x44; jp not taken: C3 alone
+        inv = zero;
+    } else {
+        const uint32_t t = uint32_t(X86_MEM8(0x4ED138u + ((xb >> 16) & 0xFFu)));
+        inv = Fb((((0xBE7FFFFFu - xb) >> 1) & 0xFF800000u) | (t << 15));
+    }
+    return float(R(dbl, inv * double(top)));
+}
+
+// 0x127F0's identity made, and the object (the local matrix to the parent pointer) and the parent's matrices clear of
+// the stack the original uses and of each other
+inline bool CCE40Can(uint8_t* base, uint32_t obj, uint32_t parent, uint32_t sp) {
+    if (!(X86_MEM8(0x4DF318u) & 1u)) return false;
+    const uint32_t lo = sp - 0xC0, n = 0xC4;
+    if (!Apart(obj + 0x38, 0xCC, lo, n)) return false;
+    if (parent && (!Apart(parent + 0x38, 0xB8, lo, n) || !Apart(parent + 0x38, 0xB8, obj + 0x38, 0xCC))) return false;
+    return true;
+}
+
+void NCCE40(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, obj = ctx.ecx;
+    const uint8_t flags = X86_MEM8(obj + 0xEC);
+    if (flags & 0x20) {  // mov al, [edi+0xEC]; shr al, 5; test al, 1; jne: pop edi; ret
+        ctx.eax = (ctx.eax & ~0xFFu) | uint32_t(flags >> 5);
+        ctx.esp = sp + 4;
+        return;
+    }
+    const uint32_t parent = X86_MEM32(obj + 0x100);
+    if (!CCE40Can(base, obj, parent, sp)) return __imp__sub_000CCE40(ctx, base);
+    const uint32_t edi = ctx.edi;
+    if (parent) {  // push edi; mov edi, ecx; call 0xCCE40 on the parent
+        ctx.edi = obj;
+        ctx.ecx = parent;
+        ctx.esp = sp - 4;
+        X86_PUSH32(0xCCE63u);
+        sub_000CCE40(ctx, base);
+    }
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    std::memcpy(base + obj + 0x68, base + obj + 0x38, 48);  // 0x11990: the world from the local matrix
+    if (const uint32_t p = X86_MEM32(obj + 0x100)) {
+        const uint32_t pw = p + 0x68;
+        Mul33(base, obj + 0x68, pw, dbl);        // 0x11680
+        Vec33(base, obj + 0x8C, pw, dbl);        // 0x11770 on the translation
+        Add3(base, obj + 0x8C, pw + 0x24, dbl);  // 0x11891
+    }
+    X86_MEMF32(obj + 0xC8) = Scale(ctx, base, obj + 0x68, dbl);  // 0xCC920
+    std::memcpy(base + obj + 0x98, base + obj + 0x68, 48);       // 0x11990: the inverse from the world
+    Inverse33(base, obj + 0x98, dbl);                             // 0x33410
+    Vec33(base, obj + 0xBC, obj + 0x98, dbl);                     // 0x11770 on its translation
+    const uint32_t tx = X86_MEM32(obj + 0xBC);                    // 0x11620 three times: the sign flipped, fld, fstp
+    X86_MEMF32(obj + 0xBC) = float(Fb(tx ^ 0x80000000u));
+    const uint32_t ty = X86_MEM32(obj + 0xC0);
+    X86_MEMF32(obj + 0xC0) = float(Fb(ty ^ 0x80000000u));
+    const uint32_t tz = X86_MEM32(obj + 0xC4);
+    X86_MEMF32(obj + 0xC4) = float(Fb(tz ^ 0x80000000u));
+    X86_MEM8(obj + 0xEC) = uint8_t(X86_MEM8(obj + 0xEC) | 0x20u);
+    ctx.eax = ty;
+    ctx.ecx = tz;
+    ctx.edx = tx;
+    ctx.edi = edi;
+    ctx.esp = sp + 4;
+}
+
 void N220230(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp;
     const uint32_t out1 = X86_MEM32(sp + 4), out2 = X86_MEM32(sp + 8), p = X86_MEM32(sp + 12), c = X86_MEM32(sp + 20),
@@ -1831,6 +1978,45 @@ void PsetHook(X86Context& ctx, uint8_t* base) {
     N1A38F0(ctx, base);
 }
 
+// 0xCCE40's shadow check: the native, then the original from the same registers and object, compared (the registers,
+// the caller's two live x87 slots, the object from the local matrix to the parent pointer). Two slots: the original
+// calls 0x11770 (and 0x11680 with a parent), whose generated code uses six slots below the top, which in a ring of
+// eight are the caller's st2-st7 (their own checks compare two for the same reason). The parent is brought up to date
+// by the native's pass (through its own check, nested); the original's pass finds it so and returns at once
+std::atomic<uint64_t> g_world_calls{0}, g_world_diffs{0};
+[[gnu::noinline]] void WorldShadow(X86Context& ctx, uint8_t* base) {
+    const uint32_t obj = ctx.ecx, top0 = ctx.top;
+    constexpr uint32_t kOff = 0x38, kBytes = 0xCC;
+    uint8_t c0[kCtxBytes], cn[kCtxBytes], o0[kBytes], on[kBytes];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    std::memcpy(o0, base + obj + kOff, kBytes);
+    NCCE40(ctx, base);
+    std::memcpy(cn, &ctx, kCtxBytes);
+    std::memcpy(on, base + obj + kOff, kBytes);
+    std::memcpy(&ctx, c0, kCtxBytes);
+    std::memcpy(base + obj + kOff, o0, kBytes);
+    __imp__sub_000CCE40(ctx, base);
+    g_world_calls.fetch_add(1, std::memory_order_relaxed);
+    const X86Context& n = *reinterpret_cast<const X86Context*>(cn);
+    const char* what = nullptr;
+    if (std::memcmp(cn, &ctx, offsetof(X86Context, st)) != 0) what = "registers, flags or control words";
+    for (int k = 0; !what && k < 2; k++)
+        if (std::memcmp(&n.st[(top0 + k) & 7], &ctx.st[(top0 + k) & 7], sizeof(double)) != 0) what = "a caller's x87 slot";
+    if (!what && std::memcmp(&n.mm, &ctx.mm, kCtxBytes - offsetof(X86Context, mm)) != 0) what = "mm / xmm";
+    if (!what && std::memcmp(on, base + obj + kOff, kBytes) != 0) what = "the object's matrices";
+    if (what) {
+        g_world_diffs.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(20, "native: CCE40 differs from the original in %s (eax %08X/%08X ecx %08X/%08X edx %08X/%08X fsw "
+                  "%04X/%04X)", what, n.eax, ctx.eax, n.ecx, ctx.ecx, n.edx, ctx.edx, n.fsw, ctx.fsw);
+    }
+}
+
+[[gnu::noinline]] void WorldSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_world.load(std::memory_order_relaxed)) return __imp__sub_000CCE40(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return WorldShadow(ctx, base);
+    NCCE40(ctx, base);
+}
+
 // the same, with a switch of its own for the in-run A/B (g_native_copy, g_native_m2)
 template <void (*N)(X86Context&, uint8_t*), std::atomic<bool>* On>
 [[gnu::noinline]] void RunCopySlow(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
@@ -1890,6 +2076,8 @@ void UpdateNative() {
     g_native_ray.store(Opt().test_native && !b_off && !ray_off, std::memory_order_relaxed);
     const bool pset_off = s.ab_seconds && s.ab_target == "pset" && app::AbB();
     g_native_pset.store(Opt().test_native && !b_off && !pset_off, std::memory_order_relaxed);
+    const bool world_off = s.ab_seconds && s.ab_target == "world" && app::AbB();
+    g_native_world.store(Opt().test_native && !b_off && !world_off, std::memory_order_relaxed);
     g_native_bfull.store(!(s.ab_seconds && s.ab_target == "bounds" && app::AbB()), std::memory_order_relaxed);
     g_native_skin2.store(!(s.ab_seconds && s.ab_target == "skin2" && app::AbB()), std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
@@ -1915,6 +2103,7 @@ void UpdateNative() {
     g_native_fast_pupd.store(in_place && g_native_pupd.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_ray.store(in_place && g_native_ray.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_pset.store(in_place && g_native_pset.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_world.store(in_place && g_native_world.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -1941,6 +2130,8 @@ void UpdateNative() {
     LOGI("native: shadow 281C90 (the particle set-up): %llu calls compared (%llu with part B), %llu differ",
          (unsigned long long)g_pset_calls.load(), (unsigned long long)g_pset_bcalls.load(),
          (unsigned long long)g_pset_diffs.load());
+    LOGI("native: shadow CCE40 (the world and inverse matrices): %llu calls compared, %llu differ",
+         (unsigned long long)g_world_calls.load(), (unsigned long long)g_world_diffs.load());
 }
 }  // namespace game
 
@@ -2051,6 +2242,12 @@ X86_FUNC(sub_002D8330) {
     if (__builtin_expect(!g_pck.active, 1) || g_pck.seen || X86_MEM32(ctx.esp) != 0x281FACu)
         return __imp__sub_002D8330(ctx, base);
     PsetHook(ctx, base);
+}
+// a renderable's world and inverse matrices (2026-11-28): out of line (its recursion for the parent goes through this
+// entry), its own shadow check (WorldShadow)
+X86_FUNC(sub_000CCE40) {
+    if (__builtin_expect(game::g_native_fast_world.load(std::memory_order_relaxed), 1)) return NCCE40(ctx, base);
+    WorldSlow(ctx, base);
 }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
