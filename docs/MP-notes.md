@@ -1705,6 +1705,21 @@ unlisted level, and a docked run, which needs the console in its dock.
   23.55, B 24.14), T 23.89, U 23.55 ms. **U 23.54 against T 23.95: 0.41 ms, 1.7 % less.** No error lines. **U is
   0.1.22: 23.54 ms (42.5 fps), 26.3 % less than 0.1.10's 31.94.** The card keeps U with the shipping settings, the
   developer file `.off`.
+- **The ray against a sphere 0x220230 as a native** (`N220230`, 2026-11-28; 1.5 % of the game thread): cdecl with six
+  arguments (out1, out2, p, r, c, d), returns 0-3. Q = p - c, N = d - c, M = p - d, K the unit N (globals 0x51B638-
+  0x51B66B), the discriminant from K . Q, out1 = c + t K, out2 the unit (out1 - p). 0x118C0, 0x11860, 0x11891 and
+  0x124E0's work inline (`Sub3`, `Scale3`, `Add3`, the normalisation). It reuses its argument slots for r^2, |N|^2
+  then K . Q, the root and t: those lie above the returned esp, so the native writes them as the original does (unlike
+  the dead stack); ecx is |Q|^2 as a float (the slot it pushed at entry), edx each exit's last callee's. Its own
+  shadow check (`RayShadow`: registers, status word, three live x87 slots, the globals, the six argument slots, both
+  outputs). ab_target "ray".
+- **V** (U plus the ray; commit 94803ea; NRO cdecc41a, 27,740,066 bytes). Ryujinx shadow check (`p1_l1b-1`,
+  `p2_l2b-1`; free commit 8.8 GB again): no error lines, 0x220230 2,892,601 and 1,384,368 calls, 0 differ, every other
+  native 0. **Console** (`out/console/v1`, `mp_103`-`mp_107`, handheld, 1020 MHz, Docks B-1; runs V1-V5): V 23.36, U
+  23.56, V ray A/B (A 23.31, B 23.42), U 23.47 (spread 0.53), V 22.96 ms. The session ran faster towards its end, so
+  the control runs (V 23.16 against U 23.51: 0.35 ms) overstate it; the in-run A/B gives 0.12 ms (0.5 %). No error
+  lines. **V is 0.1.23: about 23.2 ms (43 fps), 27 % less than 0.1.10's 31.94.** The card keeps V with the shipping
+  settings, the developer file `.off`.
 - **Next candidates** (from `prof_096`, the game thread): 0x281C90 (3.3 %, the particle draw set-up: its calls of
   0x2D8330 and a virtual call need a native that calls back into the game), the bounds and skinning natives (3.6 % and
   2.9 %: already native, their loops could be made tighter), 0x23BFC6 (2.6 %, the per-object loop), 0x1B3C70 (2.1 %),
