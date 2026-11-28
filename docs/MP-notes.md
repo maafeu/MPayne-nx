@@ -1783,3 +1783,16 @@ unlisted level, and a docked run, which needs the console in its dock.
     generated code uses six slots of its own below the top, and in a ring of eight those are the caller's st2-st4: so
     a caller of 0x281C90 has at most two live slots (0x117E0's own shadow check compares two for the same reason).
     Part B now compares two.
+  - **Z2** (the check fixed, the rectangle's lambda inlined; commits 6866c64 and 2df2e82; NRO 7986e578, 27,760,546
+    bytes, the same size as Z: the card's NRO hash read back before every run). **Ryujinx** (`p1_l1b-1`, `p2_l2b-1`):
+    no error lines; 0x281C90 1,821 and 558,964 calls compared, every one with part B, 0 differ; every other native 0;
+    the state marks 0 misses.
+- **The z1 series** (2026-11-28, 06:05-07:20; `out/console/z1`, `mp_112`-`mp_119`, handheld, 1020 MHz, Docks B-1, 30 s
+  halves; the card's NRO hash checked before each run): Z1 Y 22.65; Z2 V 22.82; Z3 Z2 22.52; Z4 Z2 pset A/B (A 22.61,
+  B 22.84: **0.23 ms**); Z5 Z2 state A/B (A 22.57, B 22.88: **0.31 ms**); Z6 Z2 files A/B (A 22.55, B 22.54:
+  nothing); Z7 Z2 22.53; Z8 V 22.88 ms. **Z2 22.53 against V 22.85 in mirrored order (V Z2 ... Z2 V): 0.33 ms, 1.4 %
+  less.** The two A/Bs add up to more than the controls show (a B half's way through the out-of-line dispatch costs
+  something of its own): the controls are the measure. The file cache is kept although neutral in a held level (exact,
+  and the queries come in bursts when sounds load). No error lines in any run. The console ran faster this session
+  than in the v1 series (V 22.85 here against 23.2 there): numbers across sessions are not compared.
+  **Z2 is 0.1.24: 22.5 ms (44.4 fps) in this session, 1.4 % less than 0.1.23 measured beside it.**
