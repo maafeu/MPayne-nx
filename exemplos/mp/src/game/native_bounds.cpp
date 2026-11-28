@@ -58,13 +58,10 @@ inline float Flt(uint32_t u) {
     return f;
 }
 inline double F(uint32_t bits) { return double(Flt(bits)); }
-// x87_compare's condition bits (C0, C2, C3). MPayne-nx (2026-11-28): one quiet compare and no branches, as
-// x87_compare itself (runtime/cpu/x86_ops.h): the same bits for every pair (19 % of this native's samples in prof_096
-// were on the branchy form)
+// x87_compare's condition bits (C0, C2, C3)
 inline uint16_t CmpD(double a, double b) {
-    const uint32_t c0 = !__builtin_isgreaterequal(a, b), c3 = !__builtin_islessgreater(a, b),
-                   c2 = __builtin_isunordered(a, b);
-    return uint16_t((c0 << 8) | (c2 << 10) | (c3 << 14));
+    if (std::isnan(a) || std::isnan(b)) return 0x4500;
+    return a > b ? 0 : a < b ? 0x0100 : 0x4000;
 }
 inline uint16_t Cmp(uint32_t a, uint32_t b) { return CmpD(F(a), F(b)); }
 
