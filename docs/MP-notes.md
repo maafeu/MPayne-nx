@@ -1573,3 +1573,38 @@ unlisted level, and a docked run, which needs the console in its dock.
   26.80; K2 (type_info::name and the set-up's fast paths, six more inlined) 26.42; L (float skinning and bounds) 26.21;
   M (the depth sort) 25.61; **P (the particles' vector add) 25.13, 39.8 fps: 21.3 % less**. 60 at stock needs 16.7 ms,
   1.5 times less than now.
+- **The next candidates, read but not started** (from `prof_081`):
+  - **0x23BD80 / 0x23BFC6** (2.4 %): the per-object loop that builds the depth-sort list: each object's world matrix
+    (0x11680, 0x117E0, 0x11770: natives, 40 % of the samples), its depth (three products and sums), the 56-byte element
+    copy-constructed (0x12190) and pushed (0x23A080: with capacity, 0x1A2820 copies it in under an SEH frame; else
+    0x239500 reallocates), then 0x1A5340, whose insertion sort is native. Half the samples are the generated glue between
+    the natives; a native would be the whole loop.
+  - **0x281C90** (5.2 %): the particle draw set-up: the globals at 0x51F598-0x51F5D4 filled from the particle's 16-bit
+    fields, colour and size interpolation (0xF42D0, 0x1A820), two branches by particle type, an `idiv`. **0x281380**
+    (4.3 %): the particle update, 81 x87 instructions, 33 16-bit loads and stores, recursion. Each a few hours with the
+    shadow check.
+  - **The render thread's wait** (2.4 %): 8 waits a frame, 0.58 ms, all "resource": the title locks a buffer the render
+    thread's queue still reads (BlockOnResource / BlockUntilNotBusy). Removing them means copying such a buffer's
+    contents into the queue at record time: a renderer change with the picture at stake, not taken while the user is away.
+- **The PC as a proxy, again:** the PC's GPU idled with the display asleep (4 fps), so its scripted menu presses landed
+  before the menus were ready and a twelve-level sweep loaded no level after the first. The shadow sweep was moved to
+  the emulator (the Switch build has the same shadow check: `test_shadow = true` in a toml passed by `-Toml`).
+- **The shadow check on the Switch build: the generated code fuses, the natives do not** (2026-11-27, 19:20-20:05). Nine
+  levels in Ryujinx with `test_shadow = true` (`p1_l1b-1`, `p1_l2-1`, `p1_l3b-3`, `p1_l4-2`, `p2_l1-3`, `p3_l1-3`,
+  `p3_l2b-2`, `p3_l5b-1`, `p3_l6-2`; parts Ia to IIIb; the script `emu_shadow_sweep.ps1` in the session's scratchpad,
+  each run's toml put back by `run_ryujinx.ps1`, the developer file and `Config.json` after): no error lines, every
+  native 0 differences in every level **except** 0x11770 (about 30 % of its calls), 0x117E0 (about 20 %), 0x11680 (about
+  5 %) and the skinning loop (every call), all in "the object's memory" (the computed floats), never in registers or
+  the stack. The PC build had 0 for all four. **The cause, checked in the Switch ELF:** the generated originals contain
+  fused multiply-adds (`fmadd` / `fmsub`): 6 each in `__imp__sub_00011770`, `__imp__sub_000117E0`,
+  `__imp__sub_00011680`, 64 in `__imp__sub_002E8850`; the natives' copies none. GCC compiles the generated code with
+  its default `-ffp-contract=fast`: where the x87 code rounds a product to float and then adds, GCC narrows the casts
+  to float operations and fuses them, skipping that rounding. The natives' files have `fp-contract=off`, so **on the
+  Switch the natives give the x87's results and the generated code they replace does not**, by a last bit here and
+  there. The PC (x64 without FMA) cannot fuse, which is why its shadow check found nothing. This has held since the
+  first natives (2026-11-25): on the Switch each native moved some last bits from the generated code's result to the
+  x87's. The notes called the generated code's fusing "a last-bit difference of the kind the builds already have";
+  that stands, and it now has a measure. **Not changed here:** compiling the generated code with `-ffp-contract=off`
+  would make the whole Switch build compute as the x87 (and as the PC build), changing last bits of the picture against
+  every Switch build so far: the user's decision ("anything that changes the picture is a separate config and my
+  decision"). A trial build with it (`PORT_LTO_EXTRA=-ffp-contract=off`) is measured below so the decision has numbers.
