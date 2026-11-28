@@ -1653,3 +1653,17 @@ unlisted level, and a docked run, which needs the console in its dock.
   component's, out's floats; not its frame, the floor's, t's slot (dead stack) nor its own two x87 slots. The floor's
   other paths and an out or this in the dead stack run the original. Its own shadow check compares out (`CurveShadow`).
   Off the inline list too. ab_target "curve".
+- **R and S** (R: the compare and the float-to-int natives, NRO dd692dba, 27,805,602 bytes, built to check it links;
+  S: R plus the curve, 3f1640c6, 27,793,314 bytes, commit 1d36e23). **Ryujinx with the shadow check** (`p1_l1b-1`,
+  `p2_l2b-1`, 120 s each): no error lines, every native 0 differences; in Docks B-1 0x1A820 4,164,584 calls, 0x1A880
+  3,823,603, 0xF42D0 2,974,691 (and the earlier natives as before, e.g. 0xE3390 51.6 million).
+  **Console** (`out/console/s1`, `mp_085`-`mp_090`, handheld, 1020 MHz, Docks B-1, 30 s halves; runs S1-S6 in
+  `out/console/cg1/times.txt`): S 24.32, Q 25.15, S curve A/B (A 24.26, B 24.64), S ftol A/B (A 24.24, B 24.25), Q
+  24.99, S 24.32 ms. **S 24.32 against Q 25.07: 0.75 ms, 3.0 % less**; the curve 0.38 ms of it (A/B); the float-to-int
+  natives nothing measurable (most of their calls were in the curve, which now rounds its index itself; the rest cost
+  about the same either way: kept, exact and neutral), so about 0.37 ms is the compare. No error lines. **S is 0.1.20:
+  24.32 ms (41.1 fps), 23.9 % less than 0.1.10's 31.94.** The card keeps S with the shipping settings (aa65e618), the
+  developer file `.off`.
+- **Next candidates** (from the innermost profile): `NE3390i` (3.2 %: its format is IEEE half precision, which the
+  CPU converts in one instruction; much of its time sits on the 16-bit load itself, so the gain is uncertain); the
+  rest of 0x281C90 (its own 27 %) and 0x281380; 0x23BD80's per-object loop; `x86_icall` 1.5 %.
