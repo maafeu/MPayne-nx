@@ -52,6 +52,7 @@ X86_EXTERN_FUNC(__imp__sub_0001A820);
 X86_EXTERN_FUNC(__imp__sub_0001A880);
 X86_EXTERN_FUNC(__imp__sub_000F42D0);
 X86_EXTERN_FUNC(__imp__sub_00281380);
+X86_EXTERN_FUNC(__imp__sub_00220230);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -68,6 +69,7 @@ std::atomic<bool> g_native_part{true};  // the particles' 16-bit vector add 0x28
 std::atomic<bool> g_native_ftol{true};  // the float-to-int routines 0x1A820 and 0x1A880 (2026-11-27); ab_target "ftol"
 std::atomic<bool> g_native_curve{true}; // the curve sample 0xF42D0 (2026-11-27); ab_target "curve"
 std::atomic<bool> g_native_pupd{true};  // the particle step 0x281380 (2026-11-28); ab_target "pupd"
+std::atomic<bool> g_native_ray{true};   // the ray against a sphere 0x220230 (2026-11-28); ab_target "ray"
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -83,6 +85,7 @@ std::atomic<bool> g_native_fast_part{true};
 std::atomic<bool> g_native_fast_ftol{true};
 std::atomic<bool> g_native_fast_curve{true};
 std::atomic<bool> g_native_fast_pupd{true};
+std::atomic<bool> g_native_fast_ray{true};
 }  // namespace game
 
 namespace {
@@ -994,6 +997,148 @@ PartOut PartStep(X86Context& ctx, uint8_t* base, uint32_t self, float t, float k
     return o;
 }
 
+// 0x220230 (2026-11-28): a ray against a sphere (cdecl: out1, out2, p, r, c, d; returns 0-3), 1.5 % of the game thread
+// in prof_096. Q = p - c, N = d - c, M = p - d (globals 0x51B644, 0x51B65C, 0x51B638; K at 0x51B650 the unit N; 0x51B668
+// their set-up flags); inside = |Q|^2 < r^2. N of length 0 returns inside; inside with |M|^2 < r^2 returns 1; else
+// t from K . Q and the discriminant (r^2 - |Q|^2 + (K . Q)^2: none returns 0), out1 = c + t K, out2 = the unit
+// (out1 - p), returning 2 + inside. Each x87 operation, square root and compare as the generated code does them
+// (0x118C0, 0x11860, 0x11890 and 0x124E0's work inline). Left as the original leaves them: eax, ecx (|Q|^2 as a float:
+// the slot it pushed at entry, popped at the end), edx (each exit's last callee's: c, d, or the scale routine's
+// argument address), the status word, the globals, and its argument slots, which it uses for r^2, |N|^2 then K . Q,
+// and the root (above the returned esp: written as it writes them). Not written: its frame and the callees' below the
+// returned esp, nor the x87 slots its temporaries and 0x124E0's used (five below the top). A vector in that stack or
+// in the globals runs the original
+inline double Sq3(uint8_t* base, uint32_t v, bool dbl) {  // z z + y y, then + x x
+    return R(dbl, R(dbl, R(dbl, F(v + 8) * F(v + 8)) + R(dbl, F(v + 4) * F(v + 4))) + R(dbl, F(v) * F(v)));
+}
+inline void Sub3(uint8_t* base, uint32_t v, uint32_t w, bool dbl) {  // 0x118C0: v -= w
+    const double x = R(dbl, F(v) - F(w)), y = R(dbl, F(v + 4) - F(w + 4)), z = R(dbl, F(v + 8) - F(w + 8));
+    X86_MEMF32(v) = float(x);
+    X86_MEMF32(v + 4) = float(y);
+    X86_MEMF32(v + 8) = float(z);
+}
+inline void Add3(uint8_t* base, uint32_t v, uint32_t w, bool dbl) {  // 0x11891: v += w
+    const double x = R(dbl, F(v) + F(w)), y = R(dbl, F(v + 4) + F(w + 4)), z = R(dbl, F(v + 8) + F(w + 8));
+    X86_MEMF32(v) = float(x);
+    X86_MEMF32(v + 4) = float(y);
+    X86_MEMF32(v + 8) = float(z);
+}
+inline void Scale3(uint8_t* base, uint32_t v, double s, bool dbl) {  // 0x11860: v *= s
+    const double x = R(dbl, s * F(v)), y = R(dbl, s * F(v + 4)), z = R(dbl, s * F(v + 8));
+    X86_MEMF32(v) = float(x);
+    X86_MEMF32(v + 4) = float(y);
+    X86_MEMF32(v + 8) = float(z);
+}
+inline void Copy3(uint8_t* base, uint32_t dst, uint32_t src) {
+    const uint32_t a = X86_MEM32(src), b = X86_MEM32(src + 4), c = X86_MEM32(src + 8);
+    X86_MEM32(dst) = a;
+    X86_MEM32(dst + 4) = b;
+    X86_MEM32(dst + 8) = c;
+}
+
+void N220230(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp;
+    const uint32_t out1 = X86_MEM32(sp + 4), out2 = X86_MEM32(sp + 8), p = X86_MEM32(sp + 12), c = X86_MEM32(sp + 20),
+                   d = X86_MEM32(sp + 24);
+    for (const uint32_t v : {out1, out2, p, c, d})
+        if (!Apart(v, 12, sp - 0x40, 0x5C) || !Apart(v, 12, 0x51B638, 0x34)) return __imp__sub_00220230(ctx, base);
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    const double zero = F(0x3B21D8), one = F(0x3B21D4);
+    constexpr uint32_t kM = 0x51B638, kQ = 0x51B644, kK = 0x51B650, kN = 0x51B65C, kFlags = 0x51B668;
+    uint32_t f = X86_MEM32(kFlags);
+    const uint32_t order[4] = {kN, kK, kQ, kM};
+    for (int i = 0; i < 4; i++) {
+        if (f & (1u << i)) continue;
+        f |= 1u << i;
+        X86_MEM32(kFlags) = f;
+        X86_MEM32(order[i]) = 0;
+        X86_MEM32(order[i] + 4) = 0;
+        X86_MEM32(order[i] + 8) = 0;
+    }
+    Copy3(base, kQ, p);
+    Sub3(base, kQ, c, dbl);
+    const double q2 = Sq3(base, kQ, dbl);
+    const float q2f = float(q2);  // fst [esp+0x10]: the slot ecx was pushed to, popped into ecx at the end
+    const float r2f = float(R(dbl, F(sp + 16) * F(sp + 16)));
+    X86_MEMF32(sp + 16) = r2f;
+    x87_compare(ctx, q2, double(r2f));
+    const bool inside = __builtin_isless(q2, double(r2f));
+    ctx.ecx = Bits(q2f);
+    ctx.esp = sp + 4;
+    Copy3(base, kN, d);
+    Sub3(base, kN, c, dbl);
+    const double n2 = Sq3(base, kN, dbl);
+    X86_MEMF32(sp + 12) = float(n2);
+    x87_compare(ctx, n2, zero);
+    if (n2 == zero) {
+        ctx.eax = inside;
+        ctx.edx = c;
+        return;
+    }
+    Copy3(base, kM, p);
+    Sub3(base, kM, d, dbl);
+    if (inside) {
+        const double m2 = Sq3(base, kM, dbl);
+        x87_compare(ctx, m2, double(r2f));
+        if (__builtin_isless(m2, double(r2f))) {
+            ctx.eax = 1;
+            ctx.edx = d;
+            return;
+        }
+    }
+    const float sqnf = float(R(dbl, std::sqrt(double(X86_MEMF32(sp + 12)))));  // fld |N|^2; fsqrt; fstp over d
+    X86_MEMF32(sp + 24) = sqnf;
+    Copy3(base, kK, kN);
+    Scale3(base, kK, double(float(R(dbl, one / double(sqnf)))), dbl);
+    const double dot = R(dbl, R(dbl, R(dbl, F(kQ + 8) * F(kK + 8)) + R(dbl, F(kQ + 4) * F(kK + 4))) + R(dbl, F(kQ) * F(kK)));
+    const float dotf = float(dot);
+    X86_MEMF32(sp + 12) = dotf;
+    const double disc = R(dbl, R(dbl, dot * double(dotf)) + R(dbl, double(r2f) - double(q2f)));
+    x87_compare(ctx, disc, zero);  // fcom
+    if (__builtin_islessequal(disc, zero)) {
+        ctx.eax = 0;
+        ctx.edx = sp - 24;
+        return;
+    }
+    const double s = R(dbl, std::sqrt(disc));
+    const double t1 = R(dbl, double(dotf) - s);
+    const float t1f = float(t1);
+    X86_MEMF32(sp + 16) = t1f;
+    if (inside) {
+        x87_compare(ctx, t1, zero);
+        bool far = __builtin_isless(t1, zero);
+        if (!far) {
+            x87_compare(ctx, double(t1f), double(sqnf));
+            far = __builtin_isgreater(double(t1f), double(sqnf));
+        }
+        if (far) X86_MEMF32(sp + 16) = float(R(dbl, s + double(dotf)));
+    } else {
+        x87_compare(ctx, double(t1f), zero);
+        bool miss = __builtin_isless(double(t1f), zero);
+        if (!miss) {
+            x87_compare(ctx, double(t1f), double(sqnf));
+            miss = __builtin_isgreater(double(t1f), double(sqnf));
+        }
+        if (miss) {
+            ctx.eax = 0;
+            ctx.edx = sp - 24;
+            return;
+        }
+    }
+    Copy3(base, out1, kK);
+    Scale3(base, out1, F(sp + 16), dbl);
+    Add3(base, out1, c, dbl);
+    Copy3(base, out2, out1);
+    Sub3(base, out2, p, dbl);
+    // 0x124E0: out2 normalised: its length's square root compared with 0 (the condition bits stay), then out2 *= 1 / len
+    // as a float (0 for a zero length)
+    const double len = R(dbl, std::sqrt(Sq3(base, out2, dbl)));
+    x87_compare(ctx, len, zero);
+    Scale3(base, out2, double(len == zero ? 0.0f : float(R(dbl, one / len))), dbl);
+    ctx.eax = 2u + (inside ? 1u : 0u);
+    ctx.edx = sp - 32;
+}
+
 void NF281380(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, self = ctx.ecx;
     if (!Apart(self, 0x18, sp - 0x4000, 0x4010) || X86_MEM32(X86_MEM32(X86_MEM32(self)) + 8) > 2)
@@ -1202,6 +1347,53 @@ bool g_pupd_in_shadow = false;
     NF281380(ctx, base);
 }
 
+// the ray's shadow check: both from the same state; the registers (the status word among them), the caller's three live
+// x87 slots, the globals, the six argument slots and both outputs compared
+std::atomic<uint64_t> g_ray_calls{0}, g_ray_diffs{0};
+[[gnu::noinline]] void RayShadow(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, top0 = ctx.top, o1 = X86_MEM32(sp + 4), o2 = X86_MEM32(sp + 8);
+    constexpr uint32_t kG = 0x51B638, kGBytes = 0x34;
+    uint8_t c0[kCtxBytes], cn[kCtxBytes], g0[kGBytes], gn[kGBytes], a0[24], an[24], x0[12], xn[12], y0[12], yn[12];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    std::memcpy(g0, base + kG, kGBytes);
+    std::memcpy(a0, base + sp + 4, 24);
+    std::memcpy(x0, base + o1, 12);
+    std::memcpy(y0, base + o2, 12);
+    N220230(ctx, base);
+    std::memcpy(cn, &ctx, kCtxBytes);
+    std::memcpy(gn, base + kG, kGBytes);
+    std::memcpy(an, base + sp + 4, 24);
+    std::memcpy(xn, base + o1, 12);
+    std::memcpy(yn, base + o2, 12);
+    std::memcpy(&ctx, c0, kCtxBytes);
+    std::memcpy(base + kG, g0, kGBytes);
+    std::memcpy(base + sp + 4, a0, 24);
+    std::memcpy(base + o1, x0, 12);
+    std::memcpy(base + o2, y0, 12);
+    __imp__sub_00220230(ctx, base);
+    g_ray_calls.fetch_add(1, std::memory_order_relaxed);
+    const X86Context& n = *reinterpret_cast<const X86Context*>(cn);
+    const char* what = nullptr;
+    if (std::memcmp(cn, &ctx, offsetof(X86Context, st)) != 0) what = "registers, flags or control words";
+    for (int k = 0; !what && k < 3; k++)
+        if (std::memcmp(&n.st[(top0 + k) & 7], &ctx.st[(top0 + k) & 7], sizeof(double)) != 0) what = "a caller's x87 slot";
+    if (!what && std::memcmp(&n.mm, &ctx.mm, kCtxBytes - offsetof(X86Context, mm)) != 0) what = "mm / xmm";
+    if (!what && std::memcmp(gn, base + kG, kGBytes) != 0) what = "the globals";
+    if (!what && std::memcmp(an, base + sp + 4, 24) != 0) what = "the argument slots";
+    if (!what && (std::memcmp(xn, base + o1, 12) != 0 || std::memcmp(yn, base + o2, 12) != 0)) what = "the outputs";
+    if (what) {
+        g_ray_diffs.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(20, "native: 220230 differs from the original in %s (eax %08X/%08X ecx %08X/%08X edx %08X/%08X fsw "
+                  "%04X/%04X)", what, n.eax, ctx.eax, n.ecx, ctx.ecx, n.edx, ctx.edx, n.fsw, ctx.fsw);
+    }
+}
+
+[[gnu::noinline]] void RaySlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_ray.load(std::memory_order_relaxed)) return __imp__sub_00220230(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return RayShadow(ctx, base);
+    N220230(ctx, base);
+}
+
 [[gnu::noinline]] void SortSlow(X86Context& ctx, uint8_t* base) {
     if (!game::g_native_sort.load(std::memory_order_relaxed)) return __imp__sub_001A38F0(ctx, base);
     if (game::g_native_shadow.load(std::memory_order_relaxed)) return SortShadow(ctx, base);
@@ -1263,6 +1455,8 @@ void UpdateNative() {
     g_native_curve.store(Opt().test_native && !b_off && !curve_off, std::memory_order_relaxed);
     const bool pupd_off = s.ab_seconds && s.ab_target == "pupd" && app::AbB();
     g_native_pupd.store(Opt().test_native && !b_off && !pupd_off, std::memory_order_relaxed);
+    const bool ray_off = s.ab_seconds && s.ab_target == "ray" && app::AbB();
+    g_native_ray.store(Opt().test_native && !b_off && !ray_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     g_native_hcvt.store(!(s.ab_seconds && s.ab_target == "hcvt" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
@@ -1284,6 +1478,7 @@ void UpdateNative() {
     g_native_fast_ftol.store(in_place && g_native_ftol.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_curve.store(in_place && g_native_curve.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_pupd.store(in_place && g_native_pupd.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_ray.store(in_place && g_native_ray.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -1305,6 +1500,8 @@ void UpdateNative() {
          (unsigned long long)g_curve_calls.load(), (unsigned long long)g_curve_diffs.load());
     LOGI("native: shadow 281380 (the particle step): %llu calls compared, %llu differ",
          (unsigned long long)g_pupd_calls.load(), (unsigned long long)g_pupd_diffs.load());
+    LOGI("native: shadow 220230 (the ray against a sphere): %llu calls compared, %llu differ",
+         (unsigned long long)g_ray_calls.load(), (unsigned long long)g_ray_diffs.load());
 }
 }  // namespace game
 
@@ -1398,6 +1595,11 @@ X86_FUNC(sub_000F42D0) {
 X86_FUNC(sub_00281380) {
     if (__builtin_expect(game::g_native_fast_pupd.load(std::memory_order_relaxed), 1)) return NF281380(ctx, base);
     PupdSlow(ctx, base);
+}
+// the ray against a sphere (2026-11-28): out of line, its own shadow check (RayShadow)
+X86_FUNC(sub_00220230) {
+    if (__builtin_expect(game::g_native_fast_ray.load(std::memory_order_relaxed), 1)) return N220230(ctx, base);
+    RaySlow(ctx, base);
 }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
