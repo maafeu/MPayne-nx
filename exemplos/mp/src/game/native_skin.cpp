@@ -173,7 +173,8 @@ void LoopT(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count
 // value is read for every vertex: an index of 0-255, always inside the table). Each vertex's operations are LoopT's,
 // in the same order and with the same rounding; what is left besides the vertices (the temporaries, the weight, the
 // squared length, the condition bits) is the last vertex's. An odd count's last vertex is a pass of one lane.
-// ab_target "skin2" runs LoopT in B halves.
+// On the console it lost: 21.44 ms a frame against LoopT's 21.37 (series a1, run A4, Docks B-1 at 1020 MHz), so it
+// is off; ab_target "skin2" runs it in B halves (LoopT in A halves).
 struct Last {
     uint32_t tmp[3], pos[3], nrm[3], weight, len2;
     uint16_t cc;

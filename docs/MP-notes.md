@@ -1861,9 +1861,35 @@ From `prof_120` (0.1.24, Docks B-1). Every change is exact and has its own ab_ta
   was then refused by this session's permission check: a console run needs the user's word, and the note that runs
   go ahead while the user is away (written by this session) does not count as that. Nothing was launched. The card
   was put back at once: the shipping settings (aa65e618, read back), the developer file `.off`; the NRO is 0.1.24.
-  **Waiting for the user's word** for the a1 series; the Max Payne 2 session no longer runs, so nothing else shares
-  the console. With AC checked, the plan adds AC after AB's controls: Z2, AC, AC bounds, AC skin2, AC hcvt, AC world,
-  AC, Z2 (AC holds every change; each A/B turns one off in its B halves).
+  The user gave their word later ("Yes, run it"); the series ran with AC, which holds every change: Z2, AC, AC
+  bounds, AC skin2, AC hcvt, AC world, AC, Z2 (each A/B turns one change off in its B halves). Results below.
+- **The a1 series** (2026-11-28, 13:19-14:36 PC time; the user: "Yes, run it"; `out/console/a1`, `mp_121`-`mp_128`,
+  handheld, 1020 MHz, Docks B-1, 30 s halves; the card's NRO hash read before each run; the Max Payne 2 session told
+  before and after). The Home menu's selection was on Arkanoid (the Max Payne 2 session launches from it): moved one
+  tile right and read again before A1; after that each launch left Max Payne selected. No error lines in any run.
+
+  | Run | NRO | Settings | ms a frame |
+  |---|---|---|---|
+  | A1 | Z2 (0.1.24, 7986e578) | none | 22.43 |
+  | A2 | AC (939761bd) | none | 21.27 |
+  | A3 | AC | bounds | A 21.45, B 22.18 (`Native2FC3C0`): **0.73** |
+  | A4 | AC | skin2 | A 21.44, B 21.37 (`LoopT`): **-0.08**, the two lanes slower |
+  | A5 | AC | hcvt | A 21.27, B 22.04: 0.77, but the B halves also run 0xE3390 through the slower dispatch (`NE3390i`, the fast path off), so not all of it is `H16f` |
+  | A6 | AC | world | A 21.41, B 21.66 (the original 0xCCE40): **0.26** |
+  | A7 | AC | none | 21.38 |
+  | A8 | Z2 | none | 22.56 |
+
+  **AC 21.33 against 0.1.24's 22.50 in mirrored order (Z2 AC ... AC Z2): 1.17 ms, 5.2 % less.** The A/Bs add up to
+  more (1.68) than the controls show, as before: a B half's way through the out-of-line dispatch costs something of
+  its own. The two-lane skinning loop lost (as the branch-free condition bits did in W): `LoopN` is now off,
+  `LoopT` runs, and ab_target "skin2" turns `LoopN` on in B halves. The card was put back at once: NRO 7986e578,
+  toml aa65e618, the developer file `.off`, all read back.
+- **What the numbers say about the user's two questions** (estimates, not measured): **30 locked in handheld at
+  stock**: Docks B-1, the heaviest level measured, now takes 21.3 ms of the game thread's work at 1020 MHz against the
+  33.3 ms a frame at 30, so the 1785 MHz raise for Docks B-1 and B-2 (`cpu_clock_levels`, chosen when they took 33-35
+  ms) looks no longer needed; the render thread and the GPU are not measured at 30. **60 in handheld at 1785 MHz**:
+  the measured scaling from 1020 to 1785 (x1.64) gives Docks B-1 about 13 ms against 16.7; not measured, and
+  handheld keeps the stock memory (1331 MHz) and GPU clocks, and 1785 held for a session costs battery and heat.
 - **Leads read on the way, not taken**: the game thread's 2.31 % in `svcWait` is `BlockOnResource` waiting for the
   render thread to pass the last draw that read a buffer the game is about to write; the hand-off already goes in
   batches of 64 commands, so the wait is fine-grained and means the render thread really is behind there.

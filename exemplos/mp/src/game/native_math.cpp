@@ -76,7 +76,7 @@ std::atomic<bool> g_native_pupd{true};  // the particle step 0x281380 (2026-11-2
 std::atomic<bool> g_native_ray{true};   // the ray against a sphere 0x220230 (2026-11-28); ab_target "ray"
 std::atomic<bool> g_native_pset{true};  // the particle draw set-up 0x281C90 (2026-11-28); ab_target "pset"
 std::atomic<bool> g_native_bfull{true}; // the whole bounds function 0x2FC3C0 (2026-11-28); ab_target "bounds" runs its loops' native
-std::atomic<bool> g_native_skin2{true}; // the skinning loop two vertices a pass (2026-11-28); ab_target "skin2" runs LoopT
+std::atomic<bool> g_native_skin2{false}; // the skinning loop two vertices a pass (2026-11-28): 0.08 ms slower on the console (a1, A4), off; ab_target "skin2" runs it in B halves
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -2079,7 +2079,7 @@ void UpdateNative() {
     const bool world_off = s.ab_seconds && s.ab_target == "world" && app::AbB();
     g_native_world.store(Opt().test_native && !b_off && !world_off, std::memory_order_relaxed);
     g_native_bfull.store(!(s.ab_seconds && s.ab_target == "bounds" && app::AbB()), std::memory_order_relaxed);
-    g_native_skin2.store(!(s.ab_seconds && s.ab_target == "skin2" && app::AbB()), std::memory_order_relaxed);
+    g_native_skin2.store(s.ab_seconds && s.ab_target == "skin2" && app::AbB(), std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     g_native_hcvt.store(!(s.ab_seconds && s.ab_target == "hcvt" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
