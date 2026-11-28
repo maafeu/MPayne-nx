@@ -1557,3 +1557,7 @@ unlisted level, and a docked run, which needs the console in its dock.
   written (the dead stack). `Shadow` takes a `stack` switch for such natives (the window below esp not compared). PC
   shadow check (Docks B-2): 140,456 calls, 0 differences; every other native 0. Group switch `g_native_part`,
   `ab_target = "part"`.
+- **P on the console** (`out/console/p1`, 18:10-18:50): in-run A/B `ab_target = "part"` (`mp_077`): A (the native)
+  24.87-24.89 ms, B (the original) 25.19-25.33 ms: 0.39 ms. Control runs P, M, P (the card's NRO hash checked): P
+  25.07 and 25.18 ms, M 25.61 ms (as in both its runs before). **P is 0.1.18: 25.13 ms a frame (39.8 fps), 1.9 % less
+  than 0.1.17 and 21.3 % less than 0.1.10's 31.94.** No error lines. The card keeps P with the shipping settings.
