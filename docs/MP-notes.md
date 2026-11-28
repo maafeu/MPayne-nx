@@ -1680,6 +1680,32 @@ unlisted level, and a docked run, which needs the console in its dock.
   out of line), S 24.32, T 24.10 ms. **T 24.05 against S 24.30: 0.25 ms, 1.0 % less.** No error lines. **T is
   0.1.21: 24.05 ms (41.6 fps), 24.7 % less than 0.1.10's 31.94.** The card keeps T with the shipping settings, the
   developer file `.off`.
-- **Next candidates** (from the innermost profile of 0.1.18): the rest of 0x281C90 (its own 27 %) and 0x281380 (the
-  particle update); 0x23BD80's per-object loop; `x86_icall` 1.5 %; the render thread's waits (the user's decision).
-  A fresh profile of 0.1.21 should come first.
+- **The profile of 0.1.21** (`out/console/prof5`, `mp_096` / `prof_096.bin`, Docks B-1 at 1020 MHz, from 150 s;
+  `report_all.txt`, `report_slot0.txt`, `inner_096.txt`). This time the profiler also sampled the render thread (slot
+  1, 11.8 % of the samples): 88 % of its samples wait for work, so it has room; the game thread (slot 0) waits 2.3 %.
+  Game thread, self time: 0x281380 4.1 %, the bounds native 3.6 %, 0x281C90 3.3 %, the float skinning loop 2.9 %,
+  0x23BFC6 2.6 %, 0x1B3C70 2.1 %, 0x10CCE0 1.8 %, `x86_icall` 1.8 %, the render hand-off 1.8 %. Innermost (all
+  threads): `x87_compare` 0.88 % (3.74 in 0.1.18), `NE3390h` 2.1 % (`NE3390i` 3.2).
+- **The particle step 0x281380 as a native** (`NF281380` / `PartStep`, 2026-11-28): a leaf once its callees are
+  natives (0xE3390, 0xE3300, 0x11860, 0x280DE0; 0x12420 the vector length and 0x115A0 the reciprocal square root it
+  calls, both reproduced: `Len12420`, `Rsqrt115A0` with the byte table at 0x4ED138). Gravity, a drag mode (none, by
+  the speed, by its square), sub-steps by recursion while the drag over t exceeds 1, the position moved by half of t v
+  before and after the velocity takes the drag (a component the drag would carry across 0 becomes 0). Every x87
+  operation and compare as the generated code does them; the globals 0x51F57C-0x51F597 and the particle's 16-bit
+  position and velocity as it leaves them; eax, ecx, edx and the slot below the top from the last 16-bit add. 0x280DE0's
+  work is shared with its own native (`Add16`). A drag mode over 2 (the original would read a stale stack slot) or a
+  particle in the stack runs the original. Its own shadow check (`PupdShadow`: registers, status word, the caller's
+  three live x87 slots, the particle's 24 bytes, the globals; the original's own recursion runs the original inside
+  it). ab_target "pupd".
+- **U** (T plus the particle step; NRO 2199edd3, 27,731,874 bytes: the same size as T, so the card's NRO hash was read
+  back before every run). Ryujinx could not run (free commit memory 6.9 GB, under the 8 GB rule, with the user's
+  Photoshop open: left alone), so the shadow check ran **on the console** (`test_shadow = true`, run U0, `mp_097`): no
+  error lines, 0x281380 736,621 calls compared, 0 differ, every other native 0 (0xE3390 59.7 million). **Console**
+  (`out/console/u1`, `mp_098`-`mp_102`, handheld, 1020 MHz, Docks B-1; runs U1-U5): U 23.53, T 24.01, U pupd A/B (A
+  23.55, B 24.14), T 23.89, U 23.55 ms. **U 23.54 against T 23.95: 0.41 ms, 1.7 % less.** No error lines. **U is
+  0.1.22: 23.54 ms (42.5 fps), 26.3 % less than 0.1.10's 31.94.** The card keeps U with the shipping settings, the
+  developer file `.off`.
+- **Next candidates** (from `prof_096`, the game thread): 0x281C90 (3.3 %, the particle draw set-up: its calls of
+  0x2D8330 and a virtual call need a native that calls back into the game), the bounds and skinning natives (3.6 % and
+  2.9 %: already native, their loops could be made tighter), 0x23BFC6 (2.6 %, the per-object loop), 0x1B3C70 (2.1 %),
+  0x10CCE0 (1.8 %), `x86_icall` (1.8 %), the render hand-off (1.8 %).
