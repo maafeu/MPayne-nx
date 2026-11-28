@@ -51,6 +51,7 @@ X86_EXTERN_FUNC(__imp__sub_00280DE0);
 X86_EXTERN_FUNC(__imp__sub_0001A820);
 X86_EXTERN_FUNC(__imp__sub_0001A880);
 X86_EXTERN_FUNC(__imp__sub_000F42D0);
+X86_EXTERN_FUNC(__imp__sub_00281380);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -66,6 +67,7 @@ std::atomic<bool> g_native_sort{true};  // the insertion sort 0x1A38F0 (2026-11-
 std::atomic<bool> g_native_part{true};  // the particles' 16-bit vector add 0x280DE0 (2026-11-27); ab_target "part"
 std::atomic<bool> g_native_ftol{true};  // the float-to-int routines 0x1A820 and 0x1A880 (2026-11-27); ab_target "ftol"
 std::atomic<bool> g_native_curve{true}; // the curve sample 0xF42D0 (2026-11-27); ab_target "curve"
+std::atomic<bool> g_native_pupd{true};  // the particle step 0x281380 (2026-11-28); ab_target "pupd"
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -80,6 +82,7 @@ std::atomic<bool> g_native_fast_sort{true};
 std::atomic<bool> g_native_fast_part{true};
 std::atomic<bool> g_native_fast_ftol{true};
 std::atomic<bool> g_native_fast_curve{true};
+std::atomic<bool> g_native_fast_pupd{true};
 }  // namespace game
 
 namespace {
@@ -611,14 +614,10 @@ inline uint32_t Half16ToFloatBits(uint32_t h) {  // 0xE3390's float bits
     return sign + (((uint32_t(e + 0x7F) << 10) + (m & 0x3FFu)) << 13);
 }
 
-NATIVE_BODY void N280DE0(X86Context& ctx, uint8_t* base) {
-    const uint32_t sp = ctx.esp, self = ctx.ecx, vec = X86_MEM32(sp + 4);
-    if (!Apart(self, 6, sp - 0x40, 0x48) || !Apart(vec, 12, sp - 0x40, 0x48)) return __imp__sub_00280DE0(ctx, base);
-    const bool dbl = (ctx.fcw & 0x300) != 0;
+// the work of 0x280DE0 on three float bit patterns (vec's, read before this is written): the last sum and 16-bit store
+inline void Add16(uint8_t* base, uint32_t self, const uint32_t* wb, bool dbl, double& sum, Half16& last) {
     uint16_t t[3];
-    for (int i = 0; i < 3; i++) t[i] = FloatToHalf16(X86_MEM32(vec + 4u * i)).h;
-    double sum = 0;
-    Half16 last{};
+    for (int i = 0; i < 3; i++) t[i] = FloatToHalf16(wb[i]).h;
     for (int i = 0; i < 3; i++) {
         const float am = float(FloatBitsToDouble(Half16ToFloatBits(t[i])));  // fstp dword
         const double b = FloatBitsToDouble(Half16ToFloatBits(X86_MEM16(self + 2u * i)));
@@ -629,6 +628,16 @@ NATIVE_BODY void N280DE0(X86Context& ctx, uint8_t* base) {
         last = FloatToHalf16(fb);
         X86_MEM16(self + 2u * i) = last.h;
     }
+}
+
+NATIVE_BODY void N280DE0(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx, vec = X86_MEM32(sp + 4);
+    if (!Apart(self, 6, sp - 0x40, 0x48) || !Apart(vec, 12, sp - 0x40, 0x48)) return __imp__sub_00280DE0(ctx, base);
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    const uint32_t wb[3] = {X86_MEM32(vec), X86_MEM32(vec + 4), X86_MEM32(vec + 8)};
+    double sum = 0;
+    Half16 last{};
+    Add16(base, self, wb, dbl, sum, last);
     ctx.st[(ctx.top + 7) & 7] = sum;
     ctx.eax = self;
     ctx.ecx = last.ecx;
@@ -814,6 +823,190 @@ NATIVE_BODY void NF42D0(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 12;
 }
 
+// a float's value from its bits, as the x87 loads it (denormals too)
+inline double Fb(uint32_t b) {
+    float f;
+    std::memcpy(&f, &b, 4);
+    return double(f);
+}
+inline uint32_t Bits(float f) {
+    uint32_t b;
+    std::memcpy(&b, &f, 4);
+    return b;
+}
+// 0xE3390's value, as the generated code holds it after the call
+inline double H16f(uint16_t h) { return FloatBitsToDouble(Half16ToFloatBits(h)); }
+
+// 0x115A0: a reciprocal square root (stdcall, the float on the stack, ret 4): a first guess from the exponent and the
+// byte table at 0x4ED138, one Newton step (1.5 y - (0.5 x) y y y), returned as a float
+inline double Rsqrt115A0(uint8_t* base, uint32_t xb, bool dbl) {
+    const double hx = R(dbl, Fb(xb) * 0.5);
+    const uint32_t yb = (((0xBE7FFFFFu - xb) >> 1) & 0xFF800000u) |
+                        (uint32_t(X86_MEM8(0x4ED138u + ((xb >> 16) & 0xFFu))) << 15);
+    const double y = Fb(yb);
+    const double a = R(dbl, hx * y), b = R(dbl, 1.5 * y);
+    const double c = R(dbl, R(dbl, a * y) * y);
+    return double(float(R(dbl, b - c)));
+}
+
+// 0x12420: |v| (thiscall, v three floats): the squares summed (z z + y y, then + x x) and stored as a float s; s == 0
+// gives 0 * s, else s times 0x115A0's 1 / sqrt(s). Its compare of s with 0 stays in the status word
+inline double Len12420(X86Context& ctx, uint8_t* base, uint32_t v, bool dbl) {
+    const double x = F(v), y = F(v + 4), z = F(v + 8);
+    const float s = float(R(dbl, R(dbl, R(dbl, z * z) + R(dbl, y * y)) + R(dbl, x * x)));
+    const double zero = F(0x3B21D8);
+    x87_compare(ctx, double(s), zero);
+    if (double(s) == zero) return R(dbl, zero * double(s));
+    return R(dbl, Rsqrt115A0(base, Bits(s), dbl) * double(s));
+}
+
+// 0x11860's work on three floats: v *= s, each product at the precision, stored as a float
+inline void Vscale(float* v, double s, bool dbl) {
+    for (int i = 0; i < 3; i++) v[i] = float(R(dbl, s * double(v[i])));
+}
+
+// 0x281380 (2026-11-28): a particle's step (thiscall: t, k, m; ret 0xc), 4.1 % of the game thread in prof_096, the
+// largest single routine left. The particle: [this] a pointer to its type pointer, a 16-bit position at +0xC and a
+// 16-bit velocity at +0x12 (0xE3390 / 0xE3300's halves). The type: gravity at +4, a drag mode at +8 (0 none, 1 by the
+// speed, 2 by its square: 0x12420), the drag's m exponent at +0xC and its coefficient at +0x10. Globals: G (0x51F588)
+// the velocity with gravity's half step, B (0x51F57C) the velocity change, 0x51F594 their set-up flags. While the
+// drag over t exceeds 1 (and t >= 0.001) it steps itself recursively by min(1 / (1.01 D), t / 2) and takes that from t;
+// then B = -D t G with gravity's full step taken from B's y, halved; the position moves by half of t v, each velocity
+// component takes B unless that would carry it across 0 (then 0), and the position moves by half of t v again. Each
+// x87 operation as the generated code rounds it; the compares' condition bits as it leaves them. Left as the original
+// leaves them: eax this + 0xC, ecx and edx the last 16-bit store's (0x280DE0's), the x87 slot below the top (its last
+// sum), the globals, the particle's position and velocity. Not written: the frames (its own, the callees', the
+// recursion's) and its argument slots, where t and the 16-bit zero go: the dead stack; nor the x87 slots its
+// temporaries and 0x12420's used (five below the top). A drag mode over 2 (the original would read a stale stack slot)
+// or a particle in the stack runs the original
+struct PartOut {
+    double sum;
+    Half16 last;
+};
+
+PartOut PartStep(X86Context& ctx, uint8_t* base, uint32_t self, float t, float k, float m, bool dbl) {
+    const uint32_t vel = self + 0x12;
+    const double one = F(0x3B21D4), half = F(0x3B2684);
+    double dt;
+    for (;;) {
+        uint32_t f = X86_MEM32(0x51F594);
+        if (!(f & 1u)) {
+            f |= 1u;
+            X86_MEM32(0x51F594) = f;
+            X86_MEM32(0x51F588) = 0;
+            X86_MEM32(0x51F58C) = 0;
+            X86_MEM32(0x51F590) = 0;
+        }
+        if (!(f & 2u)) {
+            f |= 2u;
+            X86_MEM32(0x51F594) = f;
+            X86_MEM32(0x51F57C) = 0;
+            X86_MEM32(0x51F580) = 0;
+            X86_MEM32(0x51F584) = 0;
+        }
+        const float ax = float(H16f(X86_MEM16(vel))), ay = float(H16f(X86_MEM16(vel + 2))),
+                    az = float(H16f(X86_MEM16(vel + 4)));
+        X86_MEMF32(0x51F588) = ax;
+        X86_MEMF32(0x51F590) = az;
+        const uint32_t type = X86_MEM32(X86_MEM32(self));
+        double g = R(dbl, double(t) * F(type + 4));
+        g = R(dbl, g * double(k));
+        g = R(dbl, g * half);
+        X86_MEMF32(0x51F58C) = float(R(dbl, double(ay) - g));
+        const uint32_t mode = X86_MEM32(type + 8);
+        float l10 = 1.0f;
+        if (mode == 1) {
+            l10 = float(Len12420(ctx, base, 0x51F588, dbl));
+        } else if (mode == 2) {
+            const double len = Len12420(ctx, base, 0x51F588, dbl);
+            l10 = float(R(dbl, len * len));
+        }
+        double c = F(type + 0x10);
+        const uint32_t mode2 = X86_MEM32(type + 0xC);
+        if (mode2 == 2) c = R(dbl, c * double(m));
+        if (mode2 == 1 || mode2 == 2) c = R(dbl, c * double(m));
+        const double d = R(dbl, c * double(l10));
+        dt = R(dbl, d * double(t));
+        x87_compare(ctx, dt, one);  // fcom 1.0
+        if (!__builtin_isgreater(dt, one)) break;
+        const double tmin = F(0x3B2678);
+        x87_compare(ctx, double(t), tmin);  // fcomp 0.001
+        if (!__builtin_isgreaterequal(double(t), tmin)) break;
+        const double tc = R(dbl, double(t) * half);
+        double r = R(dbl, double(float(d)) * F(0x3CD060));
+        r = R(dbl, one / r);
+        x87_compare(ctx, r, tc);  // fcomp st(1)
+        const float sub = __builtin_isgreater(r, tc) ? float(r) : float(tc);
+        PartStep(ctx, base, self, sub, k, m, dbl);
+        t = float(R(dbl, double(t) - double(sub)));
+    }
+    float b[3] = {X86_MEMF32(0x51F588), X86_MEMF32(0x51F58C), X86_MEMF32(0x51F590)};
+    Vscale(b, double(float(-dt)), dbl);
+    {
+        const uint32_t type = X86_MEM32(X86_MEM32(self));
+        double y = R(dbl, double(t) * F(type + 4));
+        y = R(dbl, y * double(k));
+        b[1] = float(R(dbl, double(b[1]) - y));
+    }
+    Vscale(b, 0.5, dbl);
+    X86_MEMF32(0x51F57C) = b[0];
+    X86_MEMF32(0x51F580) = b[1];
+    X86_MEMF32(0x51F584) = b[2];
+    PartOut o{};
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) {
+            // each velocity component takes B, or 0 where B would carry it across 0
+            const uint16_t h0 = FloatToHalf16(0).h;
+            for (uint32_t j = 0; j < 3; j++) {
+                const uint32_t pa = vel + 2 * j;
+                const double nb = double(-b[j]);
+                uint16_t v = X86_MEM16(pa);
+                const bool gt = ((v & 0x8000u) && (h0 & 0x8000u)) ? int16_t(v) < int16_t(h0) : int16_t(v) > int16_t(h0);
+                if (gt) {
+                    const double vf = H16f(X86_MEM16(pa));
+                    x87_compare(ctx, vf, nb);
+                    if (__builtin_isless(vf, nb)) {
+                        X86_MEM16(pa) = h0;
+                        continue;
+                    }
+                }
+                v = X86_MEM16(pa);
+                const bool lt = ((v & 0x8000u) && (h0 & 0x8000u)) ? int16_t(v) > int16_t(h0) : int16_t(v) < int16_t(h0);
+                if (lt) {
+                    const double vf = H16f(X86_MEM16(pa));
+                    x87_compare(ctx, vf, nb);
+                    if (__builtin_isgreater(vf, nb)) {
+                        X86_MEM16(pa) = h0;
+                        continue;
+                    }
+                }
+                const float s = float(R(dbl, H16f(X86_MEM16(pa)) + double(b[j])));
+                X86_MEM16(pa) = FloatToHalf16(Bits(s)).h;
+            }
+        }
+        // the position moves by half of t v
+        float w[3] = {float(H16f(X86_MEM16(vel))), float(H16f(X86_MEM16(vel + 2))), float(H16f(X86_MEM16(vel + 4)))};
+        Vscale(w, double(t), dbl);
+        Vscale(w, 0.5, dbl);
+        const uint32_t wb[3] = {Bits(w[0]), Bits(w[1]), Bits(w[2])};
+        Add16(base, self + 0xC, wb, dbl, o.sum, o.last);
+    }
+    return o;
+}
+
+void NF281380(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx;
+    if (!Apart(self, 0x18, sp - 0x4000, 0x4010) || X86_MEM32(X86_MEM32(X86_MEM32(self)) + 8) > 2)
+        return __imp__sub_00281380(ctx, base);
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    const PartOut o = PartStep(ctx, base, self, X86_MEMF32(sp + 4), X86_MEMF32(sp + 8), X86_MEMF32(sp + 12), dbl);
+    ctx.st[(ctx.top + 7) & 7] = o.sum;
+    ctx.eax = self + 0xC;
+    ctx.ecx = o.last.ecx;
+    ctx.edx = (o.last.edx & 0xFFFF0000u) | o.last.h;
+    ctx.esp = sp + 16;
+}
+
 #undef F
 
 // the shadow check: both from the same state, compared, the original's result kept
@@ -962,6 +1155,53 @@ std::atomic<uint64_t> g_curve_calls{0}, g_curve_diffs{0};
     NE3390sel(ctx, base);
 }
 
+// the particle step's shadow check: both from the same state; the registers (the status word among them), the caller's
+// three live x87 slots, the particle's 24 bytes and the seven globals compared. The original's own recursive calls run
+// the original inside it (g_pupd_in_shadow; the game thread only)
+std::atomic<uint64_t> g_pupd_calls{0}, g_pupd_diffs{0};
+bool g_pupd_in_shadow = false;
+[[gnu::noinline]] void PupdShadow(X86Context& ctx, uint8_t* base) {
+    const uint32_t self = ctx.ecx, top0 = ctx.top;
+    constexpr uint32_t kG = 0x51F57C, kGBytes = 0x1C;
+    uint8_t c0[kCtxBytes], cn[kCtxBytes], s0[0x18], sn[0x18], g0[kGBytes], gn[kGBytes];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    std::memcpy(s0, base + self, 0x18);
+    std::memcpy(g0, base + kG, kGBytes);
+    NF281380(ctx, base);
+    std::memcpy(cn, &ctx, kCtxBytes);
+    std::memcpy(sn, base + self, 0x18);
+    std::memcpy(gn, base + kG, kGBytes);
+    std::memcpy(&ctx, c0, kCtxBytes);
+    std::memcpy(base + self, s0, 0x18);
+    std::memcpy(base + kG, g0, kGBytes);
+    g_pupd_in_shadow = true;
+    __imp__sub_00281380(ctx, base);
+    g_pupd_in_shadow = false;
+    g_pupd_calls.fetch_add(1, std::memory_order_relaxed);
+    const X86Context& n = *reinterpret_cast<const X86Context*>(cn);
+    const char* what = nullptr;
+    if (std::memcmp(cn, &ctx, offsetof(X86Context, st)) != 0) what = "registers, flags or control words";
+    for (int k = 0; !what && k < 3; k++)
+        if (std::memcmp(&n.st[(top0 + k) & 7], &ctx.st[(top0 + k) & 7], sizeof(double)) != 0) what = "a caller's x87 slot";
+    if (!what && std::memcmp(&n.mm, &ctx.mm, kCtxBytes - offsetof(X86Context, mm)) != 0) what = "mm / xmm";
+    if (!what && std::memcmp(sn, base + self, 0x18) != 0) what = "the particle";
+    if (!what && std::memcmp(gn, base + kG, kGBytes) != 0) what = "the globals";
+    if (what) {
+        g_pupd_diffs.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(20, "native: 281380 differs from the original in %s (eax %08X/%08X ecx %08X/%08X edx %08X/%08X fsw "
+                  "%04X/%04X, this %08X)", what, n.eax, ctx.eax, n.ecx, ctx.ecx, n.edx, ctx.edx, n.fsw, ctx.fsw, self);
+    }
+}
+
+[[gnu::noinline]] void PupdSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_pupd.load(std::memory_order_relaxed)) return __imp__sub_00281380(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) {
+        if (g_pupd_in_shadow) return __imp__sub_00281380(ctx, base);
+        return PupdShadow(ctx, base);
+    }
+    NF281380(ctx, base);
+}
+
 [[gnu::noinline]] void SortSlow(X86Context& ctx, uint8_t* base) {
     if (!game::g_native_sort.load(std::memory_order_relaxed)) return __imp__sub_001A38F0(ctx, base);
     if (game::g_native_shadow.load(std::memory_order_relaxed)) return SortShadow(ctx, base);
@@ -1021,6 +1261,8 @@ void UpdateNative() {
     g_native_ftol.store(Opt().test_native && !b_off && !ftol_off, std::memory_order_relaxed);
     const bool curve_off = s.ab_seconds && s.ab_target == "curve" && app::AbB();
     g_native_curve.store(Opt().test_native && !b_off && !curve_off, std::memory_order_relaxed);
+    const bool pupd_off = s.ab_seconds && s.ab_target == "pupd" && app::AbB();
+    g_native_pupd.store(Opt().test_native && !b_off && !pupd_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     g_native_hcvt.store(!(s.ab_seconds && s.ab_target == "hcvt" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
@@ -1041,6 +1283,7 @@ void UpdateNative() {
     g_native_fast_part.store(in_place && g_native_part.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_ftol.store(in_place && g_native_ftol.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_curve.store(in_place && g_native_curve.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_pupd.store(in_place && g_native_pupd.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -1060,6 +1303,8 @@ void UpdateNative() {
          (unsigned long long)g_sort_calls.load(), (unsigned long long)g_sort_diffs.load());
     LOGI("native: shadow F42D0 (the curve sample): %llu calls compared, %llu differ",
          (unsigned long long)g_curve_calls.load(), (unsigned long long)g_curve_diffs.load());
+    LOGI("native: shadow 281380 (the particle step): %llu calls compared, %llu differ",
+         (unsigned long long)g_pupd_calls.load(), (unsigned long long)g_pupd_diffs.load());
 }
 }  // namespace game
 
@@ -1147,6 +1392,12 @@ X86_FUNC(sub_0001A880) {
 X86_FUNC(sub_000F42D0) {
     if (__builtin_expect(game::g_native_fast_curve.load(std::memory_order_relaxed), 1)) return NF42D0(ctx, base);
     CurveSlow(ctx, base);
+}
+// the particle step (2026-11-28): out of line (a large body; its own recursion calls PartStep directly), its own
+// shadow check (PupdShadow)
+X86_FUNC(sub_00281380) {
+    if (__builtin_expect(game::g_native_fast_pupd.load(std::memory_order_relaxed), 1)) return NF281380(ctx, base);
+    PupdSlow(ctx, base);
 }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
