@@ -46,6 +46,7 @@ X86_EXTERN_FUNC(__imp__sub_002C85AB);
 X86_EXTERN_FUNC(__imp__sub_002C69C5);
 X86_EXTERN_FUNC(__imp__sub_001E8B30);
 X86_EXTERN_FUNC(__imp__sub_001A38F0);
+X86_EXTERN_FUNC(__imp__sub_00280DE0);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -57,6 +58,7 @@ std::atomic<bool> g_native_h16{true};   // 0xE3390's integer-register version (2
 std::atomic<bool> g_native_crt{true};   // the C runtime's floor (2026-11-27); ab_target "crt"
 std::atomic<bool> g_native_rt{true};    // type_info::name and the once-only set-up's fast paths (2026-11-27); ab_target "rt"
 std::atomic<bool> g_native_sort{true};  // the insertion sort 0x1A38F0 (2026-11-27); ab_target "sort"
+std::atomic<bool> g_native_part{true};  // the particles' 16-bit vector add 0x280DE0 (2026-11-27); ab_target "part"
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -68,6 +70,7 @@ std::atomic<bool> g_native_fast_m2{true};
 std::atomic<bool> g_native_fast_crt{true};
 std::atomic<bool> g_native_fast_rt{true};
 std::atomic<bool> g_native_fast_sort{true};
+std::atomic<bool> g_native_fast_part{true};
 }  // namespace game
 
 namespace {
@@ -521,6 +524,79 @@ NATIVE_BODY void N1E8B30(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 8;
 }
 
+// 0x280DE0 (2026-11-27): this->half3 += *vec (thiscall: vec, three floats; ret 4), from the particle code 0x281380 (2.1 %
+// of the frame in prof_061 with what it calls): vec's three floats made 16-bit by 0xE3300, then 0x2808B0 adds each
+// component as the x87 does it (both halves loaded as floats by 0xE3390, the first stored as a float, the sum at the
+// precision control, stored as a float) and stores it 16-bit by 0xE3300. Twelve calls of the 16-bit natives done in one
+// pass. Left as the original leaves them: eax this, ecx the last 16-bit store's, edx its 16 bits (0xE3300's edx has
+// none above them), the x87 slot below the top (the last sum, as the register held it before fstp). Everything the
+// original writes on the stack lies below the esp it returns with (its frame, 0x2808B0's, and the argument's slot, where
+// its first 16-bit value goes): not written (the dead stack, docs/MP-notes.md). vec is read before this is written,
+// as in the original; this or vec in the stack the original uses runs the original
+struct Half16 {
+    uint16_t h;
+    uint32_t ecx, edx;
+};
+inline Half16 FloatToHalf16(uint32_t f) {  // 0xE3300's 16 bits and the ecx and edx it leaves
+    const int32_t e = int32_t((f >> 23) & 0xFFu) - 0x7F;
+    uint32_t mant = ((f & 0x7FFFFFu) + 0x1000u) >> 13;
+    const uint32_t sign = (f >> 16) & 0x8000u;
+    if (e > 15) {
+        const uint32_t ecx = sign + mant + 0x7C00u;
+        return {uint16_t(ecx), ecx, mant};
+    }
+    if (e > -15) {
+        const uint32_t ecx = (uint32_t(e + 15) << 10) + sign + mant;
+        return {uint16_t(ecx), ecx, mant};
+    }
+    const int32_t d = -14 - e;
+    const uint32_t ecx = d > 31 ? 31u : uint32_t(d);
+    mant = uint32_t(int32_t(mant + 0x400u) >> (ecx & 31));
+    mant += sign;
+    return {uint16_t(mant), ecx, mant};
+}
+inline uint32_t Half16ToFloatBits(uint32_t h) {  // 0xE3390's float bits
+    const uint32_t sign = (h & 0x8000u) << 16;
+    uint32_t m = h & 0x3FFu;
+    int32_t e = int32_t((h >> 10) & 0x1Fu) - 15;
+    if (e >= 16) {
+        e = 0x80;
+    } else if (e == -15 && m) {
+        e = -14;
+        do {
+            m <<= 1;
+            e--;
+        } while (!(m & 0x400u));
+    }
+    if (e == -15 && !m) return sign;
+    return sign + (((uint32_t(e + 0x7F) << 10) + (m & 0x3FFu)) << 13);
+}
+
+NATIVE_BODY void N280DE0(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx, vec = X86_MEM32(sp + 4);
+    if (!Apart(self, 6, sp - 0x40, 0x48) || !Apart(vec, 12, sp - 0x40, 0x48)) return __imp__sub_00280DE0(ctx, base);
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    uint16_t t[3];
+    for (int i = 0; i < 3; i++) t[i] = FloatToHalf16(X86_MEM32(vec + 4u * i)).h;
+    double sum = 0;
+    Half16 last{};
+    for (int i = 0; i < 3; i++) {
+        const float am = float(FloatBitsToDouble(Half16ToFloatBits(t[i])));  // fstp dword
+        const double b = FloatBitsToDouble(Half16ToFloatBits(X86_MEM16(self + 2u * i)));
+        sum = dbl ? (b + double(am)) : double(float(b + double(am)));        // fadd dword
+        const float fs = float(sum);                                          // fstp dword
+        uint32_t fb;
+        std::memcpy(&fb, &fs, 4);
+        last = FloatToHalf16(fb);
+        X86_MEM16(self + 2u * i) = last.h;
+    }
+    ctx.st[(ctx.top + 7) & 7] = sum;
+    ctx.eax = self;
+    ctx.ecx = last.ecx;
+    ctx.edx = (last.edx & 0xFFFF0000u) | last.h;
+    ctx.esp = sp + 8;
+}
+
 // 0x1A38F0 (2026-11-27): an insertion sort (cdecl: first, last; ret) over 56-byte elements (a dword at +0, a 4x3 matrix,
 // a float at +0x34) by 0x233680's "comes before" (the float, then the dword), each out-of-place element moved by
 // 0x1A1A60 (a rotate through copies). 4.0 % of the frame in prof_061, three quarters of it the moves (each element copied
@@ -593,10 +669,11 @@ NATIVE_BODY void N1A38F0(X86Context& ctx, uint8_t* base) {
 struct ShadowStats {
     std::atomic<uint64_t> calls{0}, mismatches{0};
 };
-constexpr int kRoutines = 16;
+constexpr int kRoutines = 17;
 ShadowStats g_stats[kRoutines];
 const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300,
-                                 0x11990, 0x11A80, 0x12190, 0x11680, 0x233680, 0x2C85AB, 0x2C69C5, 0x1E8B30};
+                                 0x11990, 0x11A80, 0x12190, 0x11680, 0x233680, 0x2C85AB, 0x2C69C5, 0x1E8B30,
+                                 0x280DE0};
 
 constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-visible state
 // what the routines write: the object (36 bytes for the matrix, 48 with its translation, 12 for a vector: the snapshot
@@ -604,7 +681,9 @@ constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-
 // first argument's slot (0x11990 reuses that slot: the original must start from it as the caller left it)
 constexpr uint32_t kObjMax = 48, kStkBelow = 16, kStkAbove = 8;
 
-void Shadow(X86Context& ctx, uint8_t* base, Impl native, Impl orig, int idx, int live, uint32_t kObj) {
+// stack false: a native that leaves the dead stack below its returned esp unwritten (docs/MP-notes.md); the window
+// below esp is then not compared
+void Shadow(X86Context& ctx, uint8_t* base, Impl native, Impl orig, int idx, int live, uint32_t kObj, bool stack = true) {
     const uint32_t obj = ctx.ecx, sp = ctx.esp, top0 = ctx.top;
     uint8_t c0[kCtxBytes], cn[kCtxBytes];
     uint8_t obj0[kObjMax], objn[kObjMax], stk0[kStkBelow + kStkAbove], stkn[kStkBelow + kStkAbove];
@@ -627,7 +706,7 @@ void Shadow(X86Context& ctx, uint8_t* base, Impl native, Impl orig, int idx, int
         if (std::memcmp(&n.st[(top0 + k) & 7], &ctx.st[(top0 + k) & 7], sizeof(double)) != 0) what = "a caller's x87 slot";
     if (!what && std::memcmp(&n.mm, &ctx.mm, kCtxBytes - offsetof(X86Context, mm)) != 0) what = "mm / xmm";
     if (!what && std::memcmp(objn, base + obj, kObj) != 0) what = "the object's memory";
-    if (!what && std::memcmp(stkn, base + sp - kStkBelow, sizeof(stkn)) != 0) what = "the stack";
+    if (!what && stack && std::memcmp(stkn, base + sp - kStkBelow, sizeof(stkn)) != 0) what = "the stack";
     if (what) {
         g_stats[idx].mismatches.fetch_add(1, std::memory_order_relaxed);
         LOG_FIRST(40, "native: %05X differs from the original in %s (eax %08X/%08X edx %08X/%08X esp %08X/%08X, "
@@ -670,6 +749,13 @@ std::atomic<uint64_t> g_sort_calls{0}, g_sort_diffs{0};
         LOG_FIRST(20, "native: 1A38F0 differs from the original in %s (%u elements, eax %08X/%08X ecx %08X/%08X edx "
                   "%08X/%08X)", what, uint32_t(n / 56), nc.eax, ctx.eax, nc.ecx, ctx.ecx, nc.edx, ctx.edx);
     }
+}
+
+[[gnu::noinline]] void PartSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_part.load(std::memory_order_relaxed)) return __imp__sub_00280DE0(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed))
+        return Shadow(ctx, base, N280DE0, __imp__sub_00280DE0, 16, 8, 6, false);
+    N280DE0(ctx, base);
 }
 
 [[gnu::noinline]] void SortSlow(X86Context& ctx, uint8_t* base) {
@@ -725,6 +811,8 @@ void UpdateNative() {
     g_native_rt.store(Opt().test_native && !b_off && !rt_off, std::memory_order_relaxed);
     const bool sort_off = s.ab_seconds && s.ab_target == "sort" && app::AbB();
     g_native_sort.store(Opt().test_native && !b_off && !sort_off, std::memory_order_relaxed);
+    const bool part_off = s.ab_seconds && s.ab_target == "part" && app::AbB();
+    g_native_part.store(Opt().test_native && !b_off && !part_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
@@ -739,6 +827,7 @@ void UpdateNative() {
     g_native_fast_crt.store(in_place && g_native_crt.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_rt.store(in_place && g_native_rt.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_sort.store(in_place && g_native_sort.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_part.store(in_place && g_native_part.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -779,6 +868,7 @@ NATIVE_ROUTINE(sub_00233680);
 NATIVE_ROUTINE(sub_002C85AB);
 NATIVE_ROUTINE(sub_002C69C5);
 NATIVE_ROUTINE(sub_001E8B30);
+NATIVE_ROUTINE(sub_00280DE0);
 
 // the live x87 slots a caller can have under each routine (8 minus its own deepest stack) and the object's bytes
 X86_FUNC(sub_00011630) { Run<N11630>(ctx, base, __imp__sub_00011630, 0, 8, 36); }
@@ -815,6 +905,11 @@ X86_FUNC(sub_002C69C5) {
 X86_FUNC(sub_001E8B30) {
     if (!X86_MEM8(ctx.ecx + 4)) return __imp__sub_001E8B30(ctx, base);
     RunCopy<N1E8B30, &game::g_native_rt, &game::g_native_fast_rt>(ctx, base, __imp__sub_001E8B30, 15, 8, 8);
+}
+// the particles' 16-bit vector add (2026-11-27): the object (6 bytes) and every x87 slot compared, not the dead stack
+X86_FUNC(sub_00280DE0) {
+    if (__builtin_expect(game::g_native_fast_part.load(std::memory_order_relaxed), 1)) return N280DE0(ctx, base);
+    PartSlow(ctx, base);
 }
 // the insertion sort (2026-11-27): its own shadow check compares the whole array (SortShadow)
 X86_FUNC(sub_001A38F0) {

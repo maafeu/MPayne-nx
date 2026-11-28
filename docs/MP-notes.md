@@ -1547,3 +1547,13 @@ unlisted level, and a docked run, which needs the console in its dock.
   25.43-25.47 ms, B (the original sort) 26.35-26.45 ms: 0.95 ms. Control runs M, L, M (the card's NRO hash checked):
   M 25.61 and 25.61 ms, L 26.28 ms. **M is 0.1.17: 25.61 ms a frame (39.0 fps), 2.5 % less than 0.1.16 and 19.8 % less
   than 0.1.10's 31.94.** No error lines. The card keeps M with the shipping settings (aa65e618).
+- **The particles' 16-bit vector add 0x280DE0 as a native** (candidate P). `this->half3 += *vec` for the particle code
+  0x281380 (2.1 % of the frame with what it calls): vec's floats made 16-bit by 0xE3300, then 0x2808B0 loads both halves
+  as floats (0xE3390), stores the first as a float, adds at the precision control, stores the sum as a float and makes it
+  16-bit: twelve 16-bit native calls. `N280DE0` does them in one pass with the same helpers' arithmetic
+  (`FloatToHalf16`, `Half16ToFloatBits`). Left as the original: eax this, ecx the last 16-bit store's, edx its 16 bits
+  (0xE3300's edx has none above them), the x87 slot below the top (the last sum as the register held it). Its frame,
+  0x2808B0's and the argument's slot (where the first 16-bit value goes) all lie below the esp it returns with: not
+  written (the dead stack). `Shadow` takes a `stack` switch for such natives (the window below esp not compared). PC
+  shadow check (Docks B-2): 140,456 calls, 0 differences; every other native 0. Group switch `g_native_part`,
+  `ab_target = "part"`.
