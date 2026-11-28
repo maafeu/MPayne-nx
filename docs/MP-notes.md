@@ -1731,3 +1731,55 @@ unlisted level, and a docked run, which needs the console in its dock.
   0x2D8330 and a virtual call need a native that calls back into the game), the bounds and skinning natives (3.6 % and
   2.9 %: already native, their loops could be made tighter), 0x23BFC6 (2.6 %, the per-object loop), 0x1B3C70 (2.1 %),
   0x10CCE0 (1.8 %), `x86_icall` (1.8 %), the render hand-off (1.8 %).
+- **The candidates read again** (2026-11-28, 04:40; `prof_guest.py` in the session's scratchpad maps a function's
+  samples to the guest instruction each comes from, `prof_callers.py` and `prof_incl.py` give call chains and inclusive
+  shares, all from `prof_096` and T's ELF): **0x1B3C70** spreads over a 0x1300-byte function (the hottest 1 KB loop
+  45 % of it, about 1 % of the frame), **0x10CCE0** is half five inlined calls of 0x1F6210 a pass (MSVC's
+  `std::map<int, T>::find`, a tree walk: pointer chasing a native would not shorten), **`x86_icall`** is two thirds the
+  cache test itself (an in-place test was tried in K and cost more than it gained). Not taken. Two host-side items were:
+  - **The render hand-off** (`SendState`, 1.76 %): 70 % of it the scan that compares the state with what was sent, in
+    64-byte pieces, on every draw (about 3.2 KB besides the constants). **And the constants were compared too**:
+    `CreateDevice` set `vsc_gen_tracked` and then made the state anew (`g_state = gpu::State{}`), which cleared it, so
+    since the first commit (copied from MP2-nx's order) every draw compared the 3 KB of vertex constants (48 pieces) on
+    the title's thread, and the renderer compared them again on the render thread (`dk_backend.cpp`'s check of the
+    same flag). Now set after the reset. **And the rest by marks**: `State::dirty` (gpu/state.h) holds the groups
+    written since the last send (the simple states, render and stage states, buffers and the vertex shader handle,
+    the pixel constants with the viewport and `vsc_gen`, the scissors, the view, texture and world transforms, the
+    lights with the material and offsets); each write in `d3d8.cpp` marks its group (`Dirty`; `SyncDeferred`, which
+    reads the deferred states from guest memory before every draw, marks them only when one differs), and `SendState`
+    compares only the marked ranges, then clears the marks. A state other than the one sent last, or a layer that does
+    not set `dirty_tracked`, compares everything as before. **The check**: with `test_shadow`, every send also compares
+    the whole state after the marked pass and logs any range still unlike what was sent ("changed without its mark"),
+    sending it. ab_target "state": the B halves compare everything, the constants included.
+  - **The game's file queries** (0.7 % of the game thread inclusive, in the card's file system's requests): during play
+    the game asks for files' attributes (`NtQueryFullAttributesFile`) and opens sounds (`NtCreateFile`), and below D:
+    each path step cost a stat in `MatchCase` (several requests each: open, entry type, time stamp, close), then exists,
+    is_directory and two stats again. D: is the game's own folder and never changes while it runs, so its path
+    resolutions and attributes are now kept (`files.cpp`: `Info`, the resolution in `Resolve`); a create, delete or
+    rename below D: forgets them all, "." and ".." are never kept, other drives ask every time as before (Z:, the
+    cache partition the game copies sounds to, is written). ab_target "files": the B halves ask every time.
+  - **X and Y** (X: the render hand-off alone, NRO 124aaba9, 27,735,970 bytes; Y: X plus the file queries, 871da082,
+    27,744,162 bytes). X's first Ryujinx check (`p1_l1b-1`, `p2_l2b-1`, 120 s each) found no error lines and every
+    native 0 differences, but its state check had not run: the backend is made before the game's options are read, so
+    `test_shadow` was read too early; both switches are now read at every `Present`. **Y in Ryujinx** (the same two
+    levels): no error lines, every native 0 differences, and **700,000 sends checked, 0 changed without their mark**
+    ("render thread: N sends checked, 0 without their mark", every 100,000).
+- **The particle draw set-up 0x281C90 as a native** (`NF281C90`, 2026-11-28; `PsetPartA`, `PsetPartB`): the globals
+  0x51F598-0x51F5D3 from four curves (`NF42D0`, called as the original calls it), the 16-bit values (`H16f`), the
+  float-to-int routines (`FtolI`), the template's frame tables (an `idiv` by the frame count) and the renderable's
+  texture rectangle; then the game's own 0x2D8330 (the vertex appended) called as the original calls it; then the
+  position moved by the renderable's matrix (`N117E0`), the squared size, the renderable's virtual +0x24 (0xCC140,
+  reading the kept radius, in place; anything else through the vtable) and 0x21EBA0 (`N21EBA0`). Its frame is kept
+  in guest memory where the original reads it back: the curves write their outputs over each other there (the
+  second's over t, which the last two curves then read). **The shadow check cannot run both whole** (the vertex would
+  be appended twice), so `PsetShadow` runs part A natively and keeps its result, puts the state back, runs the
+  original, and compares at the original's call of 0x2D8330 (a host definition of 0x2D8330 that does nothing else
+  for any other caller); after that call returns it keeps the state, and when the original has returned it runs part
+  B natively from there (only when the virtual is 0xCC140 on a kept radius: no side effect) and compares the ends.
+  ab_target "pset".
+  - **Z's first Ryujinx check** (NRO d240bab3): no error lines; part A equal at the call of 0x2D8330 in every call
+    (1,856 in `p1_l1b-1`, 572,075 in `p2_l2b-1`); part B "differed" in a caller's x87 slot in all but 79: the check's
+    own mistake. It compared five of the caller's slots at the end, but the original calls 0x117E0 in part B, whose
+    generated code uses six slots of its own below the top, and in a ring of eight those are the caller's st2-st4: so
+    a caller of 0x281C90 has at most two live slots (0x117E0's own shadow check compares two for the same reason).
+    Part B now compares two.

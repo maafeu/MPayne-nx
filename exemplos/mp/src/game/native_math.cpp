@@ -53,6 +53,8 @@ X86_EXTERN_FUNC(__imp__sub_0001A880);
 X86_EXTERN_FUNC(__imp__sub_000F42D0);
 X86_EXTERN_FUNC(__imp__sub_00281380);
 X86_EXTERN_FUNC(__imp__sub_00220230);
+X86_EXTERN_FUNC(__imp__sub_00281C90);
+X86_EXTERN_FUNC(__imp__sub_002D8330);
 
 namespace game {
 std::atomic<bool> g_native{true};
@@ -70,6 +72,7 @@ std::atomic<bool> g_native_ftol{true};  // the float-to-int routines 0x1A820 and
 std::atomic<bool> g_native_curve{true}; // the curve sample 0xF42D0 (2026-11-27); ab_target "curve"
 std::atomic<bool> g_native_pupd{true};  // the particle step 0x281380 (2026-11-28); ab_target "pupd"
 std::atomic<bool> g_native_ray{true};   // the ray against a sphere 0x220230 (2026-11-28); ab_target "ray"
+std::atomic<bool> g_native_pset{true};  // the particle draw set-up 0x281C90 (2026-11-28); ab_target "pset"
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -86,6 +89,7 @@ std::atomic<bool> g_native_fast_ftol{true};
 std::atomic<bool> g_native_fast_curve{true};
 std::atomic<bool> g_native_fast_pupd{true};
 std::atomic<bool> g_native_fast_ray{true};
+std::atomic<bool> g_native_fast_pset{true};
 }  // namespace game
 
 namespace {
@@ -1152,6 +1156,297 @@ void NF281380(X86Context& ctx, uint8_t* base) {
     ctx.esp = sp + 16;
 }
 
+// 0x281C90 (2026-11-28): the particle draw set-up (thiscall: this the particle, the renderable on the stack; ret 4),
+// the largest of the game thread's own functions in prof_096 (3.3 %, beside the natives it calls). It fills the
+// globals 0x51F598-0x51F5D3 (the particle's 16-bit position, size, colour and frame from four curves and the
+// template's tables, the frame's texture rectangle), appends the vertex (0x2D8330, the game's own), moves the position
+// by the renderable's matrix (0x117E0), and keeps the renderable's radius (its virtual +0x24, normally 0xCC140, and
+// 0x21EBA0). Part A runs to the call of 0x2D8330 and leaves everything as the original does there: the registers, the
+// status word (the last curve's floor compare), the globals, the frame from the pushed argument up to the renderable's
+// slot (the curves write their outputs into it, some over others, and it is read back). Then the call, as the original
+// makes it; then part B to the return, with the virtual call made through the vtable unless it is 0xCC140 reading a
+// kept radius (bit 12 of the word at +0xEC clear), which is done in place. Each x87 operation as the generated code
+// rounds it, with its operands in its order. Its own frame and its callees' lie below the returned esp: written where
+// the original reads them back. Run as the original: a once-only set-up not done yet, the particle, its template or
+// the renderable in the stack, a frame count idiv cannot divide by. ab_target "pset"
+inline uint32_t FtolI(double v, bool trunc) {  // 0x1A820 / 0x1A880's eax (NFtol)
+    const double r = trunc ? std::trunc(v) : std::nearbyint(v);
+    return (r >= -2147483648.0 && r <= 2147483647.0) ? uint32_t(int32_t(r)) : 0x80000000u;
+}
+inline uint32_t H16Edx(uint16_t h) {  // 0xE3390's edx (NE3390h, NE3390i)
+    return (h & 0x7FFFu) ? (Half16ToFloatBits(h) >> 13) & 0x3FFu : 0u;
+}
+
+inline bool PsetCan(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx, ren = X86_MEM32(sp + 4);
+    if ((X86_MEM32(0x51F5D4) & 3u) != 3u) return false;  // 0x280A10's construction and the zeroing, done once
+    const uint32_t lo = sp - 0x80, n = 0x90;
+    if (!Apart(self, 0x28, lo, n) || !Apart(ren, 0x1BC, lo, n)) return false;
+    const uint32_t tmpl = X86_MEM32(X86_MEM32(self));
+    if (!Apart(tmpl, 0x84, lo, n)) return false;
+    if (X86_MEM32(tmpl + 0x14) == 0) {
+        const int32_t d = int32_t(X86_MEM32(X86_MEM32(tmpl + 0x78)));
+        if (d == 0 || d == -1) return false;
+    }
+    return true;
+}
+
+// part A: from the entry (esp at the return address) to the call of 0x2D8330, its argument pushed (esp - 0x30)
+void PsetPartA(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx, ebp0 = ctx.ebp;
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    X86_MEM32(sp - 0x24) = ctx.ebx;  // sub esp, 0x20; push ebx; push esi; push edi
+    X86_MEM32(sp - 0x28) = ctx.esi;
+    X86_MEM32(sp - 0x2C) = ctx.edi;
+    const uint32_t tmpl = X86_MEM32(X86_MEM32(self));
+    // t = [esi+4] / [esi+8] at [esp0-0x1C]; the 16-bit position at esi+0xC to [esp0-0xC], [esp0-8], [esp0-4]
+    X86_MEMF32(sp - 0x1C) = float(R(dbl, F(self + 4) / F(self + 8)));
+    X86_MEMF32(sp - 0xC) = float(H16f(X86_MEM16(self + 0xC)));
+    X86_MEMF32(sp - 0x8) = float(H16f(X86_MEM16(self + 0xE)));
+    const uint32_t tb = X86_MEM32(sp - 0x1C);  // ebx
+    X86_MEM32(0x51F5A4) = X86_MEM32(sp - 0xC);
+    X86_MEMF32(sp - 0x4) = float(H16f(X86_MEM16(self + 0x10)));
+    X86_MEM32(0x51F5A8) = X86_MEM32(sp - 0x8);
+    X86_MEM32(0x51F5AC) = X86_MEM32(sp - 0x4);
+    // the first curve ([template] + 0x30) at t into [esp0-0x18]
+    X86_MEM32(sp - 0x30) = tb;
+    X86_MEM32(sp - 0x34) = sp - 0x18;
+    X86_MEM32(sp - 0x38) = 0x281D49u;
+    ctx.eax = X86_MEM32(sp - 0x4);
+    ctx.edx = X86_MEM32(self);
+    ctx.ebx = tb;
+    ctx.esi = self;
+    ctx.edi = tmpl;
+    ctx.ecx = tmpl + 0x30;
+    ctx.esp = sp - 0x38;
+    NF42D0(ctx, base);
+    // its first component times the 16-bit size at esi+0x1C: [esp0-0x18], [0x51F5B0], [0x51F5B4]
+    {
+        const float p = float(R(dbl, H16f(X86_MEM16(self + 0x1C)) * F(sp - 0x18)));
+        X86_MEMF32(sp - 0x18) = p;
+        X86_MEMF32(0x51F5B0) = p;
+        X86_MEMF32(0x51F5B4) = p;
+    }
+    // the frame index: by the template's mode, from the frame table's count
+    const uint32_t mode = X86_MEM32(tmpl + 0x14);
+    uint32_t idx = 0;
+    if (mode == 1) {
+        const uint32_t k = uint32_t(int32_t(int16_t(X86_MEM16(self + 0x22))));
+        const uint32_t tab = X86_MEM32(tmpl + 0x78);
+        const double nf = double(int32_t(X86_MEM32(tab + k * 4u)));
+        X86_MEMF32(sp - 0x30) = float(R(dbl, R(dbl, nf - F(0x3B21D4)) * F(sp - 0x1C)));
+        idx = FtolI(F(sp - 0x30), false);
+    } else if (mode == 0) {
+        const uint32_t k = uint32_t(int32_t(int16_t(X86_MEM16(self + 0x24))));
+        const double pr = R(dbl, F(self + 4) * F(tmpl + 0x18));
+        X86_MEM32(sp - 0x10) = k;
+        X86_MEMF32(sp - 0x30) = float(R(dbl, pr + double(int32_t(X86_MEM32(sp - 0x10)))));
+        const int32_t v = int32_t(FtolI(F(sp - 0x30), false));
+        idx = uint32_t(v % int32_t(X86_MEM32(X86_MEM32(tmpl + 0x78))));
+    }
+    const uint32_t k2 = uint32_t(int32_t(int16_t(X86_MEM16(self + 0x22))));
+    const uint32_t row = X86_MEM32(X86_MEM32(tmpl + 0x80) + k2 * 4u);
+    const uint32_t frame = X86_MEM32(row + idx * 4u);
+    // the second curve (template + 0x3F) at t into [esp0-0x20]
+    X86_MEM32(sp - 0x30) = tb;
+    X86_MEM32(sp - 0x34) = sp - 0x20;
+    X86_MEM32(0x51F5D0) = frame;
+    X86_MEM32(sp - 0x38) = 0x281DD6u;
+    ctx.eax = frame;
+    ctx.edx = row;
+    ctx.ecx = tmpl + 0x3F;
+    ctx.esp = sp - 0x38;
+    NF42D0(ctx, base);
+    // the colour: its first component times the 16-bit value at esi+0x1E and the constant, plus the one at esi+0x20
+    {
+        const double a = R(dbl, R(dbl, H16f(X86_MEM16(self + 0x1E)) * F(sp - 0x20)) * F(0x3B2350));
+        X86_MEMF32(sp - 0x20) = float(a);
+        const double c = R(dbl, H16f(X86_MEM16(self + 0x20)) + F(sp - 0x20));
+        X86_MEM32(0x51F5B8) = 0;
+        X86_MEM32(0x51F5BC) = 0;
+        X86_MEM32(0x51F5C0) = 0x3F800000u;
+        X86_MEMF32(0x51F5CC) = float(c);
+        X86_MEM32(0x51F5C4) = 0x3F800000u;
+        if (X86_MEM8(self + 0x26) & 2u) {
+            X86_MEM32(0x51F5B8) = 0x3F800000u;
+            X86_MEM32(0x51F5C0) = 0;
+        }
+        if (X86_MEM8(self + 0x26) & 1u) {
+            X86_MEM32(0x51F5BC) = 0x3F800000u;
+            X86_MEM32(0x51F5C4) = 0;
+        }
+    }
+    // the frame's rectangle from the renderable's 14-byte entries: each corner the 16-bit size at e+4 / e+6 times the
+    // flip above, plus the origin at e / e+2 (the product kept in the renderable's slot, [esp0+4])
+    const uint32_t ren = X86_MEM32(sp + 4);
+    const uint32_t i14 = X86_MEM32(0x51F5D0) * 14u;
+    X86_MEM32(sp - 0x30) = ebp0;  // push ebp
+    uint32_t e = 0, h = 0;
+    auto corner = [&](uint32_t g, uint32_t om, uint32_t oa) __attribute__((always_inline)) {
+        e = i14 + X86_MEM32(ren + 0x1B8);
+        X86_MEMF32(sp + 4) = float(R(dbl, H16f(X86_MEM16(e + om)) * F(g)));
+        h = X86_MEM16(e + oa);
+        X86_MEMF32(g) = float(R(dbl, H16f(uint16_t(h)) + F(sp + 4)));
+    };
+    corner(0x51F5B8, 4, 0);
+    corner(0x51F5BC, 6, 2);
+    corner(0x51F5C0, 4, 0);
+    const uint32_t e3 = e;  // ebp
+    corner(0x51F5C4, 6, 2);
+    // the third curve (template + 0x4E) into [esp0-0x14] and the fourth (template + 0x5D) into 0x51F598, both at the
+    // value in t's slot now (the second curve may have written over it)
+    const uint32_t t2 = X86_MEM32(sp - 0x1C);
+    X86_MEM32(sp - 0x34) = t2;
+    X86_MEM32(sp - 0x38) = sp - 0x14;
+    X86_MEM32(sp - 0x3C) = 0x281F2Bu;
+    ctx.eax = sp - 0x14;
+    ctx.ecx = tmpl + 0x4E;
+    ctx.edx = H16Edx(uint16_t(h));
+    ctx.ebx = ren;
+    ctx.esi = t2;
+    ctx.ebp = e3;
+    ctx.esp = sp - 0x3C;
+    NF42D0(ctx, base);
+    X86_MEM32(sp - 0x34) = t2;
+    X86_MEM32(sp - 0x38) = 0x51F598u;
+    X86_MEM32(sp - 0x3C) = 0x281F39u;
+    ctx.ecx = tmpl + 0x5D;
+    ctx.esp = sp - 0x3C;
+    NF42D0(ctx, base);
+    // the alpha by the template's mode at +0x70: 0 its byte from the third curve, 1 the size vector scaled by it
+    uint32_t mode2 = X86_MEM32(tmpl + 0x70);
+    ctx.ebp = X86_MEM32(sp - 0x30);  // pop ebp
+    if (mode2 == 0) {
+        X86_MEM32(sp - 0x30) = X86_MEM32(sp - 0x14);
+        X86_MEM8(0x51F5CB) = uint8_t(FtolI(F(sp - 0x30), true));
+    } else if (--mode2 == 0) {
+        X86_MEMF32(sp - 0x30) = float(R(dbl, F(sp - 0x14) * F(0x3BA860)));
+        const double s = F(sp - 0x30);  // 0x11860 on 0x51F598 (N11860's order)
+        X86_MEMF32(0x51F598) = float(R(dbl, s * F(0x51F598)));
+        X86_MEMF32(0x51F59C) = float(R(dbl, s * F(0x51F59C)));
+        X86_MEMF32(0x51F5A0) = float(R(dbl, s * F(0x51F5A0)));
+    }
+    // the size vector's three bytes
+    const uint32_t g0 = X86_MEM32(0x51F598);
+    X86_MEM32(sp - 0x30) = g0;
+    X86_MEM8(0x51F5CA) = uint8_t(FtolI(F(sp - 0x30), true));
+    X86_MEM32(sp - 0x30) = X86_MEM32(0x51F59C);
+    X86_MEM8(0x51F5C9) = uint8_t(FtolI(F(sp - 0x30), true));
+    X86_MEM32(sp - 0x30) = X86_MEM32(0x51F5A0);
+    const uint32_t last = FtolI(F(sp - 0x30), true);
+    X86_MEM8(0x51F5C8) = uint8_t(last);
+    // push 0x51F5A4; mov ecx, ebx: the call of 0x2D8330 next
+    X86_MEM32(sp - 0x30) = 0x51F5A4u;
+    ctx.eax = last;
+    ctx.ecx = ren;
+    ctx.edx = g0;
+    ctx.edi = mode2;
+    ctx.esp = sp - 0x30;
+}
+
+// 0x21EBA0 (stdcall, two floats a and b, ret 8): a when float(a - b)'s bits are a positive int, else b, pushed on the
+// x87 stack; eax those bits, ecx float(a - b)'s. Its frame lies below the returned esp
+NATIVE_BODY void N21EBA0(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, ab = X86_MEM32(sp + 4), bb = X86_MEM32(sp + 8);
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    const uint32_t db = Bits(float(R(dbl, Fb(ab) - Fb(bb))));
+    const uint32_t r = int32_t(db) > 0 ? ab : bb;
+    ctx.eax = r;
+    ctx.ecx = db;
+    const uint32_t t = (ctx.top + 7) & 7;
+    ctx.st[t] = Fb(r);
+    ctx.top = t;
+    ctx.esp = sp + 12;
+}
+
+// part B: from 0x2D8330's return (its argument popped) to the function's return
+void PsetPartB(X86Context& ctx, uint8_t* base) {
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    const uint32_t ren = ctx.ebx;
+    // mov ecx, ebx; call 0x2D7E80 (lea eax, [ecx+0x150]); push eax; mov ecx, 0x51F5A4; call 0x117E0
+    X86_MEM32(ctx.esp - 4) = 0x281FB3u;
+    ctx.eax = ren + 0x150;
+    X86_PUSH32(ctx.eax);
+    ctx.ecx = 0x51F5A4u;
+    X86_PUSH32(0x281FBEu);
+    N117E0(ctx, base);
+    // the once-only zero vector at 0x4DF28C; pop edi
+    ctx.eax = X86_MEM32(0x51AF60);
+    ctx.edi = X86_MEM32(ctx.esp);
+    ctx.esp += 4;
+    if (!(ctx.eax & 1u)) {
+        ctx.eax |= 1u;
+        X86_MEM32(0x51AF60) = ctx.eax;
+        X86_MEM32(0x4DF28C) = 0;
+        X86_MEM32(0x4DF290) = 0;
+        X86_MEM32(0x4DF294) = 0;
+    }
+    // ((z z + y y) + x x) + s s of the position and the size, as the virtual's argument
+    double sum = R(dbl, F(0x51F5AC) * F(0x51F5AC));
+    sum = R(dbl, sum + R(dbl, F(0x51F5A8) * F(0x51F5A8)));
+    sum = R(dbl, sum + R(dbl, F(0x51F5A4) * F(0x51F5A4)));
+    const double ss = R(dbl, F(0x51F5B0) * F(0x51F5B0));
+    sum = R(dbl, sum + ss);
+    ctx.edx = X86_MEM32(ren);
+    X86_PUSH32(ctx.ecx);
+    ctx.ecx = ren;
+    X86_MEMF32(ctx.esp) = float(sum);
+    const uint32_t target = X86_MEM32(ctx.edx + 0x24);
+    if (target == 0xCC140u && !(X86_MEM16(ren + 0xEC) & 0x1000u)) {
+        // 0xCC140 with its radius kept: push esi; eax = the word at +0xEC >> 12; fld [esi+0xCC]; pop esi; ret
+        ctx.last_icall = target;
+        X86_MEM32(ctx.esp - 4) = 0x282059u;
+        X86_MEM32(ctx.esp - 8) = ctx.esi;
+        ctx.eax = uint32_t(X86_MEM16(ren + 0xEC)) >> 12;
+        const uint32_t t = (ctx.top + 7) & 7;
+        ctx.st[t] = F(ren + 0xCC);
+        ctx.top = t;
+    } else {
+        ctx.st[(ctx.top + 6) & 7] = ss;  // the generated code's x87 locals, written back before the call
+        ctx.st[(ctx.top + 7) & 7] = sum;
+        X86_PUSH32(0x282059u);
+        x86_icall(ctx, base, target);
+    }
+    // push ecx; fstp [esp]; call 0x21EBA0 (the radius against the sum); fstp [ebx+0xCC]
+    X86_PUSH32(ctx.ecx);
+    X86_MEMF32(ctx.esp) = float(ctx.st[ctx.top]);
+    ctx.top = (ctx.top + 1) & 7;
+    X86_PUSH32(0x282062u);
+    N21EBA0(ctx, base);
+    const uint32_t rb = ctx.ebx;
+    X86_MEMF32(rb + 0xCC) = float(ctx.st[ctx.top]);
+    ctx.top = (ctx.top + 1) & 7;
+    // the zero vector copied to +0xD0 and +0xDC, bit 5 of +0xED set
+    uint32_t v0 = X86_MEM32(0x4DF28C);
+    X86_MEM32(rb + 0xD0) = v0;
+    uint32_t v1 = X86_MEM32(0x4DF290);
+    X86_MEM32(rb + 0xD4) = v1;
+    uint32_t v2 = X86_MEM32(0x4DF294);
+    X86_MEM32(rb + 0xD8) = v2;
+    v0 = X86_MEM32(0x4DF28C);
+    X86_MEM32(rb + 0xDC) = v0;
+    v1 = X86_MEM32(0x4DF290);
+    X86_MEM32(rb + 0xE0) = v1;
+    v2 = X86_MEM32(0x4DF294);
+    X86_MEM8(rb + 0xED) = uint8_t(X86_MEM8(rb + 0xED) | 0x20u);
+    X86_MEM32(rb + 0xE4) = v2;
+    ctx.eax = v2;
+    ctx.ecx = v1;
+    ctx.edx = rb + 0xDC;
+    // pop esi; pop ebx; add esp, 0x20; ret 4
+    ctx.esi = X86_MEM32(ctx.esp);
+    ctx.ebx = X86_MEM32(ctx.esp + 4);
+    ctx.esp += 8 + 0x20 + 8;
+}
+
+void NF281C90(X86Context& ctx, uint8_t* base) {
+    if (!PsetCan(ctx, base)) return __imp__sub_00281C90(ctx, base);
+    PsetPartA(ctx, base);
+    X86_PUSH32(0x281FACu);
+    __imp__sub_002D8330(ctx, base);
+    PsetPartB(ctx, base);
+}
+
 #undef F
 
 // the shadow check: both from the same state, compared, the original's result kept
@@ -1394,6 +1689,128 @@ std::atomic<uint64_t> g_ray_calls{0}, g_ray_diffs{0};
     N220230(ctx, base);
 }
 
+// the particle set-up's shadow check. Running both whole would append the vertex twice (0x2D8330), so: part A runs
+// natively from the entry state and its result is kept aside, the state is put back, and the original runs; at its
+// call of 0x2D8330 (the host definition below) part A is compared (the registers, the status word, five live x87
+// slots, the globals 0x51F598-0x51F5D7, the frame from the return address pushed to the renderable's slot) and, after
+// that call returns, part B's starting state is kept. When the virtual call is 0xCC140 reading a kept radius (no side
+// effect), part B then runs natively from that state once the original has returned, and its end is compared (the
+// registers, five live slots, the globals, the radius and vectors at +0xCC-+0xEF, the vector at 0x4DF28C and its flag);
+// the original's results are put back either way
+struct PsetCheck {
+    bool active = false, seen = false, b_ok = false;
+    uint32_t sp = 0, ren = 0, top0 = 0;
+    uint8_t ca[kCtxBytes], ga[0x40], fa[0x3C];
+    uint8_t cb[kCtxBytes], gb[0x40], fb[0x3C], ob[0x24], vb[12], kb[4];
+};
+PsetCheck g_pck;  // the game thread's
+std::atomic<uint64_t> g_pset_calls{0}, g_pset_diffs{0}, g_pset_bcalls{0};
+constexpr uint32_t kPsetG = 0x51F598;
+
+// live: the caller's x87 slots compared. Five at 0x2D8330's call (part A's callees use at most three of their own);
+// two at the end, as for 0x117E0 itself (part B calls it, and its six slots of its own wrap around onto the rest)
+const char* PsetCompare(const uint8_t* want, const X86Context& ctx, uint32_t top0, int live) {
+    const X86Context& w = *reinterpret_cast<const X86Context*>(want);
+    if (std::memcmp(want, &ctx, offsetof(X86Context, st)) != 0) return "registers, flags or control words";
+    for (int k = 0; k < live; k++)
+        if (std::memcmp(&w.st[(top0 + k) & 7], &ctx.st[(top0 + k) & 7], sizeof(double)) != 0) return "a caller's x87 slot";
+    if (std::memcmp(&w.mm, &ctx.mm, kCtxBytes - offsetof(X86Context, mm)) != 0) return "mm / xmm";
+    return nullptr;
+}
+
+void PsetDiff(const char* part, const char* what, const uint8_t* want, const X86Context& ctx) {
+    const X86Context& w = *reinterpret_cast<const X86Context*>(want);
+    g_pset_diffs.fetch_add(1, std::memory_order_relaxed);
+    LOG_FIRST(20, "native: 281C90 %s differs from the original in %s (eax %08X/%08X ecx %08X/%08X edx %08X/%08X esi "
+              "%08X/%08X edi %08X/%08X esp %08X/%08X fsw %04X/%04X)", part, what, w.eax, ctx.eax, w.ecx, ctx.ecx, w.edx,
+              ctx.edx, w.esi, ctx.esi, w.edi, ctx.edi, w.esp, ctx.esp, w.fsw, ctx.fsw);
+}
+
+// the original's call of 0x2D8330 while PsetShadow runs it
+void PsetHook(X86Context& ctx, uint8_t* base) {
+    g_pck.seen = true;
+    const char* what = PsetCompare(g_pck.ca, ctx, g_pck.top0, 5);
+    if (!what && std::memcmp(g_pck.ga, base + kPsetG, 0x40) != 0) what = "the globals";
+    if (!what && std::memcmp(g_pck.fa, base + g_pck.sp - 0x34, 0x3C) != 0) what = "the frame";
+    if (what) PsetDiff("part A", what, g_pck.ca, ctx);
+    __imp__sub_002D8330(ctx, base);
+    const uint32_t ren = ctx.ebx;
+    g_pck.ren = ren;
+    std::memcpy(g_pck.cb, &ctx, kCtxBytes);
+    std::memcpy(g_pck.gb, base + kPsetG, 0x40);
+    std::memcpy(g_pck.fb, base + g_pck.sp - 0x34, 0x3C);
+    std::memcpy(g_pck.ob, base + ren + 0xCC, 0x24);
+    std::memcpy(g_pck.vb, base + 0x4DF28C, 12);
+    std::memcpy(g_pck.kb, base + 0x51AF60, 4);
+    g_pck.b_ok = X86_MEM32(X86_MEM32(ren) + 0x24) == 0xCC140u && !(X86_MEM16(ren + 0xEC) & 0x1000u);
+}
+
+[[gnu::noinline]] void PsetShadow(X86Context& ctx, uint8_t* base) {
+    if (g_pck.active || !PsetCan(ctx, base)) return __imp__sub_00281C90(ctx, base);
+    const uint32_t sp = ctx.esp, top0 = ctx.top;
+    uint8_t c0[kCtxBytes], g0[0x40], f0[0x3C];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    std::memcpy(g0, base + kPsetG, 0x40);
+    std::memcpy(f0, base + sp - 0x34, 0x3C);
+    PsetPartA(ctx, base);
+    X86_PUSH32(0x281FACu);
+    std::memcpy(g_pck.ca, &ctx, kCtxBytes);
+    std::memcpy(g_pck.ga, base + kPsetG, 0x40);
+    std::memcpy(g_pck.fa, base + sp - 0x34, 0x3C);
+    std::memcpy(&ctx, c0, kCtxBytes);
+    std::memcpy(base + kPsetG, g0, 0x40);
+    std::memcpy(base + sp - 0x34, f0, 0x3C);
+    g_pck.active = true;
+    g_pck.seen = false;
+    g_pck.b_ok = false;
+    g_pck.sp = sp;
+    g_pck.top0 = top0;
+    __imp__sub_00281C90(ctx, base);
+    g_pck.active = false;
+    g_pset_calls.fetch_add(1, std::memory_order_relaxed);
+    if (!g_pck.seen) {
+        g_pset_diffs.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(8, "native: 281C90's original returned without calling 0x2D8330");
+        return;
+    }
+    if (!g_pck.b_ok) return;
+    // part B natively from where the original was at 0x2D8330's return, against the original's end
+    const uint32_t ren = g_pck.ren;
+    uint8_t ce[kCtxBytes], ge[0x40], fe[0x3C], oe[0x24], ve[12], ke[4];
+    std::memcpy(ce, &ctx, kCtxBytes);
+    std::memcpy(ge, base + kPsetG, 0x40);
+    std::memcpy(fe, base + sp - 0x34, 0x3C);
+    std::memcpy(oe, base + ren + 0xCC, 0x24);
+    std::memcpy(ve, base + 0x4DF28C, 12);
+    std::memcpy(ke, base + 0x51AF60, 4);
+    std::memcpy(&ctx, g_pck.cb, kCtxBytes);
+    std::memcpy(base + kPsetG, g_pck.gb, 0x40);
+    std::memcpy(base + sp - 0x34, g_pck.fb, 0x3C);
+    std::memcpy(base + ren + 0xCC, g_pck.ob, 0x24);
+    std::memcpy(base + 0x4DF28C, g_pck.vb, 12);
+    std::memcpy(base + 0x51AF60, g_pck.kb, 4);
+    PsetPartB(ctx, base);
+    g_pset_bcalls.fetch_add(1, std::memory_order_relaxed);
+    const char* what = PsetCompare(ce, ctx, top0, 2);
+    if (!what && std::memcmp(ge, base + kPsetG, 0x40) != 0) what = "the globals";
+    if (!what && std::memcmp(oe, base + ren + 0xCC, 0x24) != 0) what = "the renderable";
+    if (!what && (std::memcmp(ve, base + 0x4DF28C, 12) != 0 || std::memcmp(ke, base + 0x51AF60, 4) != 0))
+        what = "the zero vector";
+    if (what) PsetDiff("part B", what, ce, ctx);
+    std::memcpy(&ctx, ce, kCtxBytes);
+    std::memcpy(base + kPsetG, ge, 0x40);
+    std::memcpy(base + sp - 0x34, fe, 0x3C);
+    std::memcpy(base + ren + 0xCC, oe, 0x24);
+    std::memcpy(base + 0x4DF28C, ve, 12);
+    std::memcpy(base + 0x51AF60, ke, 4);
+}
+
+[[gnu::noinline]] void PsetSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_pset.load(std::memory_order_relaxed)) return __imp__sub_00281C90(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return PsetShadow(ctx, base);
+    NF281C90(ctx, base);
+}
+
 [[gnu::noinline]] void SortSlow(X86Context& ctx, uint8_t* base) {
     if (!game::g_native_sort.load(std::memory_order_relaxed)) return __imp__sub_001A38F0(ctx, base);
     if (game::g_native_shadow.load(std::memory_order_relaxed)) return SortShadow(ctx, base);
@@ -1457,6 +1874,8 @@ void UpdateNative() {
     g_native_pupd.store(Opt().test_native && !b_off && !pupd_off, std::memory_order_relaxed);
     const bool ray_off = s.ab_seconds && s.ab_target == "ray" && app::AbB();
     g_native_ray.store(Opt().test_native && !b_off && !ray_off, std::memory_order_relaxed);
+    const bool pset_off = s.ab_seconds && s.ab_target == "pset" && app::AbB();
+    g_native_pset.store(Opt().test_native && !b_off && !pset_off, std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     g_native_hcvt.store(!(s.ab_seconds && s.ab_target == "hcvt" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
@@ -1479,6 +1898,7 @@ void UpdateNative() {
     g_native_fast_curve.store(in_place && g_native_curve.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_pupd.store(in_place && g_native_pupd.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_ray.store(in_place && g_native_ray.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_pset.store(in_place && g_native_pset.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -1502,6 +1922,9 @@ void UpdateNative() {
          (unsigned long long)g_pupd_calls.load(), (unsigned long long)g_pupd_diffs.load());
     LOGI("native: shadow 220230 (the ray against a sphere): %llu calls compared, %llu differ",
          (unsigned long long)g_ray_calls.load(), (unsigned long long)g_ray_diffs.load());
+    LOGI("native: shadow 281C90 (the particle set-up): %llu calls compared (%llu with part B), %llu differ",
+         (unsigned long long)g_pset_calls.load(), (unsigned long long)g_pset_bcalls.load(),
+         (unsigned long long)g_pset_diffs.load());
 }
 }  // namespace game
 
@@ -1600,6 +2023,18 @@ X86_FUNC(sub_00281380) {
 X86_FUNC(sub_00220230) {
     if (__builtin_expect(game::g_native_fast_ray.load(std::memory_order_relaxed), 1)) return N220230(ctx, base);
     RaySlow(ctx, base);
+}
+// the particle draw set-up (2026-11-28): out of line, its own shadow check (PsetShadow)
+X86_FUNC(sub_00281C90) {
+    if (__builtin_expect(game::g_native_fast_pset.load(std::memory_order_relaxed), 1)) return NF281C90(ctx, base);
+    PsetSlow(ctx, base);
+}
+// 0x2D8330 (the vertex appended), the game's own: here only so that the shadow check of 0x281C90 can stop at the
+// original's call of it (PsetHook); every call runs the original
+X86_FUNC(sub_002D8330) {
+    if (__builtin_expect(!g_pck.active, 1) || g_pck.seen || X86_MEM32(ctx.esp) != 0x281FACu)
+        return __imp__sub_002D8330(ctx, base);
+    PsetHook(ctx, base);
 }
 // 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
 X86_FUNC(sub_00011890) {
