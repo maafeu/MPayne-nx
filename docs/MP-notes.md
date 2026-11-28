@@ -1795,4 +1795,11 @@ unlisted level, and a docked run, which needs the console in its dock.
   something of its own): the controls are the measure. The file cache is kept although neutral in a held level (exact,
   and the queries come in bursts when sounds load). No error lines in any run. The console ran faster this session
   than in the v1 series (V 22.85 here against 23.2 there): numbers across sessions are not compared.
-  **Z2 is 0.1.24: 22.5 ms (44.4 fps) in this session, 1.4 % less than 0.1.23 measured beside it.**
+  **Z2 is 0.1.24: 22.5 ms (44.4 fps) in this session, 1.4 % less than 0.1.23 measured beside it.** Package 0.1.24
+  (`out/package`, NRO from 2df2e82; 0.1.23 in `out/old/package-0.1.23`); the card holds it with the shipping settings
+  (aa65e618), the developer file `.off`, all read back.
+- **The profile of 0.1.24** (`out/console/prof6`, `mp_120` / `prof_120.bin`, Docks B-1 at 1020 MHz, from 150 s; Z2's
+  ELF): game thread self time: the bounds native 4.04 %, the float skinning loop 3.17 %, 0x23BFC6 2.71 %, the render
+  thread's wait 2.31 %, 0x1B3C70 2.18 %, `PsetPartA` 1.94 % (0x281C90 was 3.32 %), `x86_icall` 1.87 %, 0x10CCE0
+  1.87 %, `PartStep` 1.63 %, 0x235A60 1.50 %, 0xCCE40 1.44 %, 0x2E9960 1.39 %, `N220230` 1.34 %; `SendState` 0.70 %
+  (1.76 % in prof_096).
