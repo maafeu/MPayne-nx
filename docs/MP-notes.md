@@ -1608,3 +1608,12 @@ unlisted level, and a docked run, which needs the console in its dock.
   would make the whole Switch build compute as the x87 (and as the PC build), changing last bits of the picture against
   every Switch build so far: the user's decision ("anything that changes the picture is a separate config and my
   decision"). A trial build with it (`PORT_LTO_EXTRA=-ffp-contract=off`) is measured below so the decision has numbers.
+- **Trial Q: the generated code without fused multiply-adds** (`PORT_LTO_EXTRA=-ffp-contract=off`, the same source as
+  0.1.18; NRO 89a6fe4b..., 27,867,042 bytes, `out/console/cg1/Q_nofma.nro`). Fused instructions in the ELF: 711 against
+  P's 11,401 (the 711 are in the host code: libraries, the renderer). **Ryujinx with the shadow check** (`p1_l1b-1`,
+  `p2_l2b-1`): every native 0 differences on every call, the skinning loop and the three vector routines included,
+  no error lines: the Switch build then computes as the x87 and as the PC build. **Console** (`out/console/q1`, control
+  settings, Q, P, Q): Q 24.96 and 25.01 ms, P 25.09 ms: **no cost, 0.4 % faster.** No error lines. **Not shipped**: it
+  changes last bits of the picture against every Switch build so far (towards the x87's), which is the user's decision;
+  the card keeps 0.1.18 (P). The build folder `build/mp-dk-lto` holds Q's build and its cache has
+  `PORT_LTO_EXTRA=-ffp-contract=off`: the next build passes `-DPORT_LTO_EXTRA=` (or the user's choice) explicitly.
