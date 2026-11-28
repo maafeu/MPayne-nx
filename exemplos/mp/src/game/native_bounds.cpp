@@ -41,6 +41,7 @@ X86_EXTERN_FUNC(sub_000E3390);
 
 namespace game {
 extern std::atomic<bool> g_native_skin, g_native_shadow;  // native_math.cpp: the loop natives' switch
+extern std::atomic<bool> g_native_bfull;                  // native_math.cpp: Full2FC3C0 (ab_target "bounds")
 }  // namespace game
 
 namespace {
@@ -459,9 +460,189 @@ loc_002FC737:
 	ctx.esp += 8; return;
 }
 
-// the shadow check: this, then the original from the same state, compared
+// MPayne-nx (2026-11-28): the whole of 0x2FC3C0 natively. The console profile of 0.1.24 (prof_120) put a fifth of
+// Native2FC3C0's time in its two loops and the rest around them: the function runs often on few vertices, and each
+// call made seven calls of the game's vector and 16-bit float routines, with their pushes and the context stored and
+// loaded around every one. Here those are done in place: 0x116F0 (the corners set to +-FLT_MAX), 0x11891 (high plus
+// low) and 0x11860 (halved: the centre), 0xE3300 (the centre's and the radius' 16-bit floats), 0xE3390 (the radius'
+// 16 bits read back) and the fcomp that decides the nudge, each operation rounded as the precision control says, in
+// the original's order (as N11891, N11860, FloatToHalf16 and Half16ToFloatBits in native_math.cpp do them).
+// Left as the original leaves them: eax, ecx and edx (0xE3390's and fnstsw's, or the nudge's), ebx, ebp, esi and edi
+// as on entry, esp past the argument, the status word's condition bits from the last fcomp, the x87 top, the
+// temporaries at 0x540270-0x540297 (the first-time bits, the last vertex's offset from the centre, the centre, the low
+// corner) and the output's eight bytes, written in the original's order (the second loop reads the centre and the
+// vertex count again after the output is written). Not left: what the original writes below the esp it returns with
+// (its frame, its callees' pushes and return addresses, and the argument's slot, where it keeps the largest squared
+// distance and the radius' 16 bits) and the x87 slots below the top that its callees used: the dead stack and slots
+// (docs/MP-notes.md). The first loop's status word and eax, and the second loop's last squares, are not made either:
+// in the original the code after each loop overwrites them. ab_target "bounds" runs Native2FC3C0 in B halves.
+inline double Rnd(bool dbl, double v) { return dbl ? v : double(float(v)); }
+
+inline uint16_t FloatToHalf(uint32_t f) {  // 0xE3300's 16 bits (native_math.cpp's FloatToHalf16)
+    const int32_t e = int32_t((f >> 23) & 0xFFu) - 0x7F;
+    uint32_t mant = ((f & 0x7FFFFFu) + 0x1000u) >> 13;
+    const uint32_t sign = (f >> 16) & 0x8000u;
+    if (e > 15) return uint16_t(sign + mant + 0x7C00u);
+    if (e > -15) return uint16_t((uint32_t(e + 15) << 10) + sign + mant);
+    const int32_t d = -14 - e;
+    const uint32_t sh = d > 31 ? 31u : uint32_t(d);
+    return uint16_t(uint32_t(int32_t(mant + 0x400u) >> sh) + sign);
+}
+
+inline uint32_t HalfToFloatBits(uint32_t h) {  // 0xE3390's float bits (native_math.cpp's Half16ToFloatBits)
+    const uint32_t sign = (h & 0x8000u) << 16;
+    uint32_t m = h & 0x3FFu;
+    int32_t e = int32_t((h >> 10) & 0x1Fu) - 15;
+    if (e >= 16) {
+        e = 0x80;
+    } else if (e == -15 && m) {
+        e = -14;
+        do {
+            m <<= 1;
+            e--;
+        } while (!(m & 0x400u));
+    }
+    if (e == -15 && !m) return sign;
+    return sign + (((uint32_t(e + 0x7F) << 10) + (m & 0x3FFu)) << 13);
+}
+
+// the second loop for both precisions (DistLoop's reasoning): the largest squared distance from the centre (its float
+// bits; 0 when no vertex is farther), the last vertex's offset in cur
+template <typename T>
+inline uint32_t FarthestT(uint8_t* base, uint32_t arr, uint32_t first, int32_t n, uint32_t* cur) {
+    const T k0 = T(Flt(X86_MEM32(kMax))), k1 = T(Flt(X86_MEM32(kMax + 4u))), k2 = T(Flt(X86_MEM32(kMax + 8u)));
+    float best = 0.0f, d0 = 0.0f, d1 = 0.0f, d2 = 0.0f;
+    for (int32_t i = 0; i < n; i++) {
+        const uint32_t p = arr + (first + uint32_t(i)) * 12u;
+        d0 = float(T(Flt(X86_MEM32(p))) - k0);
+        d1 = float(T(Flt(X86_MEM32(p + 4u))) - k1);
+        d2 = float(T(Flt(X86_MEM32(p + 8u))) - k2);
+        const T s = T(d2) * T(d2) + T(d1) * T(d1);
+        const T l2 = s + T(d0) * T(d0);
+        // fcom against the slot, test ah, 0x41; jnz: above it (never for a NaN) -> fstp there
+        best = double(l2) > double(best) ? float(l2) : best;
+    }
+    cur[0] = Bits(d0);
+    cur[1] = Bits(d1);
+    cur[2] = Bits(d2);
+    return Bits(best);
+}
+
+void Full2FC3C0(X86Context& ctx, uint8_t* base) {
+    const uint32_t S = ctx.esp, obj = ctx.ecx;
+    uint32_t init = X86_MEM32(0x540294u);
+    if (!(init & 1u)) {
+        init |= 1u;
+        X86_MEM32(0x540294u) = init;
+        for (uint32_t c = 0; c < 3; c++) X86_MEM32(kMin + 4u * c) = 0;
+    }
+    if (!(init & 2u)) {
+        init |= 2u;
+        X86_MEM32(0x540294u) = init;
+        for (uint32_t c = 0; c < 3; c++) X86_MEM32(kMax + 4u * c) = 0;
+    }
+    if (!(init & 4u)) {
+        init |= 4u;
+        X86_MEM32(0x540294u) = init;
+        for (uint32_t c = 0; c < 3; c++) X86_MEM32(kCur + 4u * c) = 0;
+    }
+    // 0x116F0 twice, then the first loop: the box's corners over the vertices
+    float mn0 = Flt(0x7F7FFFFFu), mn1 = mn0, mn2 = mn0, mx0 = Flt(0xFF7FFFFFu), mx1 = mx0, mx2 = mx0;
+    const int32_t n = int16_t(X86_MEM16(obj + 8u));
+    if (n > 0) {
+        const uint32_t first = X86_MEM32(obj + 4u), arr = X86_MEM32(X86_MEM32(obj) + 4u);
+        float v0 = 0.0f, v1 = 0.0f, v2 = 0.0f;
+        for (int32_t i = 0; i < n; i++) {
+            const uint32_t p = arr + (first + uint32_t(i)) * 12u;
+            v0 = Flt(X86_MEM32(p));
+            v1 = Flt(X86_MEM32(p + 4u));
+            v2 = Flt(X86_MEM32(p + 8u));
+            // below the low corner (fcomp; test ah, 5; jp), above the high one (test ah, 0x41; jnz): never a NaN
+            mn0 = v0 < mn0 ? v0 : mn0;
+            mn1 = v1 < mn1 ? v1 : mn1;
+            mn2 = v2 < mn2 ? v2 : mn2;
+            mx0 = v0 > mx0 ? v0 : mx0;
+            mx1 = v1 > mx1 ? v1 : mx1;
+            mx2 = v2 > mx2 ? v2 : mx2;
+        }
+        X86_MEM32(kCur) = Bits(v0);
+        X86_MEM32(kCur + 4u) = Bits(v1);
+        X86_MEM32(kCur + 8u) = Bits(v2);
+    }
+    X86_MEM32(kMin) = Bits(mn0);
+    X86_MEM32(kMin + 4u) = Bits(mn1);
+    X86_MEM32(kMin + 8u) = Bits(mn2);
+    // 0x11891 (fld high, fadd low) and 0x11860 (fld 0.5, fmul): the centre, over the high corner
+    const bool dbl = (ctx.fcw & 0x300) != 0;
+    const float h0 = float(Rnd(dbl, double(mx0) + double(mn0))), h1 = float(Rnd(dbl, double(mx1) + double(mn1))),
+                h2 = float(Rnd(dbl, double(mx2) + double(mn2)));
+    const uint32_t c0 = Bits(float(Rnd(dbl, 0.5 * double(h0)))), c1 = Bits(float(Rnd(dbl, 0.5 * double(h1)))),
+                   c2 = Bits(float(Rnd(dbl, 0.5 * double(h2))));
+    X86_MEM32(kMax) = c0;
+    X86_MEM32(kMax + 4u) = c1;
+    X86_MEM32(kMax + 8u) = c2;
+    // 0xE3300 three times, the halves gathered into the output
+    const uint32_t out = X86_MEM32(S + 4u);
+    X86_MEM32(out) = uint32_t(FloatToHalf(c0)) | (uint32_t(FloatToHalf(c1)) << 16);
+    X86_MEM16(out + 4u) = FloatToHalf(c2);
+    // the second loop: the largest squared distance (the argument's slot, zeroed before it)
+    uint32_t best = 0;
+    const int32_t n2 = int16_t(X86_MEM16(obj + 8u));
+    if (n2 > 0) {
+        const uint32_t first = X86_MEM32(obj + 4u), arr = X86_MEM32(X86_MEM32(obj) + 4u);
+        uint32_t cur[3];
+        best = dbl ? FarthestT<double>(base, arr, first, n2, cur) : FarthestT<float>(base, arr, first, n2, cur);
+        X86_MEM32(kCur) = cur[0];
+        X86_MEM32(kCur + 4u) = cur[1];
+        X86_MEM32(kCur + 8u) = cur[2];
+    }
+    // fld, fsqrt, fstp: the radius; 0xE3300 on it into the output's last 16 bits
+    const float r = float(std::sqrt(double(Flt(best))));
+    const uint32_t hr = FloatToHalf(Bits(r));
+    X86_MEM16(out + 6u) = uint16_t(hr);
+    // 0xE3390 on them (eax, ecx, edx as it leaves them), fcomp against the radius, fnstsw ax
+    const uint32_t fb = HalfToFloatBits(hr);
+    x87_compare(ctx, double(Flt(fb)), double(r));
+    const bool zero = !(hr & 0x7FFFu);
+    uint32_t eax = ((zero ? 0xFFFFFFF1u : (fb & 0x7FFFFFFFu)) & 0xFFFF0000u) |
+                   uint16_t((ctx.fsw & ~0x3800) | ((ctx.top & 7u) << 11));
+    uint32_t ecx = fb, edx = zero ? 0u : ((fb >> 13) & 0x3FFu);
+    // test ah, 5; jp: the 16-bit radius below the float one (C0 alone) is nudged up a step (0x2FC6B8-0x2FC734)
+    if ((ctx.fsw & 0x4500) == 0x0100) {
+        ecx = hr;
+        eax = ((hr >> 10) & 0x1Fu) - 0xFu;
+        edx = hr & 0x8000u;
+        if (int32_t(eax) < 15) {
+            if (!edx) {
+                edx = hr & 0x3FFu;
+                if (edx == 0x3FFu) {
+                    eax = (eax + 0x10u) << 10;
+                    X86_MEM16(out + 6u) = uint16_t(eax);
+                } else {
+                    ecx = hr + 1u;
+                    X86_MEM16(out + 6u) = uint16_t(ecx);
+                }
+            } else if (!(hr & 0x3FFu)) {
+                eax -= 1u;
+                ecx = int32_t(eax) >= -15 ? 0x3FFu : 0u;
+                eax = ((eax + 0xFu) << 10) + edx + ecx;
+                X86_MEM16(out + 6u) = uint16_t(eax);
+            } else {
+                ecx = hr - 1u;
+                X86_MEM16(out + 6u) = uint16_t(ecx);
+            }
+        }
+    }
+    ctx.eax = eax;
+    ctx.ecx = ecx;
+    ctx.edx = edx;
+    ctx.esp = S + 8u;
+}
+
+// the shadow check: this, then the original from the same state, compared. The whole-function native is not asked for
+// the frame and the argument's slot (the dead stack)
 std::atomic<uint64_t> g_calls{0}, g_diff{0};
-void Shadow(X86Context& ctx, uint8_t* base) {
+void Shadow(X86Context& ctx, uint8_t* base, bool full) {
     constexpr size_t kCtx = offsetof(X86Context, st), kMm = offsetof(X86Context, mm), kEnd = sizeof(X86Context);
     const uint32_t S = ctx.esp, out = X86_MEM32(S + 4), top0 = ctx.top;
     constexpr uint32_t kG0 = kCur, kGn = 0x540298, kF0 = 0x1C, kFn = 8;
@@ -470,7 +651,8 @@ void Shadow(X86Context& ctx, uint8_t* base) {
     std::memcpy(g0, base + kG0, sizeof(g0));
     std::memcpy(f0, base + S - kF0, sizeof(f0));
     std::memcpy(o0, base + out, 8);
-    Native2FC3C0(ctx, base);
+    if (full) Full2FC3C0(ctx, base);
+    else Native2FC3C0(ctx, base);
     std::memcpy(cn, &ctx, kEnd);
     std::memcpy(gn, base + kG0, sizeof(gn));
     std::memcpy(fn, base + S - kF0, sizeof(fn));
@@ -488,7 +670,7 @@ void Shadow(X86Context& ctx, uint8_t* base) {
         if (std::memcmp(&n.st[(top0 + k) & 7], &ctx.st[(top0 + k) & 7], sizeof(double)) != 0) what = "a caller's x87 slot";
     if (!what && std::memcmp(cn + kMm, reinterpret_cast<const uint8_t*>(&ctx) + kMm, kEnd - kMm) != 0) what = "mm / xmm";
     if (!what && std::memcmp(gn, base + kG0, sizeof(gn)) != 0) what = "the temporaries";
-    if (!what && std::memcmp(fn, base + S - kF0, sizeof(fn)) != 0) what = "the frame or the argument's slot";
+    if (!what && !full && std::memcmp(fn, base + S - kF0, sizeof(fn)) != 0) what = "the frame or the argument's slot";
     if (!what && std::memcmp(on, base + out, 8) != 0) what = "the output";
     if (what) {
         g_diff.fetch_add(1, std::memory_order_relaxed);
@@ -507,6 +689,8 @@ uint64_t BoundsShadowDiffs() { return g_diff.load(); }
 
 X86_FUNC(sub_002FC3C0) {
     if (!game::g_native_skin.load(std::memory_order_relaxed)) return __imp__sub_002FC3C0(ctx, base);
-    if (game::g_native_shadow.load(std::memory_order_relaxed)) return Shadow(ctx, base);
+    const bool full = game::g_native_bfull.load(std::memory_order_relaxed);
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return Shadow(ctx, base, full);
+    if (full) return Full2FC3C0(ctx, base);
     Native2FC3C0(ctx, base);
 }

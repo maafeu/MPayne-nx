@@ -42,6 +42,7 @@ X86_EXTERN_FUNC(sub_000C31C0);
 
 namespace game {
 extern std::atomic<bool> g_native_skin, g_native_shadow;  // native_math.cpp
+extern std::atomic<bool> g_native_skin2;                  // native_math.cpp: LoopN (ab_target "skin2")
 }  // namespace game
 
 namespace {
@@ -163,7 +164,169 @@ void LoopT(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count
     }
 }
 
+// MPayne-nx (2026-11-28): the loop for a fixed influence count, two vertices a pass. In the console profile of 0.1.24
+// (prof_120) LoopT<float> waited on each vertex's chain of dependent operations (a quarter of its samples on the zero
+// test of the squared length, which waits for all that comes before it): one vertex is some 170 instructions, more
+// than the core looks ahead, so one vertex's chain hardly overlapped the next one's. Here every statement is made for
+// two vertices side by side (the lanes), which interleaves the two chains in the code itself; the influence loop is
+// unrolled (INFL fixed), the weights' arrays read once, and the zero test is a select instead of a branch (the table's
+// value is read for every vertex: an index of 0-255, always inside the table). Each vertex's operations are LoopT's,
+// in the same order and with the same rounding; what is left besides the vertices (the temporaries, the weight, the
+// squared length, the condition bits) is the last vertex's. An odd count's last vertex is a pass of one lane.
+// ab_target "skin2" runs LoopT in B halves.
+struct Last {
+    uint32_t tmp[3], pos[3], nrm[3], weight, len2;
+    uint16_t cc;
+};
+
+template <typename T, uint32_t INFL, int N>
+[[gnu::always_inline]] inline void Lanes(uint8_t* base, const uint32_t* wp, uint32_t bones, uint32_t pos_arr,
+                                         uint32_t nrm_arr, uint32_t uv_arr, uint32_t v0, uint8_t* out, Last& last) {
+    float px[N], py[N], pz[N], nx[N], ny[N], nz[N], tx[N], ty[N], tz[N];
+    uint32_t wb[N];
+    for (int j = 0; j < N; j++) px[j] = py[j] = pz[j] = nx[j] = ny[j] = nz[j] = 0.0f;
+#pragma GCC unroll 8
+    for (uint32_t k = 0; k < INFL; k++) {
+        uint32_t m[N];
+        T s[N], a0[N], a1[N], a2[N], x[N], y[N], z[N];
+        for (int j = 0; j < N; j++) {
+            wb[j] = X86_MEM32(wp[k] + (v0 + uint32_t(j)) * 4);
+            m[j] = X86_MEM32(bones + (wb[j] & 0xFF) * 4);
+            s[j] = T(Flt(wb[j]));
+        }
+        // the position, 0x117E0: v * M + t; 0x11860: *= s; 0x11891: the sum += it
+        for (int j = 0; j < N; j++) {
+            const uint32_t p = pos_arr + (v0 + uint32_t(j)) * 12;
+            a0[j] = T(X86_MEMF32(p));
+            a1[j] = T(X86_MEMF32(p + 4));
+            a2[j] = T(X86_MEMF32(p + 8));
+        }
+        for (int j = 0; j < N; j++) {
+            const uint32_t b = m[j];
+            x[j] = (a0[j] * T(X86_MEMF32(b)) + a1[j] * T(X86_MEMF32(b + 12))) + a2[j] * T(X86_MEMF32(b + 24));
+            y[j] = (a0[j] * T(X86_MEMF32(b + 4)) + a1[j] * T(X86_MEMF32(b + 16))) + a2[j] * T(X86_MEMF32(b + 28));
+            z[j] = (a0[j] * T(X86_MEMF32(b + 8)) + a1[j] * T(X86_MEMF32(b + 20))) + a2[j] * T(X86_MEMF32(b + 32));
+        }
+        for (int j = 0; j < N; j++) {
+            const uint32_t b = m[j];
+            tx[j] = float(x[j] + T(X86_MEMF32(b + 36)));
+            ty[j] = float(y[j] + T(X86_MEMF32(b + 40)));
+            tz[j] = float(z[j] + T(X86_MEMF32(b + 44)));
+        }
+        for (int j = 0; j < N; j++) {
+            tx[j] = float(s[j] * T(tx[j]));
+            ty[j] = float(s[j] * T(ty[j]));
+            tz[j] = float(s[j] * T(tz[j]));
+            px[j] = float(T(px[j]) + T(tx[j]));
+            py[j] = float(T(py[j]) + T(ty[j]));
+            pz[j] = float(T(pz[j]) + T(tz[j]));
+        }
+        // the normal, 0x11770: v * M; *= s; the sum += it
+        for (int j = 0; j < N; j++) {
+            const uint32_t p = nrm_arr + (v0 + uint32_t(j)) * 12;
+            a0[j] = T(X86_MEMF32(p));
+            a1[j] = T(X86_MEMF32(p + 4));
+            a2[j] = T(X86_MEMF32(p + 8));
+        }
+        for (int j = 0; j < N; j++) {
+            const uint32_t b = m[j];
+            x[j] = (a0[j] * T(X86_MEMF32(b)) + a1[j] * T(X86_MEMF32(b + 12))) + a2[j] * T(X86_MEMF32(b + 24));
+            y[j] = (a0[j] * T(X86_MEMF32(b + 4)) + a1[j] * T(X86_MEMF32(b + 16))) + a2[j] * T(X86_MEMF32(b + 28));
+            z[j] = (a0[j] * T(X86_MEMF32(b + 8)) + a1[j] * T(X86_MEMF32(b + 20))) + a2[j] * T(X86_MEMF32(b + 32));
+        }
+        for (int j = 0; j < N; j++) {
+            tx[j] = float(s[j] * T(float(x[j])));
+            ty[j] = float(s[j] * T(float(y[j])));
+            tz[j] = float(s[j] * T(float(z[j])));
+            nx[j] = float(T(nx[j]) + T(tx[j]));
+            ny[j] = float(T(ny[j]) + T(ty[j]));
+            nz[j] = float(T(nz[j]) + T(tz[j]));
+        }
+    }
+    // 0x2E8ABA: the squared length, z first, stored as a float; 0xCC5D0: 0 for 0, else the table's inverse square
+    // root, its fcomp's condition bits (C0, C2, C3 as x87_compare makes them); 0x11860: the normal *= it
+    float len2[N], inv[N];
+    uint16_t cc[N];
+    for (int j = 0; j < N; j++) {
+        const T zz = T(nz[j]) * T(nz[j]), yy = T(ny[j]) * T(ny[j]);
+        len2[j] = float((zz + yy) + T(nx[j]) * T(nx[j]));
+    }
+    for (int j = 0; j < N; j++) {
+        const double a = double(len2[j]);
+        cc[j] = uint16_t((uint32_t(!__builtin_isgreaterequal(a, 0.0)) << 8) |
+                         (uint32_t(__builtin_isunordered(a, 0.0)) << 10) |
+                         (uint32_t(!__builtin_islessgreater(a, 0.0)) << 14));
+        const uint32_t xb = Bits(len2[j]);
+        const uint32_t t = uint32_t(base[kRsqrtTable + ((xb >> 16) & 0xFF)]);
+        const float tab = float(double(Flt((((0xBE7FFFFFu - xb) >> 1) & 0xFF800000u) | (t << 15))));
+        inv[j] = a == 0.0 ? 0.0f : tab;
+    }
+    for (int j = 0; j < N; j++) {
+        const T si = T(inv[j]);
+        nx[j] = float(si * T(nx[j]));
+        ny[j] = float(si * T(ny[j]));
+        nz[j] = float(si * T(nz[j]));
+    }
+    // the vertices: position, normal, the texture coordinate pair
+    for (int j = 0; j < N; j++) {
+        uint8_t* o = out + size_t(v0 + uint32_t(j)) * 32;
+        const uint32_t w[6] = {Bits(px[j]), Bits(py[j]), Bits(pz[j]), Bits(nx[j]), Bits(ny[j]), Bits(nz[j])};
+        std::memcpy(o, w, 24);
+        std::memcpy(o + 24, base + uv_arr + (v0 + uint32_t(j)) * 8, 8);
+    }
+    constexpr int L = N - 1;
+    last.tmp[0] = Bits(tx[L]);
+    last.tmp[1] = Bits(ty[L]);
+    last.tmp[2] = Bits(tz[L]);
+    last.pos[0] = Bits(px[L]);
+    last.pos[1] = Bits(py[L]);
+    last.pos[2] = Bits(pz[L]);
+    last.nrm[0] = Bits(nx[L]);
+    last.nrm[1] = Bits(ny[L]);
+    last.nrm[2] = Bits(nz[L]);
+    last.weight = wb[L];
+    last.len2 = Bits(len2[L]);
+    last.cc = cc[L];
+}
+
+template <typename T, uint32_t INFL>
+void LoopN(uint8_t* base, uint32_t a2, uint32_t a4, int32_t count, uint8_t* out, Result& r) {
+    const uint32_t pos_arr = X86_MEM32(a2 + 0x28), nrm_arr = X86_MEM32(a2 + 0x2C), uv_arr = X86_MEM32(a2 + 0x38);
+    const uint32_t bones = X86_MEM32(a4 + 4);
+    uint32_t wp[INFL];
+    for (uint32_t k = 0; k < INFL; k++) wp[k] = X86_MEM32(a2 + 0x48 + 4 * k);
+    Last last{};
+    int32_t v = 0;
+    for (; v + 1 < count; v += 2) Lanes<T, INFL, 2>(base, wp, bones, pos_arr, nrm_arr, uv_arr, uint32_t(v), out, last);
+    if (v < count) Lanes<T, INFL, 1>(base, wp, bones, pos_arr, nrm_arr, uv_arr, uint32_t(v), out, last);
+    for (int i = 0; i < 3; i++) {
+        r.tmp[i] = last.tmp[i];
+        r.pos[i] = last.pos[i];
+        r.nrm[i] = last.nrm[i];
+    }
+    r.weight = last.weight;
+    r.len2 = last.len2;
+    r.fsw_cc = last.cc;
+    r.tested = true;
+}
+
+template <typename T>
+bool LoopFixed(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count, uint8_t* out, Result& r) {
+    switch (infl) {
+        case 1: LoopN<T, 1>(base, a2, a4, count, out, r); return true;
+        case 2: LoopN<T, 2>(base, a2, a4, count, out, r); return true;
+        case 3: LoopN<T, 3>(base, a2, a4, count, out, r); return true;
+        case 4: LoopN<T, 4>(base, a2, a4, count, out, r); return true;
+        default: return false;
+    }
+}
+
 void Loop(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count, uint8_t* out, bool dbl, Result& r) {
+    if (count > 0 && game::g_native_skin2.load(std::memory_order_relaxed)) {
+        if (dbl ? LoopFixed<double>(base, a2, a4, infl, count, out, r)
+                : LoopFixed<float>(base, a2, a4, infl, count, out, r))
+            return;
+    }
     if (dbl) LoopT<double>(base, a2, a4, infl, count, out, r);
     else LoopT<float>(base, a2, a4, infl, count, out, r);
 }

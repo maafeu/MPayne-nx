@@ -73,6 +73,8 @@ std::atomic<bool> g_native_curve{true}; // the curve sample 0xF42D0 (2026-11-27)
 std::atomic<bool> g_native_pupd{true};  // the particle step 0x281380 (2026-11-28); ab_target "pupd"
 std::atomic<bool> g_native_ray{true};   // the ray against a sphere 0x220230 (2026-11-28); ab_target "ray"
 std::atomic<bool> g_native_pset{true};  // the particle draw set-up 0x281C90 (2026-11-28); ab_target "pset"
+std::atomic<bool> g_native_bfull{true}; // the whole bounds function 0x2FC3C0 (2026-11-28); ab_target "bounds" runs its loops' native
+std::atomic<bool> g_native_skin2{true}; // the skinning loop two vertices a pass (2026-11-28); ab_target "skin2" runs LoopT
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -620,14 +622,28 @@ inline uint32_t Half16ToFloatBits(uint32_t h) {  // 0xE3390's float bits
     if (e == -15 && !m) return sign;
     return sign + (((uint32_t(e + 0x7F) << 10) + (m & 0x3FFu)) << 13);
 }
+// 0xE3390's value, as the generated code holds it after the call. MPayne-nx (2026-11-28): by the CPU's half-precision
+// conversion for every value but exponent 31, as NE3390h does it (the same float for every finite value, zeros and
+// denormals included; infinity and NaN keep the integer path). In the console profile of 0.1.24 the integer path was
+// 14 % of PsetPartA. ab_target "hcvt" runs the integer path in B halves (with NE3390i)
+inline double H16f(uint16_t h) {
+#if defined(__aarch64__)
+    if ((h & 0x7C00u) != 0x7C00u && game::g_native_hcvt.load(std::memory_order_relaxed)) {
+        __fp16 hv;
+        std::memcpy(&hv, &h, 2);
+        return double(float(hv));
+    }
+#endif
+    return FloatBitsToDouble(Half16ToFloatBits(h));
+}
 
 // the work of 0x280DE0 on three float bit patterns (vec's, read before this is written): the last sum and 16-bit store
 inline void Add16(uint8_t* base, uint32_t self, const uint32_t* wb, bool dbl, double& sum, Half16& last) {
     uint16_t t[3];
     for (int i = 0; i < 3; i++) t[i] = FloatToHalf16(wb[i]).h;
     for (int i = 0; i < 3; i++) {
-        const float am = float(FloatBitsToDouble(Half16ToFloatBits(t[i])));  // fstp dword
-        const double b = FloatBitsToDouble(Half16ToFloatBits(X86_MEM16(self + 2u * i)));
+        const float am = float(H16f(t[i]));  // fstp dword
+        const double b = H16f(X86_MEM16(self + 2u * i));
         sum = dbl ? (b + double(am)) : double(float(b + double(am)));        // fadd dword
         const float fs = float(sum);                                          // fstp dword
         uint32_t fb;
@@ -841,8 +857,6 @@ inline uint32_t Bits(float f) {
     std::memcpy(&b, &f, 4);
     return b;
 }
-// 0xE3390's value, as the generated code holds it after the call
-inline double H16f(uint16_t h) { return FloatBitsToDouble(Half16ToFloatBits(h)); }
 
 // 0x115A0: a reciprocal square root (stdcall, the float on the stack, ret 4): a first guess from the exponent and the
 // byte table at 0x4ED138, one Newton step (1.5 y - (0.5 x) y y y), returned as a float
@@ -1876,6 +1890,8 @@ void UpdateNative() {
     g_native_ray.store(Opt().test_native && !b_off && !ray_off, std::memory_order_relaxed);
     const bool pset_off = s.ab_seconds && s.ab_target == "pset" && app::AbB();
     g_native_pset.store(Opt().test_native && !b_off && !pset_off, std::memory_order_relaxed);
+    g_native_bfull.store(!(s.ab_seconds && s.ab_target == "bounds" && app::AbB()), std::memory_order_relaxed);
+    g_native_skin2.store(!(s.ab_seconds && s.ab_target == "skin2" && app::AbB()), std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     g_native_hcvt.store(!(s.ab_seconds && s.ab_target == "hcvt" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
