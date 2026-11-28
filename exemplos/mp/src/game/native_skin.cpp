@@ -134,7 +134,9 @@ void LoopT(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count
         r.len2 = Bits(len2);
         // 0xCC5D0: 0 for 0, else the table's inverse square root; its fcomp sets C0, C2, C3
         const double a = double(len2);
-        r.fsw_cc = std::isnan(a) ? 0x4500 : a > 0.0 ? 0 : a < 0.0 ? 0x0100 : 0x4000;
+        // (2026-11-28) one quiet compare, no branches: the same bits as the nested form (x87_compare's formula)
+        r.fsw_cc = uint16_t(((!__builtin_isgreaterequal(a, 0.0)) << 8) | (__builtin_isunordered(a, 0.0) << 10) |
+                            ((!__builtin_islessgreater(a, 0.0)) << 14));
         r.tested = true;
         float inv;
         if (r.fsw_cc == 0x4000) {
