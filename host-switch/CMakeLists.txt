@@ -203,6 +203,16 @@ if(PORT_LTO)
     endif()
     message(STATUS "LTO: on, ${PORT_LTO_JOBS} jobs")
 endif()
+# MPayne-nx (2026-11-27, 0.1.19, the user's decision): no fused multiply-adds in the generated code. GCC's default
+# -ffp-contract=fast fused a product and a sum the x87 code rounds between (`fmadd` / `fmsub`: 11,401 in 0.1.18's ELF),
+# so the Switch build's game arithmetic differed from the x87's (and the PC build's) by a last bit here and there, and
+# the natives (fp-contract=off in their files) did not match the code they replace. Off, every native matches the
+# generated code on every call (Ryujinx with the shadow check) and the console frame time is 0.4 % less (docs/MP-notes.md,
+# "Trial Q"). The link-time compile gets it too: the configuration measured.
+set_property(SOURCE ${GEN_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+if(PORT_LTO)
+    target_link_options(${PORT_NAME} PRIVATE -ffp-contract=off)
+endif()
 if(PORT_XBE_PATCH)
     if(NOT EXISTS ${PORT_XBE_PATCH} OR NOT PORT_XBE_PATCH_SHA1)
         message(FATAL_ERROR "PORT_XBE_PATCH needs the patch file and PORT_XBE_PATCH_SHA1")
