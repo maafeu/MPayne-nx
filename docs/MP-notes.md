@@ -1617,3 +1617,12 @@ unlisted level, and a docked run, which needs the console in its dock.
   changes last bits of the picture against every Switch build so far (towards the x87's), which is the user's decision;
   the card keeps 0.1.18 (P). The build folder `build/mp-dk-lto` holds Q's build and its cache has
   `PORT_LTO_EXTRA=-ffp-contract=off`: the next build passes `-DPORT_LTO_EXTRA=` (or the user's choice) explicitly.
+- **0.1.19: no fusion, the user's decision** (2026-11-27, 21:55-22:05; "Yes, ship Q"). `-ffp-contract=off` is now the
+  default for the generated sources (appended after the LTO options, so their order equals Q's) and the link-time
+  compile (`host-switch/CMakeLists.txt`, commit 622c7f1); `PORT_LTO_EXTRA` is empty again in `build/mp-dk-lto`. The
+  build with `-DPORT_LTO_EXTRA=` recompiled nothing (the flags files unchanged: 65 compile lines and the link line carry
+  the option) and gave Q's NRO, 89a6fe4b..., 27,867,042 bytes, the one measured on the console (24.96 / 25.01 ms against
+  P's 25.09). **Package 0.1.19** (`out/package`, from 622c7f1; 0.1.18 in `out/old/package-0.1.18`). The card: the NRO
+  and the shipping settings (aa65e618) read back by FTP and hashed; the developer file `.off`. From here on the
+  emulator's shadow check holds every native to the Switch build's own generated code, bit for bit: a native that
+  differs there is wrong, not a fusing artefact. The PC build needs no change (x64 without FMA does not fuse).
