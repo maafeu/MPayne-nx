@@ -7,12 +7,15 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <unordered_map>
 #include <cerrno>
 #include <sys/stat.h>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
 
+#include "app/app.h"
 #include "kernel/disc.h"
 #include "kernel/kernel.h"
 #include "kernel/exports.h"
@@ -170,6 +173,66 @@ void FillNetworkInfo(uint32_t out, const Disc::Entry& e) {
     FillNetworkInfo(out, MountedDisc()->Time(), e.dir ? 0 : e.size, e.dir);
 }
 
+// MPayne-nx (2026-11-28): the game's own folder (D:, the console's DVD) does not change while the game runs, yet each
+// query there cost the card's file system several requests per path step (MatchCase's exists for each part, then
+// exists, is_directory and two stats; about 0.7 % of the game thread in play on the console). Its path resolutions
+// and attributes are kept: the same answers, asked once. Anything that creates, deletes or renames under it forgets
+// them all. The B halves of an in-run A/B with ab_target "files" ask every time, as before.
+struct HostInfo {
+    bool exists = false, dir = false;
+    uint64_t size = uint64_t(-1);          // HostSize's, -1 when it fails
+    uint64_t time = 116444736000000000ull;  // HostTime's
+};
+std::mutex g_cd_lock;
+std::string g_cd_root;                                      // the D: folder's host path, set by MountDefaults
+std::unordered_map<std::string, std::string> g_cd_resolve;  // upper case parts below D: -> host path
+std::unordered_map<std::string, HostInfo> g_cd_info;        // host path below D: -> its attributes
+
+bool CdCacheOn() {
+    const app::Settings& s = app::Get();
+    return !(s.ab_seconds && s.ab_target == "files" && app::AbB());
+}
+
+bool UnderCd(const std::string& host) {
+    return !g_cd_root.empty() && host.size() > g_cd_root.size() && host.compare(0, g_cd_root.size(), g_cd_root) == 0 &&
+           (host[g_cd_root.size()] == '/' || host[g_cd_root.size()] == '\\');
+}
+
+HostInfo Probe(const fs::path& p) {
+    HostInfo i;
+    std::error_code ec;
+    i.exists = fs::exists(p, ec);
+    if (!i.exists) return i;
+    i.dir = fs::is_directory(p, ec);
+    i.time = HostTime(p);
+    i.size = HostSize(p, ec);
+    return i;
+}
+
+// the attributes of a host path, kept below D:
+HostInfo Info(const std::string& host) {
+    if (!UnderCd(host) || !CdCacheOn()) return Probe(host);
+    {
+        std::lock_guard<std::mutex> lock(g_cd_lock);
+        auto it = g_cd_info.find(host);
+        if (it != g_cd_info.end()) return it->second;
+    }
+    HostInfo i = Probe(host);
+    std::lock_guard<std::mutex> lock(g_cd_lock);
+    g_cd_info.emplace(host, i);
+    return i;
+}
+
+// a change below D: (create, delete, rename): what was kept may be wrong now
+void ForgetCd(const std::string& host) {
+    if (!UnderCd(host)) return;
+    std::lock_guard<std::mutex> lock(g_cd_lock);
+    g_cd_resolve.clear();
+    g_cd_info.clear();
+}
+
+void FillNetworkInfo(uint32_t out, const HostInfo& i) { FillNetworkInfo(out, i.time, i.dir ? 0 : i.size, i.dir); }
+
 bool WildMatch(const std::string& pat, const std::string& s) {
     size_t p = 0, i = 0, star = std::string::npos, mark = 0;
     while (i < s.size()) {
@@ -247,6 +310,13 @@ void MountDefaults(const std::string& game_dir, const std::string& data_dir) {
     std::lock_guard<std::mutex> lock(g_links_lock);
     fs::path d = data_dir;
     g_devices[kCdRom] = game_dir;
+    {
+        std::lock_guard<std::mutex> cd(g_cd_lock);
+        g_cd_root = fs::path(game_dir).string();
+        while (g_cd_root.size() > 1 && (g_cd_root.back() == '/' || g_cd_root.back() == '\\')) g_cd_root.pop_back();
+        g_cd_resolve.clear();
+        g_cd_info.clear();
+    }
     g_devices["\\DEVICE\\HARDDISK0\\PARTITION1"] = d / "E";
     g_devices["\\DEVICE\\HARDDISK0\\PARTITION2"] = d / "C";
     g_devices["\\DEVICE\\HARDDISK0\\PARTITION3"] = d / "X";
@@ -326,6 +396,27 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
         if (part.find(':') != std::string::npos) return {};
     if (best->first == kCdRom)
         if (const Disc* disc = MountedDisc()) return {{}, true, disc->Find(parts)};
+    // MPayne-nx: below D:, the resolution kept (Info); "." and ".." never are
+    if (best->first == kCdRom && CdCacheOn()) {
+        std::string key;
+        bool plain = true;
+        for (auto& part : parts) {
+            if (part == "." || part == "..") plain = false;
+            key += Upper(part);
+            key += '\\';
+        }
+        if (plain) {
+            {
+                std::lock_guard<std::mutex> cd(g_cd_lock);
+                auto it = g_cd_resolve.find(key);
+                if (it != g_cd_resolve.end()) return {it->second};
+            }
+            std::string host = MatchCase(best->second, parts).string();
+            std::lock_guard<std::mutex> cd(g_cd_lock);
+            g_cd_resolve.emplace(std::move(key), host);
+            return {host};
+        }
+    }
     return {MatchCase(best->second, parts).string()};
 }
 
@@ -389,8 +480,17 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         return kObjectPathNotFound;
     }
     std::error_code ec;
-    bool exists = fs::exists(host, ec);
-    bool is_dir = exists && fs::is_directory(host, ec);
+    // MPayne-nx: an open of an existing file asks the kept attributes (Info); anything else may change D: (ForgetCd)
+    bool exists, is_dir;
+    if (disposition == 1 && UnderCd(host) && CdCacheOn()) {
+        const HostInfo i = Info(host);
+        exists = i.exists;
+        is_dir = i.exists && i.dir;
+    } else {
+        if (disposition != 1) ForgetCd(host);
+        exists = fs::exists(host, ec);
+        is_dir = exists && fs::is_directory(host, ec);
+    }
     bool want_dir = options & 1;
     uint32_t info = 1;  // FILE_OPENED
     if (want_dir || is_dir) {
@@ -493,7 +593,10 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
     const std::string& host = t.host;
     std::error_code ec;
-    if (host.empty() || !fs::exists(host, ec)) {
+    // MPayne-nx: below D:, the kept attributes (Info)
+    const bool kept = !host.empty() && UnderCd(host) && CdCacheOn();
+    const HostInfo i = kept ? Info(host) : HostInfo{};
+    if (host.empty() || !(kept ? i.exists : fs::exists(host, ec))) {
         LogMissing(name);
         IoStatus(iosb, kObjectNameNotFound, 5);
         return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
@@ -501,7 +604,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     auto f = std::make_shared<File>();
     f->host = host;
     f->xbox = Normalize(name);
-    f->dir = fs::is_directory(host, ec);
+    f->dir = kept ? i.dir : fs::is_directory(host, ec);
     if (!f->dir) {
 #ifdef __SWITCH__
         // as in NtCreateFile: only a handle that writes may lock the file on the card
@@ -618,9 +721,11 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
     }
     if (ec) LOG_FIRST(8, "NtQueryInformationFile: no size for %s (%s)", f->host.string().c_str(), ec.message().c_str());
     std::memset(HostPtr(out), 0, len);
+    // MPayne-nx: below D:, the kept attributes (Info) for the time
+    const bool kept = !f->entry && UnderCd(f->host.string()) && CdCacheOn();
     switch (cls) {
         case 4: {  // FileBasicInformation
-            uint64_t t = f->entry ? MountedDisc()->Time() : HostTime(f->host);
+            uint64_t t = f->entry ? MountedDisc()->Time() : kept ? Info(f->host.string()).time : HostTime(f->host);
             for (int i = 0; i < 4; i++) W64(out + i * 8, t);
             W32(out + 0x20, f->dir ? 0x10 : 0x80);
             IoStatus(iosb, kSuccess, 0x28);
@@ -639,6 +744,7 @@ KERNEL_EXPORT(211, NtQueryInformationFile, 5) {
             return kSuccess;
         case 34:  // FileNetworkOpenInformation
             if (f->entry) FillNetworkInfo(out, *f->entry);
+            else if (kept) FillNetworkInfo(out, Info(f->host.string()));
             else FillNetworkInfo(out, f->host);
             IoStatus(iosb, kSuccess, 0x38);
             return kSuccess;
@@ -690,6 +796,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             std::string host = ResolvePath(target, root);
             if (host.empty()) return kObjectPathNotFound;
             if (f->fp) std::fflush(f->fp);
+            ForgetCd(f->host.string());
+            ForgetCd(host);
             fs::rename(f->host, host, ec);
             if (ec) return kAccessDenied;
             f->host = host;
@@ -794,6 +902,16 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
     std::string name = ReadAnsiString(R32(a[0] + 4));
     Target t = Resolve(name, R32(a[0]));
     std::error_code ec;
+    // MPayne-nx: below D:, the kept attributes (Info): exists, then FillNetworkInfo's is_directory, time and size
+    if (!t.disc && !t.host.empty() && UnderCd(t.host) && CdCacheOn()) {
+        const HostInfo i = Info(t.host);
+        if (!i.exists) {
+            LogMissing(name);
+            return kObjectNameNotFound;
+        }
+        FillNetworkInfo(a[1], i);
+        return kSuccess;
+    }
     if (t.disc ? !t.entry : t.host.empty() || !fs::exists(t.host, ec)) {
         LogMissing(name);
         return kObjectNameNotFound;
@@ -806,6 +924,7 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
 KERNEL_EXPORT(195, NtDeleteFile, 1) {
     std::string host = ResolvePath(ReadAnsiString(R32(a[0] + 4)), R32(a[0]));
     std::error_code ec;
+    ForgetCd(host);
     if (host.empty() || !fs::remove(host, ec)) return kObjectNameNotFound;
     return kSuccess;
 }

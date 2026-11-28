@@ -157,6 +157,24 @@ struct Surface {
     uint32_t data = 0, format = 0, size = 0;
 };
 
+// MPayne-nx: State::dirty's groups, by the fields a write touches (the vertex constants have vsc_gen and vsc_lo..vsc_hi)
+enum : uint32_t {
+    kDirtySimple = 1u << 0,      // simple
+    kDirtyRsTss = 1u << 1,       // rs, tss
+    kDirtyBuffers = 1u << 2,     // index_buffer, index_data, base_vertex, vs_handle
+    kDirtyPsc = 1u << 3,         // vsc_gen, vsc_gen_tracked, psc, viewport
+    kDirtyScissors = 1u << 4,    // scissor_count, scissors
+    kDirtyView = 1u << 5,        // transforms 2 and 3 (view, projection)
+    kDirtyTexXf = 1u << 6,       // transforms 16 to 19 (texture)
+    kDirtyWorld = 1u << 7,       // transform 256 (world)
+    kDirtyOtherXf = 1u << 8,     // any other transform
+    kDirtyLights = 1u << 9,      // material, lights, light_enable, ss_offset_x, ss_offset_y, zscale
+    kDirtyAll = 0xFFFFFFFFu,
+};
+inline uint32_t TransformDirty(uint32_t t) {
+    return t == 2 || t == 3 ? kDirtyView : t >= 16 && t < 20 ? kDirtyTexXf : t == 256 ? kDirtyWorld : kDirtyOtherXf;
+}
+
 struct State {
     std::array<uint32_t, 0x800> simple{};  // simple render states indexed by method / 4
     std::array<uint32_t, kRsMax> rs{};     // deferred and complex render states by D3DRS
@@ -176,6 +194,11 @@ struct State {
     // vsc_hi: none), widened by the writes that move vsc_gen (the game's D3D layer); render_thread.cpp compares only
     // those, resets them, and compares all 192 when vsc_gen moved without a span. Outside the state it sends.
     mutable uint16_t vsc_lo = 0xFFFF, vsc_hi = 0;
+    // MPayne-nx: the groups (kDirty*) a D3D layer wrote since a render thread last took the state; render_thread.cpp
+    // compares only those and resets it. Only a layer that marks every write to them sets dirty_tracked; without it
+    // every group is compared, as before. Outside the state it sends.
+    mutable uint32_t dirty = 0xFFFFFFFFu;
+    bool dirty_tracked = false;
     std::array<std::array<float, 4>, 192> vsc{};  // hardware order: D3D register + 96
     // MP2-nx: moved by every write to vsc (the game's D3D layer, exemplos/mp2/src/d3d/d3d8.cpp), so the GL renderer
     // skips comparing the 3 KB block when nothing wrote it since its last upload. Only a D3D layer that moves it at

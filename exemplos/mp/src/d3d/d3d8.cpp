@@ -181,8 +181,13 @@ gpu::State g_state;
 
 // MP2-nx: every write to vsc goes through here: vsc_gen moves (the renderers' "nothing wrote the constants" check) and
 // the written registers widen vsc_lo..vsc_hi (the render thread compares only those; gpu/state.h)
+// MPayne-nx: every write to the state's other groups marks them (gpu/state.h State::dirty); the render thread
+// compares only the groups marked since it last took the state
+inline void Dirty(uint32_t groups) { g_state.dirty |= groups; }
+
 void VscWritten(uint32_t reg, uint32_t count) {
     g_state.vsc_gen++;
+    Dirty(gpu::kDirtyPsc);  // vsc_gen is in that group
     if (!count || reg >= kVsConstants) return;
     uint32_t last = std::min(reg + count, kVsConstants) - 1;
     g_state.vsc_lo = uint16_t(std::min<uint32_t>(g_state.vsc_lo, reg));
@@ -284,16 +289,23 @@ uint32_t NewSurface(uint32_t w, uint32_t h, uint32_t fmt, uint32_t bpp) {
 void SyncDeferred() {
     // what the title pushed itself since (vertex constants, simple states) comes before the draw
     Walk(Dev(kDevPush));
-    // deferred states live in the title's memory, the inline SetRenderState and SetTextureStageState write them
+    // deferred states live in the title's memory, the inline SetRenderState and SetTextureStageState write them;
+    // MPayne-nx: read before every draw, so marked only when one differs
+    uint32_t changed = 0;
+    auto set = [&](uint32_t& to, uint32_t v) {
+        changed |= to ^ v;
+        to = v;
+    };
     if constexpr (kXdk3911) {
-        for (uint32_t i = kRs3911DeferredFirst; i < kRs3911ComplexFirst; i++) g_state.rs[RsFrom3911(i)] = R32(kRenderState + i * 4);
+        for (uint32_t i = kRs3911DeferredFirst; i < kRs3911ComplexFirst; i++) set(g_state.rs[RsFrom3911(i)], R32(kRenderState + i * 4));
     } else {
-        for (uint32_t i = gpu::kRsDeferredFirst; i < gpu::kRsComplexFirst; i++) g_state.rs[i] = R32(kRenderState + i * 4);
+        for (uint32_t i = gpu::kRsDeferredFirst; i < gpu::kRsComplexFirst; i++) set(g_state.rs[i], R32(kRenderState + i * 4));
     }
     for (int s = 0; s < 4; s++) {
         uint32_t stage = kTextureState + s * kStageStates * 4;
-        for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][TssFromGuest(i)] = R32(stage + i * 4);
+        for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) set(g_state.tss[s][TssFromGuest(i)], R32(stage + i * 4));
     }
+    if (changed) Dirty(gpu::kDirtyRsTss);
 }
 
 float ZScale(const gpu::Surface& zs) {
@@ -315,6 +327,7 @@ constexpr uint32_t kNoReservedConstants = 0x10;
 void UpdateViewportConstants() {
     auto& v = g_state.viewport;
     g_state.zscale = ZScale(g_state.zs);
+    Dirty(gpu::kDirtyLights);  // zscale
     if (g_const_mode & kNoReservedConstants) return;
     float hw = v.w * 0.5f;
     float hh = v.h * 0.5f;
@@ -328,6 +341,7 @@ void UpdateViewportConstants() {
 
 void SetComplex(uint32_t rs, uint32_t v) {
     g_state.rs[rs] = v;
+    Dirty(gpu::kDirtyRsTss);
     if (uint32_t g = GuestRs(rs); g != kNone) W32(kRenderState + g * 4, v);
 }
 
@@ -514,8 +528,6 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
                 XDK_KEY(Stream_Stride), XDK_KEY(Stream_Buffer));
 #endif
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    // MP2-nx: this layer moves vsc_gen at every write to vsc (gpu/state.h), so the GL renderer may trust it
-    g_state.vsc_gen_tracked = true;
     uint32_t pp = a[4];  // D3DPRESENT_PARAMETERS
     PresentParams p = ReadPresentParams(pp);
     LOGI("d3d: CreateDevice %ux%u format %X buffers %u depth %u format %X interval %X flags %X", p.width, p.height,
@@ -527,6 +539,11 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     CreateBuffers(p);
     EnsureBackend(p.width, p.height);
     g_state = gpu::State{};
+    // MP2-nx: this layer moves vsc_gen at every write to vsc (gpu/state.h), so the renderers may trust it. MPayne-nx
+    // (2026-11-28): set after the state is made anew; set before it, as since the first commit, the reset cleared it
+    // and every draw compared the 3 KB of constants. It also marks every write to the other groups (Dirty).
+    g_state.vsc_gen_tracked = true;
+    g_state.dirty_tracked = true;
     g_state.viewport = {0, 0, p.width, p.height, 0.0f, 1.0f};
     {
         float one = 1.0f;
@@ -565,6 +582,7 @@ HLE_STDCALL(D3DDevice_Reset, 1) {
     g_state.rt = SurfaceOf(g_buffers[1]);
     g_state.zs = SurfaceOf(g_depth);
     g_state.viewport = {0, 0, p.width, p.height, 0.0f, 1.0f};
+    Dirty(gpu::kDirtyPsc);
     UpdateViewportConstants();
     return 0;
 }
@@ -787,6 +805,7 @@ HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
     uint32_t h;
     gpu::SurfaceSize(g_state.rt, w, h);
     g_state.viewport = {0, 0, w, h, 0.0f, 1.0f};
+    Dirty(gpu::kDirtyPsc);
     {
         float one = 1.0f;
         uint32_t max_z;
@@ -1063,6 +1082,7 @@ HLE_STDCALL(D3DDevice_SetViewport, 1) {
     if (Tracing()) LOGI("trace: viewport %u,%u %ux%u z %g..%g", R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20));
     for (uint32_t i = 0; i < 6; i++) SetDev(kDevViewport + i * 4, R32(v + i * 4));
     g_state.scissor_count = 0;
+    Dirty(gpu::kDirtyPsc | gpu::kDirtyScissors);
     UpdateViewportConstants();
     return 0;
 }
@@ -1071,12 +1091,14 @@ HLE_STDCALL(D3DDevice_SetScissors, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_state.scissor_count = std::min<uint32_t>(a[0], 8);
     for (uint32_t i = 0; i < g_state.scissor_count * 4; i++) g_state.scissors[i] = R32(a[2] + i * 4);
+    Dirty(gpu::kDirtyScissors);
     return 0;
 }
 
 HLE_STDCALL(D3DDevice_SetScreenSpaceOffset, 2) {
     g_state.ss_offset_x = ArgF(a, 0);
     g_state.ss_offset_y = ArgF(a, 1);
+    Dirty(gpu::kDirtyLights);
     // the device keeps them with the pixel center's 0.53125 (0xEF8), the title's projection reads them back
     float off[2] = {g_state.ss_offset_x + 0.53125f, g_state.ss_offset_y + 0.53125f};
     if constexpr (XDK_CDevice_ScreenSpaceOffset != xdk::kUnknown) std::memcpy(HostPtr(kDevice + XDK_CDevice_ScreenSpaceOffset), off, 8);
@@ -1090,6 +1112,7 @@ HLE_FASTCALL(D3DDevice_SetRenderState_Simple, 0) {
     uint32_t method = a[0] & 0x1FFC;
     uint32_t value = a[1];
     g_state.simple[method >> 2] = value;
+    Dirty(gpu::kDirtySimple);
     return 0;
 }
 
@@ -1101,10 +1124,12 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
         if (rs < kRs3911DeferredFirst) {
             uint32_t method = R32(kSimpleEncode + rs * 4) & 0x1FFC;
             g_state.simple[method >> 2] = v;
+            Dirty(gpu::kDirtySimple);
             W32(kRenderState + rs * 4, v);
         } else if (rs < kRs3911ComplexFirst) {
             W32(kRenderState + rs * 4, v);
             g_state.rs[RsFrom3911(rs)] = v;
+            Dirty(gpu::kDirtyRsTss);
         } else if (rs < kRs3911Max) {
             SetComplex(RsFrom3911(rs), v);
         }
@@ -1113,6 +1138,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
     if (rs < gpu::kRsDeferredFirst) {
         uint32_t method = R32(kSimpleEncode + rs * 4) & 0x1FFC;
         g_state.simple[method >> 2] = v;
+        Dirty(gpu::kDirtySimple);
         // the library keeps D3D__RenderState too: RenderWare (0x274B0) only sets the states that differ from it
         W32(kRenderState + rs * 4, v);
     } else if (rs < gpu::kRsMax) {
@@ -1162,19 +1188,23 @@ COMPLEX_STATE(State89, gpu::kRsDxt1NoiseEnable)
 
 HLE_STDCALL(D3DDevice_SetTextureState_TexCoordIndex, 2) {
     g_state.tss[a[0] & 3][gpu::kTssTexCoordIndex] = a[1];
+    Dirty(gpu::kDirtyRsTss);
     W32(kTextureState + ((a[0] & 3) * kStageStates + gpu::kTssTexCoordIndex) * 4, a[1]);
     return 0;
 }
 HLE_STDCALL(D3DDevice_SetTextureState_BumpEnv, 3) {
     if (a[1] >= gpu::kTssBumpEnvMat00 && a[1] <= gpu::kTssBumpEnvLOffset) g_state.tss[a[0] & 3][a[1]] = a[2];
+    Dirty(gpu::kDirtyRsTss);
     return 0;
 }
 HLE_STDCALL(D3DDevice_SetTextureState_BorderColor, 2) {
     g_state.tss[a[0] & 3][gpu::kTssBorderColor] = a[1];
+    Dirty(gpu::kDirtyRsTss);
     return 0;
 }
 HLE_STDCALL(D3DDevice_SetTextureState_ColorKeyColor, 2) {
     g_state.tss[a[0] & 3][gpu::kTssColorKeyColor] = a[1];
+    Dirty(gpu::kDirtyRsTss);
     return 0;
 }
 HLE_STDCALL(D3DDevice_SetTextureStageStateNotInline, 3) {
@@ -1183,6 +1213,7 @@ HLE_STDCALL(D3DDevice_SetTextureStageStateNotInline, 3) {
     uint32_t v = a[2];
     if (type < gpu::kTssCount) {
         g_state.tss[stage][TssFromGuest(type)] = v;
+        Dirty(gpu::kDirtyRsTss);
         W32(kTextureState + (stage * kStageStates + type) * 4, v);
     }
     return 0;
@@ -1205,11 +1236,13 @@ HLE_STDCALL(D3DDevice_SetTransform, 2) {
     std::memcpy(HostPtr(kDevice + kDevTransforms + t * 64), HostPtr(a[1]), 64);
     uint32_t pc = D3D8TransformType(t);
     std::memcpy(g_state.transforms[pc].data(), HostPtr(a[1]), 64);
+    Dirty(gpu::TransformDirty(pc));
     return 0;
 }
 
 HLE_STDCALL(D3DDevice_SetMaterial, 1) {
     std::memcpy(g_state.material.data(), HostPtr(a[0]), 17 * 4);
+    Dirty(gpu::kDirtyLights);
     return 0;
 }
 
@@ -1220,6 +1253,7 @@ HLE_WRAP(D3DDevice_SetLight, 2) {
     if (i < 8 && l) {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         std::memcpy(g_state.lights[i].data(), HostPtr(l), 26 * 4);
+        Dirty(gpu::kDirtyLights);
     }
 }
 HLE_WRAP(D3DDevice_LightEnable, 2) {
@@ -1228,6 +1262,7 @@ HLE_WRAP(D3DDevice_LightEnable, 2) {
     if (i < 8) {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         g_state.light_enable = on ? g_state.light_enable | 1u << i : g_state.light_enable & ~(1u << i);
+        Dirty(gpu::kDirtyLights);
     }
 }
 
@@ -1309,6 +1344,7 @@ HLE_STDCALL(D3DDevice_SetIndices, 2) {
     g_state.index_buffer = ib;
     g_state.index_data = ib ? R32(ib + kResData) : 0;
     g_state.base_vertex = a[1];
+    Dirty(gpu::kDirtyBuffers);
     return 0;
 }
 
@@ -1357,6 +1393,7 @@ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t h = a[0];
     g_state.vs_handle = h;
+    Dirty(gpu::kDirtyBuffers);
     g_state.vs = nullptr;
     if (h & 1) {
         auto it = g_vs.find(h);
@@ -1473,6 +1510,7 @@ HLE_STDCALL(D3DDevice_SelectVertexShader, 2) {
         vs = m;
     }
     g_state.vs_handle = h;
+    Dirty(gpu::kDirtyBuffers);
     g_state.vs = vs;
     for (auto& [reg, v] : it->second->constants) {
         if (reg < kVsConstants) g_state.vsc[reg] = v;
@@ -1543,6 +1581,7 @@ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
     // the definition loads the combiner state like the XDK pushes it
     const uint32_t* d = g_state.ps->def;
     auto put = [&](uint32_t method, uint32_t v) { g_state.simple[method >> 2] = v; };
+    Dirty(gpu::kDirtySimple);
     for (int i = 0; i < 8; i++) {
         put(gpu::kMPsAlphaInputs + i * 4, d[0 + i]);
         put(gpu::kMPsConstant0 + i * 4, d[10 + i]);
@@ -1572,6 +1611,7 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
         std::memcpy(g_state.psc[reg + i].data(), HostPtr(src + i * 16), 16);
     }
     gpu::ApplyPixelConstants(g_state, reg, n);
+    Dirty(gpu::kDirtyPsc | gpu::kDirtySimple);  // psc, and the combiner constants in simple
     return 0;
 }
 
@@ -1799,9 +1839,11 @@ void EndPrimitive() {
     }
     g_state.vs = m.vs;
     g_state.vs_handle = handle | 1;
+    Dirty(gpu::kDirtyBuffers);
     DrawUp(prim, count, packed.data(), m.vs->stream_stride[0]);
     g_state.vs = bound;
     g_state.vs_handle = handle;
+    Dirty(gpu::kDirtyBuffers);
 }
 
 // one value of a method: begin/end opens or draws the primitive, vertex data fills a slot
@@ -1898,6 +1940,7 @@ void Walk(uint32_t end) {
                 ApplyImmediateMethod(m, v);
             } else if (m >> 2 < g_state.simple.size()) {
                 g_state.simple[m >> 2] = v;
+                Dirty(gpu::kDirtySimple);
             }
         }
         if (method >= kMConstant && method < kMConstantEnd && !(head & 0x40000000)) g_const_load += n / 4;
@@ -1953,7 +1996,10 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
             if (m == kMInlineArray) {
                 if (prim) vertices.push_back(v);
             } else if (m != kMBeginEnd) {
-                if (m >> 2 < g_state.simple.size()) g_state.simple[m >> 2] = v;
+                if (m >> 2 < g_state.simple.size()) {
+                    g_state.simple[m >> 2] = v;
+                    Dirty(gpu::kDirtySimple);
+                }
             } else if (v) {
                 prim = v;
                 vertices.clear();

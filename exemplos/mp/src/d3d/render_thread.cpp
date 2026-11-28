@@ -12,14 +12,18 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <iterator>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
+#include "app/app.h"
+#include "common/options.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/backend.h"
@@ -99,6 +103,9 @@ std::vector<Range> StateRanges() {
 }
 
 constexpr size_t kVscRange = 5;  // StateRanges()'s vertex shader constants
+// MPayne-nx: the State::dirty group of each of StateRanges() (gpu/state.h); the constants go by vsc_gen instead
+constexpr uint32_t kRangeDirty[] = {kDirtySimple, kDirtySimple, kDirtySimple, kDirtyRsTss, kDirtyBuffers, 0,
+                                    kDirtyPsc,    kDirtyScissors, kDirtyView, kDirtyTexXf, kDirtyWorld, kDirtyLights};
 
 // equal bytes, 16 at a time: most of the state is compared on every draw
 bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
@@ -137,6 +144,7 @@ uint64_t Ns(Clock::time_point t) {
 class Threaded final : public Backend {
 public:
     explicit Threaded(std::unique_ptr<Backend> inner) : inner_(std::move(inner)), ranges_(StateRanges()) {
+        if (ranges_.size() != std::size(kRangeDirty)) std::abort();  // a range without its group
         ring_ = mem::AllocSystem(kHeaderRing, 64);
         cur_ = NewBatch();
         std::thread([this] { Run(); }).detach();
@@ -217,6 +225,12 @@ public:
     }
 
     void Present(const Surface& front) override {
+        // the switches read once a frame: this backend is made before the game's options are read
+        const app::Settings& set = app::Get();
+        ab_marks_ = set.ab_seconds && set.ab_target == "state";
+        if (game::Opt().test_shadow && !check_marks_)
+            LOGI("render thread: the state's marks are checked against the whole state at every send");
+        check_marks_ = game::Opt().test_shadow;
         auto t = Clock::now();
         Cmd c{Op::Present};
         c.s1 = front;
@@ -380,23 +394,46 @@ private:
         // MP2-nx: the D3D layer moves vsc_gen at every write to the constants (vsc_gen_tracked): unmoved since the last
         // send, they equal what the render thread has, and the 3 KB comparison is skipped (2026-11-23: the state scan
         // was most of the 1.4 ms a frame the hand-over cost the title's thread at level 27)
-        const bool vsc_same = s.vsc_gen_tracked && sent_.vsc_gen_tracked && s.vsc_gen == sent_.vsc_gen && vsc_sent_;
+        // MPayne-nx: the B halves of an in-run A/B with ab_target "state" compare everything, as before 2026-11-28
+        const bool track = !(ab_marks_ && app::AbB());
+        const bool vsc_same =
+            track && s.vsc_gen_tracked && sent_.vsc_gen_tracked && s.vsc_gen == sent_.vsc_gen && vsc_sent_;
         // moved with the written registers known (vsc_lo..vsc_hi, gpu/state.h): only those are compared; moved
         // without (a write the layer did not record): all 192, as before
-        const bool vsc_span = !vsc_same && vsc_sent_ && s.vsc_gen_tracked && sent_.vsc_gen_tracked &&
+        const bool vsc_span = track && !vsc_same && vsc_sent_ && s.vsc_gen_tracked && sent_.vsc_gen_tracked &&
                               s.vsc_lo <= s.vsc_hi && s.vsc_hi < s.vsc.size();
+        // MPayne-nx: of the other ranges only the groups written since the last send (State::dirty), when the layer
+        // marks every write and this is the state sent last time; else all of them
+        const uint32_t dirty = track && s.dirty_tracked && &s == last_state_ ? s.dirty : kDirtyAll;
         for (size_t i = 0; i < ranges_.size(); i++) {
             if (i != kVscRange) {
-                SendRange(now, ranges_[i]);
+                if (dirty & kRangeDirty[i]) SendRange(now, ranges_[i]);
             } else if (vsc_span) {
                 SendRange(now, Range{At(s, &s.vsc[s.vsc_lo]), size_t(s.vsc_hi - s.vsc_lo + 1) * sizeof(s.vsc[0])});
             } else if (!vsc_same) {
                 SendRange(now, ranges_[i]);
             }
         }
+        // test_shadow: anything still unlike what was sent changed without its mark (or outside the constants' span);
+        // logged and sent, so the picture stays right
+        if (check_marks_) {
+            for (size_t i = 0; i < ranges_.size(); i++) {
+                const Range& r = ranges_[i];
+                const uint8_t* sent = reinterpret_cast<const uint8_t*>(&sent_);
+                if (Same(sent + r.off, now + r.off, r.len)) continue;
+                mark_misses_++;
+                LOG_FIRST(32, "render thread: state range %zu (bytes %zu-%zu) changed without its mark (dirty %X, send %llu)",
+                          i, r.off, r.off + r.len, dirty, (unsigned long long)sends_);
+                SendRange(now, r);
+            }
+            if (++sends_ % 100000 == 0) LOGI("render thread: %llu sends checked, %llu without their mark",
+                                             (unsigned long long)sends_, (unsigned long long)mark_misses_);
+        }
         vsc_sent_ = true;
         s.vsc_lo = 0xFFFF;  // taken: the next span starts empty
         s.vsc_hi = 0;
+        s.dirty = 0;  // taken: the next send compares what is written from here on
+        last_state_ = &s;
         std::array<uint32_t, 4> textures;
         for (size_t i = 0; i < 4; i++) textures[i] = Header(s.textures[i]);
         Delta(&sent_.textures, &textures, sizeof(textures));
@@ -557,6 +594,10 @@ private:
     Batch* cur_ = nullptr;
     State sent_;  // the state as the render thread will have it
     bool vsc_sent_ = false;  // the constants were compared and sent at least once
+    const State* last_state_ = nullptr;  // the state the last send took (its marks are relative to that send)
+    bool ab_marks_ = false;              // an in-run A/B with ab_target "state": its B halves compare everything
+    bool check_marks_ = false;           // test_shadow: every send also compares the whole state
+    uint64_t sends_ = 0, mark_misses_ = 0;
     std::unordered_map<uint32_t, uint64_t> last_use_;
     std::unordered_set<uint32_t> written_;  // surfaces drawn since their last read-back, by data address
     std::unordered_set<uint64_t> logged_;   // perf diagnostic: read-backs named once, by address and kind
