@@ -1720,6 +1720,13 @@ unlisted level, and a docked run, which needs the console in its dock.
   the control runs (V 23.16 against U 23.51: 0.35 ms) overstate it; the in-run A/B gives 0.12 ms (0.5 %). No error
   lines. **V is 0.1.23: about 23.2 ms (43 fps), 27 % less than 0.1.10's 31.94.** The card keeps V with the shipping
   settings, the developer file `.off`.
+- **Tried and dropped: W, the bounds and skinning natives' condition bits without branches** (commit 4257878,
+  reverted). `CmpD` in `native_bounds.cpp` (19 % of that native's samples in `prof_096`) and the skinning loop's
+  length test in x87_compare's branch-free form; Ryujinx shadow check 0 differences (bounds 1.59 million calls,
+  skinning 46,043). **Console** (`out/console/w1`, `mp_108`-`mp_111`, W V V W, the card's NRO hash checked each run):
+  W 23.03 and 22.99, V 22.90 and 22.89 ms: **W 0.11 ms slower.** There the bits feed a branch at once, which GCC folds
+  into the compare in the nested form; in `x87_compare` they are stored, which is where the branch-free form wins. Not
+  shipped; the card keeps 0.1.23 (V).
 - **Next candidates** (from `prof_096`, the game thread): 0x281C90 (3.3 %, the particle draw set-up: its calls of
   0x2D8330 and a virtual call need a native that calls back into the game), the bounds and skinning natives (3.6 % and
   2.9 %: already native, their loops could be made tighter), 0x23BFC6 (2.6 %, the per-object loop), 0x1B3C70 (2.1 %),
