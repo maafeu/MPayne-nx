@@ -1362,7 +1362,9 @@ unlisted level, and a docked run, which needs the console in its dock.
   logs show every aligned block on a 2 MB boundary (heap blocks 0x53CCE00000, 0x53D1000000, ...); no error lines.
   The default stays 1. Logs `out/console/cg1/mp_049.log` to `mp_052.log`. The card keeps NRO G with the shipping
   settings (aa65e618) and the developer file off; the Max Payne 2 session told before and after (and of the finding:
-  its runtime has the same placement).
+  its runtime has the same placement). **Carried over to Max Payne 2** (that session's message, 2026-11-28, after its
+  console series): ABBA at 1581 MHz on an idle scene (Resume Game, 118 draws a frame), game work 9.007 / 8.962 ms with
+  `guest_align` 0 against 8.707 / 8.732 ms with 1: 2.9 % less, the same direction and size as here.
 - **Where this leaves 60 at stock.** Docks B-1 at 1020 MHz now takes 27.0 ms a frame against 31.9 ms in 0.1.10 (with
   the game's own calls below); 60 needs 16.7 ms, 1.62 times less. The day's changes are worth 15.5 %. The inlining showed what the calls between the
   generated code and its helpers cost; the same holds for the calls between the game's own functions (the guest
