@@ -1664,6 +1664,22 @@ unlisted level, and a docked run, which needs the console in its dock.
   about the same either way: kept, exact and neutral), so about 0.37 ms is the compare. No error lines. **S is 0.1.20:
   24.32 ms (41.1 fps), 23.9 % less than 0.1.10's 31.94.** The card keeps S with the shipping settings (aa65e618), the
   developer file `.off`.
-- **Next candidates** (from the innermost profile): `NE3390i` (3.2 %: its format is IEEE half precision, which the
-  CPU converts in one instruction; much of its time sits on the 16-bit load itself, so the gain is uncertain); the
-  rest of 0x281C90 (its own 27 %) and 0x281380; 0x23BD80's per-object loop; `x86_icall` 1.5 %.
+- **The fused branches' quiet compares** (2026-11-27, 23:30; the recompiler, `codegen.cpp` `FusedCond` and
+  `codegen_fp.cpp`'s fcomi / comiss): C's < > <= >= are signalling, so GCC emitted an `fcmpe` for each fused branch
+  beside `x87_compare`'s quiet `fcmp` of the same two values. Now the quiet builtins (`__builtin_isgreater` and the
+  rest; the same truth for every pair, NaNs included: only the host's exception flags, which nothing reads, differ):
+  one `fcmp` serves both (checked in the ELF). The NRO 61 KB smaller again.
+- **0xE3390 by the CPU's half conversion** (`NE3390h`): the format is IEEE 754 half precision, so `fcvt` gives the
+  same float for every finite value; eax and edx as the integer path leaves them. Checked on the PC for all 63,488
+  finite values (bits, eax, edx: 0 differ; against F16C's IEEE conversion); infinity and NaN keep the integer path
+  (the hardware would quieten a signalling NaN). The pushed float's dead slot is not written; `H16Slow`'s shadow check
+  skips it. ab_target "hcvt" (its B halves go through the out-of-line dispatch, so that A/B overstates the gain).
+- **T** (both; commit a24362f; NRO 4b5d47a3, 27,731,874 bytes). Ryujinx shadow check (`p1_l1b-1`, `p2_l2b-1`): no
+  error lines, every native 0 differences (0xE3390 44.7 million calls in Docks B-1). **Console** (`out/console/t1`,
+  `mp_091`-`mp_095`, handheld, 1020 MHz, Docks B-1; runs T1-T5): T 24.00, S 24.28, T hcvt A/B (A 24.00, B 25.28: B
+  out of line), S 24.32, T 24.10 ms. **T 24.05 against S 24.30: 0.25 ms, 1.0 % less.** No error lines. **T is
+  0.1.21: 24.05 ms (41.6 fps), 24.7 % less than 0.1.10's 31.94.** The card keeps T with the shipping settings, the
+  developer file `.off`.
+- **Next candidates** (from the innermost profile of 0.1.18): the rest of 0x281C90 (its own 27 %) and 0x281380 (the
+  particle update); 0x23BD80's per-object loop; `x86_icall` 1.5 %; the render thread's waits (the user's decision).
+  A fresh profile of 0.1.21 should come first.
