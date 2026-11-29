@@ -1935,3 +1935,5 @@ What it means for the shipped settings: nothing on a console without a clock man
 docked and the two listed levels; the system's resets are raised as before). With Horizon-OC, a profile at 1785 or
 higher for the title is kept as it is; without one Horizon-OC's stock rate is left after three raises instead of being
 fought every second (the docked 60 then needs the profile, as TESTING.md said already). Not yet run on the console.
+
+- **Ryujinx check of build AE** (86d30cf3, the floor and the a1 natives with the two-lane skinning loop off): `p1_l1b-1` and `p2_l2b-1`, 120 s each, 0 error lines, every native 0 differences (0xCCE40 1,144,879 and 1,134,097 calls, 0x2FC3C0 1,187,680 and 493,955). The package 0.1.25 is this NRO.
