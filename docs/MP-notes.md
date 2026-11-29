@@ -2194,3 +2194,12 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   so it is said in TESTING.md, and `game_profiler = true` in the settings file runs the profiler as the XBE does.
   Code default changed (options.h); the shipped settings file is unchanged.
 - The card went back to 0.1.27 (acc68505, 5b0b86d9, developer file .off) at 04:34, after Q4.
+- **AS** (d31e374b, 28,338,082 bytes, commit 0cee5d8): AR with the profiler off by default.
+- **Release ABBA** (none.toml, Docks B-1, stock; developer file on for the runs): R1 0.1.27 **20.948**, R2 AS
+  **20.385**, R3 AS **20.447**, R4 0.1.27 **20.900** ms (6 halves each, spread 0.01-0.04 ms, 0 error lines; R2 logs the
+  profiler off at 1.8 s). AS 20.416 against 20.924: **0.51 ms less (2.4 %)**, both AS runs under both 0.1.27 runs.
+  The parts: the cast native about 0.2 (C1), the profiler 0.44 (a9); the six-level [icall] table adds sites Docks
+  B-1 hardly uses.
+- **Package 0.1.28** = AS (d31e374b, toml 5b0b86d9; NRO from 0cee5d8, snapshot cdc705a). 0.1.27 moved to
+  out/old/package-0.1.27. On the card at 05:16 with the developer file `.off` (`r_card.sh`: both read back by hash).
+- Still to do for 0.1.28: a resume check (a save written and loaded on the console with the new NRO), as for 0.1.26.
