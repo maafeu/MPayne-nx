@@ -2354,3 +2354,30 @@ before jumps into other entries), and a PC test build could check the one assump
 - **Package 0.1.29** = AV (d3e3c157, toml 5b0b86d9; NRO from cecb96b). 0.1.28 moved to out/old/package-0.1.28. On the
   card with the developer file `.off` (`r_card.sh`, both read back by hash). TESTING.md says what changed and that
   the game's copy of the four registers no longer always matches the original while such a function runs.
+
+## After 0.1.29: the level sweep, the profile (2026-11-29, from 11:00; the user: "Yes, start the sweep", then
+"continue to work uninterrupted ... make sensible decisions, write them down")
+
+- **The PC's slow frames explained:** the runs since 07:48 that drew 4 frames a second spent 228 ms a frame in "gpu
+  wait" (Vulkan with vsync, the game's own work 10.5 ms): the swap chain waiting on the display, which was off; at
+  11:00 the same build drew 30-60 fps with no GPU wait. The PC's scripted presses depend on it (a press is held for 8
+  polls: at 4 fps that is two seconds, through the menu's auto-repeat). Not the code. Decision: run the PC sweep while
+  the PC draws normally, and treat a PC run without frame reports as the PC's, not the game's.
+- **The level sweep of 0.1.29** (`tools/sweep_levels.ps1 -Out build\sweep129`, the PC build of 0.1.29's generated
+  code, 11:00-13:58): **all 66 levels** (the Intro's index 1 opens its one level again, so 67 rows) loaded, the game
+  alive in each, **0 errors and 0 warnings** in every log, 6-8 play windows each; the contact sheet of the 67 shots
+  shows each level drawn (three flagged as dark are dark rooms; some shots show the scripted run's death screen or
+  a comic panel). The game's own work a frame on the PC: at most 4.2 ms in a play window (`p3_l3-1`). 47 levels never
+  dropped under 59.5 fps; the 10 under 58 (lowest 54.2) each had one long frame of 150-490 ms, and the one looked
+  at (`p1_l3-1`, `build/mp-pc/logs/mp_132.log`) was the scripted run dying and reloading: the reload's d3d Reset and
+  the level's autosave write (`SaveData.Mps`) inside one frame. Not gameplay, and a PC number: the console decides.
+  The CSV and shots are in `build/sweep129` (not committed: game data).
+- **The profile of 0.1.29** (P2, `prof_198.bin`, Docks B-1 at 1020 MHz, the package's ELF; 247,182 samples of the
+  title's thread): the skinning loop 3.51 %, 0x23BFC6 3.02 %, 0x1B3C70 2.54 %, 0x10CCE0 2.11 %, `PsetPartA` 1.83 %,
+  0x235A60 1.70 %, 0x2E9960 1.51 %, `PartStep` 1.50 %, `N220230` 1.47 %, ...; the cast routine and the profiler are
+  gone from the list. The port's own natives (skinning, particle set-up and step, the ray test, the bounds function)
+  are about 9.5 % together; `PsetPartA`'s samples are spread over its loads of the particles and constant set-up, no
+  single hot spot. The four registers' context traffic in the 60 hottest functions: **1.66 % of the thread** (3.02 %
+  in 0.1.27; esi 0.52 against 1.41): what is left lies in functions the rules exclude (exception frames, entries that
+  a tail call jumps to, saves after an early-exit branch, callees that break or read a register). Widening the rules
+  safely is the next candidate: up to about 1 % of the thread.
