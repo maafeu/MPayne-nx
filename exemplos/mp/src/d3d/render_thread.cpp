@@ -10,6 +10,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -141,6 +142,15 @@ uint64_t Ns(Clock::time_point t) {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t).count());
 }
 
+// a polling loop's pause: the core's own hint that the thread spins (Wait)
+inline void Relax() {
+#if defined(__aarch64__)
+    __asm__ volatile("yield");
+#else
+    _mm_pause();
+#endif
+}
+
 class Threaded final : public Backend {
 public:
     explicit Threaded(std::unique_ptr<Backend> inner) : inner_(std::move(inner)), ranges_(StateRanges()) {
@@ -176,11 +186,20 @@ public:
         cur_->cmds.push_back(c);
         for (uint32_t tex : s.textures) Use(tex);
         for (uint32_t pal : s.palettes) Use(pal);
-        for (const auto& st : s.streams) Use(st.vb);
+        bool hot = false;
+        for (const auto& st : s.streams) {
+            Use(st.vb);
+            hot = hot || (st.vb && Hot(st.vb));
+        }
         Use(s.rt.header);
         Use(s.zs.header);
         Written(s.rt);
-        if (cur_->cmds.size() >= kBatchCommands) Submit();
+        // MPayne-nx (2026-11-28): a draw that reads a vertex buffer the title locks again soon after (one that made a
+        // lock wait for the batch not yet sent) goes to the render thread at once, so it runs while the title fills
+        // the next vertices instead of after the lock asks for it (every one of Docks B-1's 5-8 resource waits a
+        // frame was for the unsent batch, 0.54 ms a frame on the console). The same commands in the same order, sent
+        // sooner. ab_target "esub": the B halves send only full batches, as before
+        if (cur_->cmds.size() >= kBatchCommands || (hot && !(esub_ab_ && app::AbB()))) Submit();
         g_perf_capture_ns += Ns(t);
     }
 
@@ -228,6 +247,8 @@ public:
         // the switches read once a frame: this backend is made before the game's options are read
         const app::Settings& set = app::Get();
         ab_marks_ = set.ab_seconds && set.ab_target == "state";
+        esub_ab_ = set.ab_seconds && set.ab_target == "esub";
+        spin_ab_ = set.ab_seconds && set.ab_target == "wspin";
         if (game::Opt().test_shadow && !check_marks_)
             LOGI("render thread: the state's marks are checked against the whole state at every send");
         check_marks_ = game::Opt().test_shadow;
@@ -295,7 +316,44 @@ public:
     }
     void WaitResource(uint32_t resource) override {
         auto it = last_use_.find(resource);
-        if (it != last_use_.end()) Wait(it->second, WaitFor::Resource, "resource");
+        if (it == last_use_.end()) return;
+        // a vertex buffer locked while a draw of the unsent batch still reads it: hot from now on (Draw sends at once
+        // after a draw that reads it)
+        if (it->second >= cur_->id && it->second > done_.load() && (kernel::R32(resource) & 0x70000) == 0)
+            MakeHot(resource);
+        if (diag::Perf() && it->second > done_.load()) {
+            ResWait& w = res_waits_[resource];
+            w.n++;
+            if (it->second >= cur_->id) w.in_cur++;
+            w.behind += cur_->id - done_.load();
+            const auto t = Clock::now();
+            Wait(it->second, WaitFor::Resource, "resource");
+            w.ns += Ns(t);
+            LogResWaits();
+            return;
+        }
+        Wait(it->second, WaitFor::Resource, "resource");
+    }
+
+    // every 10 s: the resources the title waited on most, with their common and data words (D3D resource +0, +4; a
+    // vertex buffer's header is 12 bytes, so nothing past +8 is read: +16 crossed into an unmapped page on the PC)
+    void LogResWaits() {
+        if (Clock::now() - res_waits_t0_ < std::chrono::seconds(10)) return;
+        res_waits_t0_ = Clock::now();
+        std::vector<std::pair<uint32_t, ResWait>> v(res_waits_.begin(), res_waits_.end());
+        res_waits_.clear();
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
+        uint64_t all = 0, n = 0;
+        for (const auto& e : v) all += e.second.ns, n += e.second.n;
+        LOGI("render thread: resource waits in 10 s: %llu, %.2f ms in all, %zu resources", (unsigned long long)n,
+             all / 1e6, v.size());
+        for (size_t i = 0; i < v.size() && i < 8; i++) {
+            const uint32_t r = v[i].first;
+            const ResWait& w = v[i].second;
+            LOGI("render thread:   %08X (common %08X, data %08X): %u waits, %.2f ms, %u for the unsent batch, %.1f "
+                 "batches behind", r, kernel::R32(r), kernel::R32(r + 4), w.n, w.ns / 1e6, w.in_cur,
+                 double(w.behind) / std::max(w.n, 1u));
+        }
     }
 
 private:
@@ -465,6 +523,19 @@ private:
         cur_->cmds.push_back(c);
     }
 
+    // the hot vertex buffers (WaitResource, Draw): a handful at most, the newest replacing the oldest
+    bool Hot(uint32_t header) const {
+        for (uint32_t h : hot_)
+            if (h == header) return true;
+        return false;
+    }
+    void MakeHot(uint32_t header) {
+        if (Hot(header)) return;
+        hot_[hot_next_++ % hot_.size()] = header;
+        if (diag::Perf()) LOG_FIRST(16, "render thread: vertex buffer %08X is hot (a lock waited for the unsent batch)",
+                                    header);
+    }
+
     // resources by guest header: the batch that last read them
     void Use(uint32_t header) {
         if (!header) return;
@@ -491,7 +562,17 @@ private:
         if (!id || done_.load() >= id) return;
         if (id >= cur_->id) id = Submit();
         auto t = Clock::now();
-        {
+        // MPayne-nx (2026-11-28): the title's thread polls first, up to 100 us, and sleeps on the condition variable
+        // only after that: a wait here is mostly one batch of the render thread's, and waking from the condition
+        // variable adds the scheduler's latency to each of them. The title's thread does nothing else meanwhile either
+        // way. ab_target "wspin": the B halves sleep at once, as before
+        if (!(spin_ab_ && app::AbB())) {
+            for (uint32_t i = 0; done_.load(std::memory_order_acquire) < id; i++) {
+                if ((i & 31) == 31 && Clock::now() - t > std::chrono::microseconds(100)) break;
+                Relax();
+            }
+        }
+        if (done_.load() < id) {
             std::unique_lock lock(m_);
             done_cv_.wait(lock, [&] { return done_.load() >= id; });
         }
@@ -599,6 +680,17 @@ private:
     bool check_marks_ = false;           // test_shadow: every send also compares the whole state
     uint64_t sends_ = 0, mark_misses_ = 0;
     std::unordered_map<uint32_t, uint64_t> last_use_;
+    // MPayne-nx (2026-11-28) perf diagnostic (XBE_PERF): the title's waits on a resource, by resource: how many, how
+    // long, how many for a use in the batch not yet sent, and how many batches behind the render thread was
+    struct ResWait {
+        uint32_t n = 0, in_cur = 0;
+        uint64_t ns = 0, behind = 0;
+    };
+    std::unordered_map<uint32_t, ResWait> res_waits_;
+    std::array<uint32_t, 8> hot_{};  // vertex buffers a lock waited on in the unsent batch (Draw sends after them)
+    uint32_t hot_next_ = 0;
+    bool esub_ab_ = false, spin_ab_ = false;  // in-run A/Bs "esub" and "wspin": their B halves as before
+    Clock::time_point res_waits_t0_ = Clock::now();
     std::unordered_set<uint32_t> written_;  // surfaces drawn since their last read-back, by data address
     std::unordered_set<uint64_t> logged_;   // perf diagnostic: read-backs named once, by address and kind
     uint64_t next_id_ = 0;
