@@ -43,6 +43,8 @@ static bool ParseExit(const toml::node* n, Hook::Exit& e) {
 // Keys beyond [xbe], [functions], [symbols], [data] and [layout]:
 //   [xbe] data_ranges = [[lo, hi], ...]  bytes in code sections that are never code, hi exclusive
 //   [xbe] trace = [address, ...]  log each call of these functions (caller, arguments) and its eax
+//   [icall] "0xRETURN" = 0xTARGET  an indirect call site, by the return address it pushes, and its usual target:
+//     called directly when the pointer holds it (and x86_ipred_on), through X86_ICALL otherwise
 //   [xbe] inline = [address, ...]  functions placed in every caller under link-time optimisation (X86_FUNC_INLINE,
 //     X86_WEAK_FUNC_INL: always_inline), with an out-of-line copy their callers use while x86_inline_on is false
 //   [[hook]] at, call, after, on_true, on_false  call a host function before or after a guest instruction;
@@ -86,6 +88,10 @@ static bool LoadConfig(const fs::path& path, Config& cfg, const fs::path& xdk_di
         for (auto& i : *a) cfg.trace.insert(uint32_t(i.value_or(int64_t(0))));
     if (auto a = t["xbe"]["inline"].as_array())
         for (auto& i : *a) cfg.inline_funcs.insert(uint32_t(i.value_or(int64_t(0))));
+    if (auto tb = t["icall"].as_table())
+        for (auto& [k, v] : *tb)
+            if (auto n = v.value<int64_t>())
+                cfg.icall_predict[uint32_t(std::stoul(std::string(k.str()), nullptr, 0))] = uint32_t(*n);
     if (auto v = t["xbe"]["out"].value<std::string>()) cfg.out_dir = *v;
     if (auto v = t["xbe"]["partitions"].value<int64_t>()) cfg.partitions = uint32_t(*v);
     if (auto v = t["xbe"]["gap_fill"].value<bool>()) cfg.gap_fill = *v;

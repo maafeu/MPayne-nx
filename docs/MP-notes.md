@@ -1975,3 +1975,73 @@ keeps aa65e618 until 0.1.25 goes on it). Docked is unchanged: 60 with `cpu_clock
 unchanged (the code's default list was already empty).
 
 **0.1.25 on the console** (the user: "Yes, put it on", 19:15): the package's NRO (86d30cf3) and shipped toml (5b0b86d9) copied to `sdmc:/switch/MPayne-nx` and read back by hash; the developer file stays `.off`; not launched. The card's restore point for later series is now this pair.
+
+### The thin light bar at the right edge (2026-11-28, 19:35; the user asked whether it can be removed)
+
+A bar 2 guest pixels wide (x 638-639 of the 640x480 picture; 3 at the 960x720 render, 4 on the stretched 1280x720
+screen), light grey (about 210 and 158 in the guest capture), from the top to about 10 pixels above the bottom, the
+same in menus and in play. **It is the game's developer mode**, not the port: the emulator's captures have it in every
+run with `T:\EnableDeveloperMode.txt` (emu10 on 2026-11-25 logs `open T:\EnableDeveloperMode.txt` and shows it from
+the main menu's first frame with `[developer]`) and in none without it (emu9 logs `missing T:\EnableDeveloperMode.txt`,
+and rename_lto's main menu without `[developer]` has a clean edge, 20-29 there). The console showed it in every series
+because the series switch the developer file on to reach Preview Levels; the shipped card has it `.off`. The PC run
+of the evening (a level reached through Resume Game, no developer file) had none either. Nothing changed; the picture
+stays as the game draws it.
+
+## The render thread's waits, the skinning loop in vector lanes, indirect calls to their usual target (2026-11-28, evening; the user: "Yes, keep going", then "just go ahead and execute them without my permissions")
+
+**The profile of 0.1.25** (`out/console/a3`, run K1b, `prof_133.bin`, Docks B-1 at 1020 MHz, AE's ELF; game thread):
+the skinning loop 3.64 %, 0x23BFC6 2.86 %, the wait for the render thread 2.47 %, 0x1B3C70 2.24 %, 0x10CCE0 2.02 %,
+`x86_icall` 1.92 %, `PsetPartA` 1.76 %, 0x235A60 1.62 %, `N220230` 1.46 %, 0x2E9960 1.44 %, 0x1130B0 1.37 %,
+`PartStep` 1.36 %, ... the bounds function whole now 1.21 % (4.04 % in prof_120). Inclusive: 0x1B3C70 6.7 %,
+0x10CCE0 6.3 % (MSVC's map finds), 0x23BFC6 6.3 %. By kind over the 30 hottest recompiled functions: loads 38 %,
+stores 31.5 %, float loads and stores 17.8 %, float arithmetic and conversions 3.2 %: the game's code waits on memory
+far more than on the x87's emulation. Its code is not the problem either: 90 % of the samples lie in 295 pages
+(1.15 MB), well inside the second-level TLB.
+
+- **The render thread's waits.** The title's thread waited 0.54 ms a frame for resources (8 waits a frame). A
+  diagnostic (XBE_PERF, render_thread.cpp: the waits by resource) on the PC: three dynamic vertex buffers, 5 waits a
+  frame, **every one for a draw in the batch not yet sent**: the title draws from a buffer, fills it again, locks it,
+  and the lock sent the batch and waited for the render thread to run it. Now a vertex buffer such a lock waited on is
+  *hot*, and a draw that reads a hot buffer sends its batch at once (`esub`), so the render thread runs it while the
+  title fills the next vertices: the same commands in the same order, sent sooner. And the title's thread polls for
+  up to 100 us before it sleeps on the condition variable (`wspin`): it does nothing else while it waits either way.
+- **The skinning loop in vector lanes** (`LoopV`, native_skin.cpp, AArch64): each vector's three components in the
+  lanes of one register, lane j's operations LoopT's component j's (the matrix is four rows of three floats; each
+  multiply and add on its own, no fused multiply-add; IEEE products and sums do not depend on the operands' order; the
+  vector unit rounds, flushes and propagates NaNs as the scalar one under the same FPCR). `skinv`.
+- **Console series a4** (`out/console/a4`, `mp_134`-`mp_140`; handheld, 1020 MHz, Docks B-1, the cap off, 30 s
+  halves; AE = 0.1.25 86d30cf3, AF = AE plus the three, 03feb4e5):
+
+| Run | NRO | Setting | ms a frame |
+| --- | --- | --- | --- |
+| B1 | AE | control | 21.230 |
+| B2 | AF | control | 21.045 (resource waits 0.35 ms a frame, 0.55 in B1; recording 0.63, 0.51 in B1) |
+| B3 | AF | `esub` A/B | A 21.073, B 21.180: **0.107 ms** |
+| B4 | AF | `wspin` A/B | A 20.963, B 20.997: **0.034 ms** (every A half under every B half) |
+| B5 | AF | `skinv` A/B | A 21.073, B 21.153: **0.080 ms** |
+| B6 | AF | control | 21.150 |
+| B7 | AE | control | 21.298 |
+
+  **AF 21.098 against AE 21.264 in mirrored order: 0.17 ms, 0.8 % less.** No error lines in any run. The vector loop
+  gained less than its 0.77 ms share suggested: the loop waits on its loads and its chain more than it issues.
+
+### "Unable to load saved game" on the console: the save file was never cut (2026-11-28, 21:00-21:50)
+
+Found while checking the user's report of the line at the right edge (the developer mode's, above): with the developer
+file off, Resume Game on the shipped 0.1.25 said **"Unable to load saved game. Press A to continue."**, and with the
+developer file on as well. The save (`U:\8DD53EC93D8B`, the autosave slot, written by the series' Preview Levels runs)
+failed on the PC too, while the PC loaded the saves the PC wrote.
+
+- **The signature.** A Max Payne save ends with HMAC-SHA1 over the rest of the file: the PC's verify under a 16-byte
+  zero key (the kernel's `XboxSignatureKey`, which this kernel never sets: zero on both, logged at 0x80001130 by a
+  diagnostic in `XcSHAInit`). No span of the console's save matched its last 20 bytes.
+- **The cause** (diagnostic CRC-32s of what `XcSHAUpdate` hashed and what `Transfer` wrote to `SaveData`): the game
+  hashed 287,115 bytes and wrote 287,135 (the data and its signature) at offset 0, both faithfully (the file's first
+  287,115 bytes had the hashed CRC), **but the file was 374,765 bytes**: the tail of an earlier, longer save. The game
+  writes the new save over the old file and sets its end with `NtSetInformationFile` (end of file); on the Switch that
+  was `truncate()` by path while the game held the file open for writing, which the card's file system refuses (a
+  file open for writing is locked against any other open), and the error was dropped. Every console save in the slot
+  had stayed at its first and longest size (0.1.8's and 0.1.25's alike: 374,765 bytes) and failed its signature as
+  soon as a shorter one was written over it. The PC resizes through the file system and was never affected.
+- **The fix** (files.cpp): `ftruncate()` on the open handle's descriptor, and a logged error should it ever fail.

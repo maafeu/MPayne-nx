@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -22,6 +24,8 @@ extern "C" {
 bool x86_inline_on = true;
 // X86_ICALL (cpu/x86_ops.h): true tests the cache of recent targets in place; a game clears it for an A/B's B half
 bool x86_icall_fast = true;
+// [icall] (cpu/x86_ops.h): true calls each listed site's usual target directly; a game clears it for an A/B's B half
+bool x86_ipred_on = true;
 }
 
 namespace {
@@ -79,7 +83,38 @@ uint32_t KernelThunkAddress(uint32_t ordinal) { return kKernelThunkBase + ordina
 
 }  // namespace dispatch
 
+// MPayne-nx (2026-11-28) diagnostic, XBE_ICALL_STATS set (the PC build): indirect calls counted by call site (the
+// return address the call pushed, [esp]; a jump through a pointer counts under its caller's return address instead)
+// and target; every 30 s the 400 most frequent pairs go to the log. They give the recompiler's [icall] table: a direct
+// call to a site's usual target, tested in place, before the general dispatch
+namespace {
+bool IcallStatsOn() {
+    static const bool on = std::getenv("XBE_ICALL_STATS") != nullptr;
+    return on;
+}
+void IcallCount(X86Context& ctx, uint32_t target) {
+    static std::mutex m;
+    static std::unordered_map<uint64_t, uint64_t> counts;
+    static auto t0 = std::chrono::steady_clock::now();
+    const uint32_t ret = kernel::R32(ctx.esp);
+    std::lock_guard<std::mutex> lock(m);
+    counts[uint64_t(ret) << 32 | target]++;
+    if (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(30)) return;
+    t0 = std::chrono::steady_clock::now();
+    std::vector<std::pair<uint64_t, uint64_t>> v(counts.begin(), counts.end());
+    counts.clear();
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    uint64_t all = 0;
+    for (const auto& e : v) all += e.second;
+    LOGI("icall: %llu calls in 30 s, %zu site and target pairs", (unsigned long long)all, v.size());
+    for (size_t i = 0; i < v.size() && i < 400; i++)
+        LOGI("icall: site %08X target %08X %llu", uint32_t(v[i].first >> 32), uint32_t(v[i].first),
+             (unsigned long long)v[i].second);
+}
+}  // namespace
+
 void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
+    if (IcallStatsOn()) IcallCount(ctx, target);
     ctx.last_icall = target;
     // MP2-nx: a small per-thread cache of recent targets in front of the address-indexed tables (the function table
     // spans the whole code range, about 25 MB, so a lookup was a cache miss or two: x86_icall was 1.7% of the title's

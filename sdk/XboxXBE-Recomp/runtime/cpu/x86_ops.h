@@ -69,6 +69,9 @@ inline uint64_t x86_goff(A a) {
 // the same either way. Max Payne's console: the in-place test gained 0.22 ms in an in-run A/B, but the 8,022 copies
 // (504 KB) cost the rest of the code more: plain calls ran 0.28 ms a frame faster (docs/MP-notes.md, K and K2)
 extern "C" bool x86_icall_fast;
+// MPayne-nx (2026-11-28): [icall] sites call their usual target directly while this is true; a game clears it for an
+// in-run A/B's B half (ab_target "ipred"), when every indirect call goes through X86_ICALL as before
+extern "C" bool x86_ipred_on;
 #if !defined(X86_ICALL_INLINE)
 #define X86_ICALL(target) x86_icall(ctx, base, (target))
 #else

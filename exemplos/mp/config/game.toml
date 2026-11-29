@@ -33,6 +33,12 @@ code_sections = [".text", "D3D", "D3DX", "XGRPH", "DSOUND", "BINK", "BINK32", "B
 at = 0x2B7490
 call = "MpSoundHeader"
 
+# (2026-11-28) the head of 0x23BFC6's walk over a list of objects: the next node's object read ahead and its flag's
+# line prefetched (src/game/mp.cpp; reads only). ab_target "pfobj" turns it off in B halves
+[[hook]]
+at = 0x23BF30
+call = "MpPrefetchNextObject"
+
 # functions the host replaces or calls by name, 0 where the image has none
 [symbols]
 # --- D3D8 (3925): the device
@@ -321,3 +327,8 @@ DSound_StreamVtable2        = 0x3D1B64  # the stream constructor 0x376FF0 stores
 XPP_MemoryUnitType                          = 0
 
 [abi]
+
+# (2026-11-28) the recompiler's [icall] (a direct call to an indirect call site's usual target) is off: the table measured
+# from Docks B-1 is kept in icall_docks_b1.toml (not included). Console series a5: the direct calls gained about 0.1 ms
+# in their A halves, but each fallback went through a cold section (0.7 ms a frame when every site missed), and the
+# control runs showed no gain over AF; docs/MP-notes.md

@@ -26,6 +26,10 @@
 #pragma GCC optimize("fp-contract=off")
 #endif
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -43,6 +47,7 @@ X86_EXTERN_FUNC(sub_000C31C0);
 namespace game {
 extern std::atomic<bool> g_native_skin, g_native_shadow;  // native_math.cpp
 extern std::atomic<bool> g_native_skin2;                  // native_math.cpp: LoopN (ab_target "skin2")
+extern std::atomic<bool> g_native_skinv;                  // native_math.cpp: LoopV (ab_target "skinv": off in B)
 }  // namespace game
 
 namespace {
@@ -163,6 +168,82 @@ void LoopT(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count
         r.nrm[2] = w[5];
     }
 }
+
+#if defined(__aarch64__)
+// MPayne-nx (2026-11-28, evening): LoopT<float> with each vector's three components in the lanes of one register. The
+// bone matrix is four rows of three floats (m+0, +12, +24 and the translation at +36), so lane j of
+// ((v0 * row0 + v1 * row1) + v2 * row2) + row3 is LoopT's component j operation for operation: each multiply and add
+// on its own (fp-contract off above, no fused multiply-add), the same operands in each (an IEEE product and sum do not
+// depend on the operands' order), and AArch64's vector unit rounds and treats denormals and NaNs as the scalar one
+// does under the same FPCR. Lane 3 carries the next row's first float and is never used. Row 3 is read as 9, 10, 11,
+// 11 so nothing past the matrix is read. A third of the float operations and the loads: in the profile of 0.1.25
+// (prof_133) the loop was the game thread's first routine, 3.6 %. ab_target "skinv": the B halves run LoopT
+void LoopV(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count, uint8_t* out, Result& r) {
+    const uint32_t pos_arr = X86_MEM32(a2 + 0x28), nrm_arr = X86_MEM32(a2 + 0x2C), uv_arr = X86_MEM32(a2 + 0x38);
+    const uint32_t bones = X86_MEM32(a4 + 4);
+    for (int32_t v = 0; v < count; v++) {
+        float32x4_t P = vdupq_n_f32(0.0f), N = vdupq_n_f32(0.0f), last = vdupq_n_f32(0.0f);
+        for (uint32_t k = 0; k < infl; k++) {
+            const uint32_t wbits = X86_MEM32(X86_MEM32(a2 + 0x48 + 4 * k) + uint32_t(v) * 4);
+            const uint32_t m = X86_MEM32(bones + (wbits & 0xFF) * 4);
+            const float s = Flt(wbits);
+            r.weight = wbits;
+            const float* M = reinterpret_cast<const float*>(base + m);
+            const float32x4_t r0 = vld1q_f32(M), r1 = vld1q_f32(M + 3), r2 = vld1q_f32(M + 6);
+            const float32x4_t r3 = vcombine_f32(vld1_f32(M + 9), vld1_dup_f32(M + 11));
+            // the position, 0x117E0 (v * M + t), 0x11860 (*= s), 0x11891 (the sum += it)
+            const float* p = reinterpret_cast<const float*>(base + pos_arr + uint32_t(v) * 12);
+            float32x4_t t = vmulq_n_f32(r0, p[0]);
+            t = vaddq_f32(t, vmulq_n_f32(r1, p[1]));
+            t = vaddq_f32(t, vmulq_n_f32(r2, p[2]));
+            t = vaddq_f32(t, r3);
+            t = vmulq_n_f32(t, s);
+            P = vaddq_f32(P, t);
+            // the normal, 0x11770 (v * M), *= s, += it
+            const float* q = reinterpret_cast<const float*>(base + nrm_arr + uint32_t(v) * 12);
+            float32x4_t n = vmulq_n_f32(r0, q[0]);
+            n = vaddq_f32(n, vmulq_n_f32(r1, q[1]));
+            n = vaddq_f32(n, vmulq_n_f32(r2, q[2]));
+            n = vmulq_n_f32(n, s);
+            N = vaddq_f32(N, n);
+            last = n;
+        }
+        if (infl) {
+            r.tmp[0] = Bits(vgetq_lane_f32(last, 0));
+            r.tmp[1] = Bits(vgetq_lane_f32(last, 1));
+            r.tmp[2] = Bits(vgetq_lane_f32(last, 2));
+        }
+        const float nx = vgetq_lane_f32(N, 0), ny = vgetq_lane_f32(N, 1), nz = vgetq_lane_f32(N, 2);
+        // 0x2E8ABA: the squared length, z first, stored as a float (LoopT's)
+        const float zz = nz * nz, yy = ny * ny;
+        const float len2 = (zz + yy) + nx * nx;
+        r.len2 = Bits(len2);
+        const double a = double(len2);
+        r.fsw_cc = std::isnan(a) ? 0x4500 : a > 0.0 ? 0 : a < 0.0 ? 0x0100 : 0x4000;
+        r.tested = true;
+        float inv;
+        if (r.fsw_cc == 0x4000) {
+            inv = 0.0f;
+        } else {
+            const uint32_t xb = r.len2;
+            const uint32_t t = uint32_t(base[kRsqrtTable + ((xb >> 16) & 0xFF)]);
+            inv = float(double(Flt((((0xBE7FFFFFu - xb) >> 1) & 0xFF800000u) | (t << 15))));
+        }
+        const float32x4_t Nn = vmulq_n_f32(N, inv);
+        uint8_t* o = out + size_t(v) * 32;
+        const uint32_t w[6] = {Bits(vgetq_lane_f32(P, 0)),  Bits(vgetq_lane_f32(P, 1)),  Bits(vgetq_lane_f32(P, 2)),
+                               Bits(vgetq_lane_f32(Nn, 0)), Bits(vgetq_lane_f32(Nn, 1)), Bits(vgetq_lane_f32(Nn, 2))};
+        std::memcpy(o, w, 24);
+        std::memcpy(o + 24, base + uv_arr + uint32_t(v) * 8, 8);
+        r.pos[0] = w[0];
+        r.pos[1] = w[1];
+        r.pos[2] = w[2];
+        r.nrm[0] = w[3];
+        r.nrm[1] = w[4];
+        r.nrm[2] = w[5];
+    }
+}
+#endif
 
 // MPayne-nx (2026-11-28): the loop for a fixed influence count, two vertices a pass. In the console profile of 0.1.24
 // (prof_120) LoopT<float> waited on each vertex's chain of dependent operations (a quarter of its samples on the zero
@@ -328,6 +409,12 @@ void Loop(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count,
                 : LoopFixed<float>(base, a2, a4, infl, count, out, r))
             return;
     }
+#if defined(__aarch64__)
+    if (!dbl && game::g_native_skinv.load(std::memory_order_relaxed)) {
+        LoopV(base, a2, a4, infl, count, out, r);
+        return;
+    }
+#endif
     if (dbl) LoopT<double>(base, a2, a4, infl, count, out, r);
     else LoopT<float>(base, a2, a4, infl, count, out, r);
 }

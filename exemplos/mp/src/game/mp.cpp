@@ -1,5 +1,6 @@
 // Max Payne 2: what src/common needs from the game. No hooks on the game's functions yet: each one goes here (or in
 // its own file in this folder) with the address, what the function does and how that was found (docs/MP2-notes.md).
+#include <cstring>
 #include <filesystem>
 #include <string>
 
@@ -135,4 +136,22 @@ void MpSoundHeader(X86Context& ctx, uint8_t* base) {
     LOGW("mp: sound header not RIFF: %s| file object %08X: %08X %08X %08X %08X %08X %08X", hex, file,
          kernel::R32(file), kernel::R32(file + 4), kernel::R32(file + 8), kernel::R32(file + 12), kernel::R32(file + 16),
          kernel::R32(file + 20));
+}
+
+// MPayne-nx (2026-11-28, evening) [[hook]] at 0x23BF30, the head of the walk 0x23BFC6 makes over a list of objects
+// (ebp the node, [ebp + 8] its object, the object's byte at +0x148 tested first, [ebp] the next node): the next node's
+// object pointer is read here and its flag's line prefetched, so that miss overlaps this pass instead of following it.
+// Reads and a prefetch only: nothing the game computes changes. In the profile of 0.1.25 (prof_133) the walk's loads
+// of those two were the function's hottest instructions (6.6 % and 8.7 % of its samples in prof_120).
+// ab_target "pfobj": the B halves do nothing here
+namespace game {
+bool g_pfobj_on = true;
+}
+void MpPrefetchNextObject(X86Context& ctx, uint8_t* base) {
+    if (!game::g_pfobj_on) return;
+    uint32_t next, obj;
+    std::memcpy(&next, base + ctx.ebp, 4);
+    if (!next) return;
+    std::memcpy(&obj, base + uint64_t(next) + 8, 4);
+    __builtin_prefetch(base + uint64_t(obj) + 0x148);
 }

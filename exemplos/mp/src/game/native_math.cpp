@@ -59,6 +59,7 @@ X86_EXTERN_FUNC(__imp__sub_00281C90);
 X86_EXTERN_FUNC(__imp__sub_002D8330);
 
 namespace game {
+extern bool g_pfobj_on;  // mp.cpp: the prefetch hook at 0x23BF30 (ab_target "pfobj" turns it off in B halves)
 std::atomic<bool> g_native{true};
 std::atomic<bool> g_native_skin{true};  // native_skin.cpp's and native_bounds.cpp's loops; ab_target "skin" turns them alone off in B halves
 std::atomic<bool> g_native_shadow{false};
@@ -77,6 +78,7 @@ std::atomic<bool> g_native_ray{true};   // the ray against a sphere 0x220230 (20
 std::atomic<bool> g_native_pset{true};  // the particle draw set-up 0x281C90 (2026-11-28); ab_target "pset"
 std::atomic<bool> g_native_bfull{true}; // the whole bounds function 0x2FC3C0 (2026-11-28); ab_target "bounds" runs its loops' native
 std::atomic<bool> g_native_skin2{false}; // the skinning loop two vertices a pass (2026-11-28): 0.08 ms slower on the console (a1, A4), off; ab_target "skin2" runs it in B halves
+std::atomic<bool> g_native_skinv{false};  // the skinning loop's components in vector lanes (native_skin.cpp LoopV, 2026-11-28): 0.08 ms on the console (a4, B5), off until a Ryujinx shadow check has compared it; ab_target "skinv" turns it on in A halves
 // MPayne-nx (2026-11-27): the natives inlined into their callers. Each routine below runs its native in place when its
 // group's flag is set (the natives on, no shadow check, no A/B half wanting otherwise: UpdateNative, once a frame) and
 // otherwise goes through the earlier dispatch, kept out of line. ab_target "inline" clears these in B halves, so the
@@ -2080,6 +2082,8 @@ void UpdateNative() {
     g_native_world.store(Opt().test_native && !b_off && !world_off, std::memory_order_relaxed);
     g_native_bfull.store(!(s.ab_seconds && s.ab_target == "bounds" && app::AbB()), std::memory_order_relaxed);
     g_native_skin2.store(s.ab_seconds && s.ab_target == "skin2" && app::AbB(), std::memory_order_relaxed);
+    // off by default until checked in Ryujinx; an in-run A/B "skinv" still runs it in A halves (LoopT in B)
+    g_native_skinv.store(s.ab_seconds && s.ab_target == "skinv" && !app::AbB(), std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     g_native_hcvt.store(!(s.ab_seconds && s.ab_target == "hcvt" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
@@ -2109,6 +2113,8 @@ void UpdateNative() {
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
     // indirect calls testing x86_icall's cache in place (cpu/x86_ops.h, X86_ICALL): ab_target "icall" in B halves
     x86_icall_fast = !(s.ab_seconds && s.ab_target == "icall" && app::AbB());
+    x86_ipred_on = !(s.ab_seconds && s.ab_target == "ipred" && app::AbB());
+    g_pfobj_on = !(s.ab_seconds && s.ab_target == "pfobj" && app::AbB());
     if (!shadow) return;
     static uint32_t frames = 0;
     if (++frames % 600) return;

@@ -322,7 +322,17 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                 Line(Fmt("\tX86_PUSH32(0x%Xu); x86_kernel(ctx, base, %u);", next, ord & 0x7FFFFFFF));
             } else {
                 std::string ea = ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY ? AddrExpr(ops[0]) : "";
-                Line(Fmt("\t{ uint32_t t = %s; X86_PUSH32(0x%Xu); X86_ICALL(t); }", Read(ops[0], ea).c_str(), next));
+                // [icall]: the site's usual target called directly when the pointer holds it (the same function the
+                // dispatch would find: a recompiled function, never a catch continuation)
+                auto pr = an_.cfg.icall_predict.find(next);
+                if (pr != an_.cfg.icall_predict.end() && an_.functions.count(pr->second) &&
+                    !an_.continuations.count(pr->second)) {
+                    Line(Fmt("\t{ uint32_t t = %s; X86_PUSH32(0x%Xu); if (__builtin_expect(t == 0x%Xu && x86_ipred_on, 1)) "
+                             "{ ctx.last_icall = t; %s(ctx, base); } else { X86_ICALL(t); } }",
+                             Read(ops[0], ea).c_str(), next, pr->second, FuncName(pr->second).c_str()));
+                } else {
+                    Line(Fmt("\t{ uint32_t t = %s; X86_PUSH32(0x%Xu); X86_ICALL(t); }", Read(ops[0], ea).c_str(), next));
+                }
             }
             pending_.valid = false;
             return;
