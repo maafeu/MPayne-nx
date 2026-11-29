@@ -1973,3 +1973,5 @@ handheld asks no clock anywhere; `cpu_clock_level_mhz` stays 1785, so a level na
 one again. The shipped toml's values are now a2's `stock30.toml` without its two A/B lines (the toml 5b0b86d9; the card
 keeps aa65e618 until 0.1.25 goes on it). Docked is unchanged: 60 with `cpu_clock_docked = 1785`, now a floor. The NRO is
 unchanged (the code's default list was already empty).
+
+**0.1.25 on the console** (the user: "Yes, put it on", 19:15): the package's NRO (86d30cf3) and shipped toml (5b0b86d9) copied to `sdmc:/switch/MPayne-nx` and read back by hash; the developer file stays `.off`; not launched. The card's restore point for later series is now this pair.
