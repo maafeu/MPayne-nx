@@ -2106,4 +2106,72 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   ordered by their calls over the levels where they qualified); from mp_031 and mp_040 alone it gives the current
   445 sites and 87 pairs (7 sites with their two targets in the other order or another second target). From all six:
   **516 sites, 109 with two targets**: four more levels add 71 sites, so the hot sites are largely the same through
-  the game.
+  the game. Generated: 637 predicted sites in the code (547 before). NRO **AO** (3a21415a, 27,867,042 bytes, commit
+  6f6e8a7).
+
+## Where the game thread's time goes now; series a8 (2026-11-29, from 02:35)
+
+- **The profile of 0.1.27** (P1, `out/console/a5/prof_169.bin`, Docks B-1 at 1020 MHz, the package's ELF; 253,493
+  samples of the title's thread): the skinning loop 3.35 %, 0x23BFC6 2.79 %, 0x1B3C70 2.45 %, 0x10CCE0 2.05 %,
+  `PsetPartA` 1.78 %, 0x235A60 1.60 %, 0x2E9960 1.52 %, ... **`x86_icall` is no longer in the first 45** (1.92 % in
+  0.1.25): the predicted calls took it. The render thread's waits 1.6 % (`svcWaitProcessWideKeyAtomic` 1.08 %,
+  `Wait` 0.55 %). Flat: no function over 3.4 %. The log's windows: 47.4 fps free, the game thread 21.1 ms, the GPU
+  5.2 ms, the renderer 2.2 ms on its own thread: the game thread alone sets the rate.
+- **Inside the hottest recompiled functions** (`prof_pcs.py`): 0x23BFC6's top instructions are loads of the game's
+  objects that miss the cache (7.6 % and 7.5 % of the function on single loads, the list walk the prefetch hook reads
+  ahead in): memory latency, which the code generator cannot remove.
+- **The code generator's own bookkeeping** (`prof_x87.py`, `prof_ctx.py` in the session's scratchpad; the 40 hottest
+  recompiled functions, 38 % of the thread): the guest registers' loads and stores in the context **21 %** of their
+  samples (stores 13.3 %, loads right after a call 2.4 %, other loads 5.7 %); the x87 stack's slots, index math, top
+  and precision checks together about 3 %. The stores sit in the call sequences (the registers written back before a
+  call, the return address pushed): esp 4.3 %, eax 2.7 %, ecx 2.6 %, edx 1.1 %, the four the calling convention
+  preserves (ebx, esi, edi, ebp) 2.7 % of stores and 4.4 % of loads. So a call between two game functions costs its
+  register traffic; the lever is fewer calls (more functions in their callers, natives for the hot callees) or a
+  convention that keeps the preserved four out of the context across calls (each callee shown to preserve them).
+- **G1/G2: the memory clock** (AO, Docks B-1, stock CPU): docked play runs memory at 1600 MHz, handheld at 1331, and
+  the profile is memory-bound, so G2 asked `mem_clock = 1600` in handheld. The clock keeper set it (1331 -> 1600) and
+  something on this console (its clock manager) set it back to 1331 every second; after four in a minute the keeper
+  left it (by design, 4.5 s in). So G2 ran G1's clocks: **G1 21.120, G2 20.856** ms: the same NRO and clocks in two
+  consecutive runs differ by 0.26 ms. A memory-clock test needs the console docked. Single runs cannot resolve gains
+  under about 0.3 ms; the in-run A/B can.
+- **G3: Cold Steel A-1** (`p3_l2-1`, one of the levels the new [icall] sites came from; AO, `ab_target = "ipred"`):
+  from 221 s every half, A and B, **60.00 fps, 16.67 ms**, the longest frame 17.0-17.2 ms: this level holds 60 at
+  the console's own clock in handheld where Max stood. The cap hides the A/B (both halves at it). New scripts:
+  `g_start.sh RUN PART LEVEL`, `g_nav.sh`, `g_level.sh` (any level; the levels screenshot read before the level's A,
+  five more As for the opening pages).
+- **A native for `__RTDynamicCast`** (0x2C7140; 0.91 % self, 1.72 % with its helpers in P1; 1,030 call sites):
+  its result for a given (vftable, VfDelta, SrcType, TargetType) is inptr plus a constant, or NULL, whenever the class
+  has no virtual inheritance and the locator's cdOffset is 0, since nothing else read on the way depends on the
+  object. `N2C7140` keeps those results (1,024 entries, a sequence lock each) from the original's own result on the
+  first call, and returns them as the original leaves the registers (ecx 0x2C715A from the SEH epilog, edx as its last
+  helper left it, both kept with the entry). A NULL pointer, a class with a vtordisp or virtual bases and a failed
+  reference cast (it throws) run the original. `ab_target = "cast"` runs the original in B halves. NRO **AP**
+  (f79d2066, 28,153,762 bytes: 286 KB more, the check in place at the call sites). The PC shadow check did not reach
+  a level (the scripted menu presses drift with the check's cost); Ryujinx refused to start twice (free commit memory
+  7.8-7.9 GB, the rule's 8); so the shadow check ran on the console (S1, below).
+- **S1** (AP, `test_shadow = true`, Docks B-1, the console): **2,288,775 casts compared, 0 differ**, every other native
+  0 as well, 0 error lines; 384 results kept, no type refused. But 356,026 calls (15.5 %) still ran the original: NULL
+  pointers (the original's own path then) and keys sharing a slot (384 keys in 1,024 direct-mapped slots).
+- **C1** (AP, `ab_target = "cast"`, Docks B-1): A 20.69-20.71, B 20.92-20.93: **A 20.700, B 20.923 ms: 0.22 ms less
+  with the native** (1.1 %), as the profile's 1.7 % suggested.
+- **AQ** (e491ca0a, 28,338,082 bytes): NULL handled in place as the original's NULL path leaves the registers (its SEH
+  prolog 0x2C89C8 and epilog touch neither edx nor, before the epilog's `pop ecx`, ecx: eax 0, ecx 0x2C715A), 4,096
+  slots and two probes a key. To be checked (shadow) and measured.
+- **The right-edge line again** (the user, 03:35: "thin white line is still visible on the right"): the card had
+  `EnableDeveloperMode.txt` on (the series), so the line was there; the card went back to 0.1.27 with the file `.off`
+  at 03:36 (C1's end): NRO acc68505 and toml 5b0b86d9 read back. `r_card.sh` (scratchpad) does that after a series.
+- **The game's own scope profiler** ("Remedy Library"): 0xE7760 opens a scope (101 call sites), 0xE6C70 closes it
+  (298 sites with both); each tests the byte at 0x46FF0C, 1 in the XBE's data, written by no instruction. A scope looks
+  its node up (0xE76A0, 0xE68A0), reads the timer (0xE5E30 a field, 0xE5E70 the performance counter, 0xE64D0
+  `rdtsc`) and keeps counts and times in its nodes; its name temporary is compiled out (0x2D97D0 `mov eax, ecx`,
+  0x2EF920 `ret`). Its globals (0x4FD274 the current scope, 0x4FD27C the node count) are used only inside
+  0xE5xxx-0xE7xxx; the timer object 0x4ED238 is the game's, but the profiler only reads it (0xE5E70 writes its scratch
+  counter +0x587, which every query rewrites). In P1: 0xE7760 1.56 % inclusive, 0xE6C70 0.37 %, the timer helpers
+  about 1 %: **2.5-3 % of the title's thread for bookkeeping nothing outside it reads**. Both ends test the global
+  byte (not the scope's own), so it cannot be switched while a scope is open: no in-run A/B. **`game_profiler`** (a
+  test aid, default true: the game as shipped) false clears the byte at the XBE's entry 0xBC0A5 (`[[hook]]`,
+  `MpProfilerSwitch` in mp.cpp), before any scope. PC (mp_047, Docks B-1, developer mode): the switch logged at
+  0.064 s, the level loaded, 0 errors, 60 fps; the developer mode's right-edge bar is still drawn (columns 638-639 at
+  194 / 151 as before), so the bar is not the profiler's display. Whether the shipped default changes is for the
+  console's numbers and a picture check: it would be the first change that is not a native's exact copy (the game's
+  memory differs in the profiler's own records only).

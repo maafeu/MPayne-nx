@@ -60,6 +60,7 @@ void Load(const void* table) {
     o.test_script = t["test_script"].value_or(o.test_script);
     o.test_native = t["test_native"].value_or(o.test_native);
     o.test_shadow = t["test_shadow"].value_or(o.test_shadow);
+    o.game_profiler = t["game_profiler"].value_or(o.game_profiler);
 }
 
 // after the settings load, before boot

@@ -48,6 +48,10 @@ struct Options {
     // compares everything each one writes and keeps the original's result (logs "native: ... mismatch")
     bool test_native = true;
     bool test_shadow = false;
+    // MPayne-nx (2026-11-29), test aid (never saved): false turns off the game's own scope profiler ("Remedy Library",
+    // 0xE7760 / 0xE6C70 at 298 call sites; its enable byte 0x46FF0C is 1 in the XBE's data and nothing writes it) at the
+    // XBE's entry, before any scope opens (src/game/mp.cpp, MpProfilerSwitch). On by default: the game as shipped
+    bool game_profiler = true;
     // the darks lifted further for the OLED model's screen: 0 auto (OLED, out of the dock), 1 off, 2 on. MP2-nx: off by
     // default (it changes the picture; and AUTO asks set:sys for the product model, which Ryujinx does not answer)
     uint32_t oled = 1;

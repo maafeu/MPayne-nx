@@ -42,6 +42,12 @@ call = "MpSoundHeader"
 at = 0x23BF30
 call = "MpPrefetchNextObject"
 
+# (2026-11-29) the XBE's entry: game_profiler false turns the game's scope profiler off before any scope opens
+# (src/game/mp.cpp, MpProfilerSwitch; the game as shipped when true, the default)
+[[hook]]
+at = 0xBC0A5
+call = "MpProfilerSwitch"
+
 # functions the host replaces or calls by name, 0 where the image has none
 [symbols]
 # --- D3D8 (3925): the device

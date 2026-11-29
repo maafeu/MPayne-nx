@@ -45,6 +45,7 @@ X86_EXTERN_FUNC(__imp__sub_00011680);
 X86_EXTERN_FUNC(__imp__sub_00233680);
 X86_EXTERN_FUNC(__imp__sub_002C85AB);
 X86_EXTERN_FUNC(__imp__sub_002C69C5);
+X86_EXTERN_FUNC(__imp__sub_002C7140);
 X86_EXTERN_FUNC(__imp__sub_001E8B30);
 X86_EXTERN_FUNC(__imp__sub_001A38F0);
 X86_EXTERN_FUNC(__imp__sub_00280DE0);
@@ -98,6 +99,8 @@ std::atomic<bool> g_native_fast_ray{true};
 std::atomic<bool> g_native_fast_pset{true};
 std::atomic<bool> g_native_world{true};  // a renderable's world and inverse matrices 0xCCE40 (2026-11-28); ab_target "world"
 std::atomic<bool> g_native_fast_world{true};
+std::atomic<bool> g_native_cast{true};  // __RTDynamicCast 0x2C7140's results kept by type (2026-11-29); ab_target "cast"
+std::atomic<bool> g_native_fast_cast{true};
 }  // namespace game
 
 namespace {
@@ -1616,11 +1619,11 @@ void NF281C90(X86Context& ctx, uint8_t* base) {
 struct ShadowStats {
     std::atomic<uint64_t> calls{0}, mismatches{0};
 };
-constexpr int kRoutines = 19;
+constexpr int kRoutines = 20;
 ShadowStats g_stats[kRoutines];
 const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300,
                                  0x11990, 0x11A80, 0x12190, 0x11680, 0x233680, 0x2C85AB, 0x2C69C5, 0x1E8B30,
-                                 0x280DE0, 0x1A820, 0x1A880};
+                                 0x280DE0, 0x1A820, 0x1A880, 0x2C7140};
 
 constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-visible state
 // what the routines write: the object (36 bytes for the matrix, 48 with its translation, 12 for a vector: the snapshot
@@ -2041,6 +2044,117 @@ template <void (*N)(X86Context&, uint8_t*), std::atomic<bool>* On = &game::g_nat
     RunCopySlow<N, On>(ctx, base, orig, idx, live, bytes);
 }
 
+// 0x2C7140 (2026-11-29): the C runtime's __RTDynamicCast(inptr, VfDelta, SrcType, TargetType, isReference), cdecl,
+// 1,030 call sites, 1.7 % of the title's thread with what it calls (0.1.27's profile, prof_169). It finds the complete
+// object from the vftable's locator (0x2C6DA8: inptr - offset, less a vtordisp when cdOffset is set), searches the
+// class's base array for the target (0x2C6DBE single, 0x2C6E50 multiple, 0x2C6FA4 virtual inheritance) and adds the
+// found base's offset (0x2C6E31: its mdisp, plus a vbtable entry read through the object when pdisp >= 0). With
+// cdOffset 0 and no virtual inheritance in the class (attribute bit 2) nothing of that reads the object past its vftable
+// pointer: the result is inptr plus a constant, or NULL, for each (vftable, VfDelta, SrcType, TargetType), from the
+// read-only RTTI data alone. Kept here from the original's own result on the first call (a miss runs the original); a
+// hit returns it as the original leaves it: eax, ecx 0x2C715A (the SEH epilog's return address: pop ecx ... push ecx,
+// ret), edx as its last helper left it (0x2C6E31: pdisp), esp past the return address. Its SEH frame and the helpers'
+// slots lie below that esp (the dead stack: not written). A NULL inptr returns NULL here as the original's own path
+// for it does: its SEH prolog (0x2C89C8) and epilog touch neither edx nor, before the epilog's pop, ecx, so eax 0, ecx
+// 0x2C715A, edx unchanged. A type with a vtordisp or virtual bases and a failed cast with isReference set (it throws)
+// always run the original. Entries are a sequence lock each, so a second guest thread reading one while another fills
+// it misses instead. Two slots a key (the hashed one and the next): S1 (2026-11-29) kept 384 results in a 1,024-slot
+// table and still ran the original on 15.5 % of 2.29 million calls
+struct CastEntry {
+    std::atomic<uint32_t> seq{0};  // odd while written; 0 empty
+    uint32_t vft = 0, vfd = 0, src = 0, tgt = 0;
+    uint32_t off = 0, ecx = 0, edx = 0, ok = 0;
+};
+constexpr uint32_t kCastSlots = 4096;
+CastEntry g_cast[kCastSlots];
+std::atomic<uint64_t> g_cast_misses{0}, g_cast_fills{0}, g_cast_skips{0};
+
+// the entry kept for the key, or null; filled out with its values when found
+struct CastHit {
+    uint32_t ok, off, ecx, edx;
+};
+inline bool CastFind(const CastEntry& e, uint32_t vft, uint32_t vfd, uint32_t src, uint32_t tgt, CastHit& h) {
+    const uint32_t s = e.seq.load(std::memory_order_acquire);
+    if (!s || (s & 1) || e.vft != vft || e.vfd != vfd || e.src != src || e.tgt != tgt) return false;
+    h = {e.ok, e.off, e.ecx, e.edx};
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return e.seq.load(std::memory_order_relaxed) == s;
+}
+
+inline uint32_t CastSlot(uint32_t vft, uint32_t vfd, uint32_t src, uint32_t tgt) {
+    uint32_t h = vft * 0x9E3779B1u ^ src * 0x85EBCA77u ^ tgt * 0xC2B2AE3Du ^ vfd;
+    return (h ^ (h >> 15)) & (kCastSlots - 1);
+}
+
+// the original, then its result kept when the type allows it
+[[gnu::noinline]] void CastMiss(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp;
+    const uint32_t inptr = X86_MEM32(sp + 4), vfd = X86_MEM32(sp + 8), src = X86_MEM32(sp + 12),
+                   tgt = X86_MEM32(sp + 16);
+    const uint32_t vft = inptr ? X86_MEM32(inptr) : 0;
+    __imp__sub_002C7140(ctx, base);  // a failed reference cast throws from here
+    g_cast_misses.fetch_add(1, std::memory_order_relaxed);
+    if (!inptr) return;
+    const uint32_t col = X86_MEM32(vft - 4);
+    const uint32_t cd = X86_MEM32(col + 8), attr = X86_MEM32(X86_MEM32(col + 0x10) + 4);
+    if (cd || (attr & 2)) {
+        if (g_cast_skips.fetch_add(1, std::memory_order_relaxed) < 8)
+            LOGI("native: cast from vftable %08X not kept (cdOffset %X, class attributes %X)", vft, cd, attr);
+        return;
+    }
+    // the hashed slot, or the next when the hashed one holds another key and the next is free or not newer
+    const uint32_t i = CastSlot(vft, vfd, src, tgt), j = (i + 1) & (kCastSlots - 1);
+    const CastEntry& a = g_cast[i];
+    const bool a_other = a.seq.load(std::memory_order_relaxed) &&
+                         (a.vft != vft || a.vfd != vfd || a.src != src || a.tgt != tgt);
+    CastEntry& e = g_cast[a_other && !g_cast[j].seq.load(std::memory_order_relaxed) ? j : i];
+    uint32_t s = e.seq.load(std::memory_order_relaxed);
+    if ((s & 1) || !e.seq.compare_exchange_strong(s, s + 1, std::memory_order_acquire)) return;  // being written
+    std::atomic_thread_fence(std::memory_order_release);
+    e.vft = vft;
+    e.vfd = vfd;
+    e.src = src;
+    e.tgt = tgt;
+    e.ok = ctx.eax != 0;
+    e.off = ctx.eax - inptr;
+    e.ecx = ctx.ecx;
+    e.edx = ctx.edx;
+    e.seq.store(s + 2, std::memory_order_release);
+    g_cast_fills.fetch_add(1, std::memory_order_relaxed);
+}
+
+NATIVE_BODY void N2C7140(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, inptr = X86_MEM32(sp + 4);
+    if (!inptr) {  // the original's NULL path
+        ctx.eax = 0;
+        ctx.ecx = 0x2C715Au;
+        ctx.esp = sp + 4;
+        return;
+    }
+    const uint32_t vfd = X86_MEM32(sp + 8), src = X86_MEM32(sp + 12), tgt = X86_MEM32(sp + 16);
+    const uint32_t vft = X86_MEM32(inptr);
+    const uint32_t i = CastSlot(vft, vfd, src, tgt);
+    CastHit h;
+    if ((CastFind(g_cast[i], vft, vfd, src, tgt, h) ||
+         CastFind(g_cast[(i + 1) & (kCastSlots - 1)], vft, vfd, src, tgt, h)) &&
+        (h.ok || !X86_MEM32(sp + 20))) {
+        ctx.eax = h.ok ? inptr + h.off : 0;
+        ctx.ecx = h.ecx;
+        ctx.edx = h.edx;
+        ctx.esp = sp + 4;
+        return;
+    }
+    CastMiss(ctx, base);
+}
+
+// off, the shadow check (the dead stack not compared), or the native
+[[gnu::noinline]] void CastSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_cast.load(std::memory_order_relaxed)) return __imp__sub_002C7140(ctx, base);
+    if (game::g_native_shadow.load(std::memory_order_relaxed))
+        return Shadow(ctx, base, N2C7140, __imp__sub_002C7140, 19, 8, 0, false);
+    N2C7140(ctx, base);
+}
+
 }  // namespace
 
 namespace game {
@@ -2080,6 +2194,8 @@ void UpdateNative() {
     g_native_pset.store(Opt().test_native && !b_off && !pset_off, std::memory_order_relaxed);
     const bool world_off = s.ab_seconds && s.ab_target == "world" && app::AbB();
     g_native_world.store(Opt().test_native && !b_off && !world_off, std::memory_order_relaxed);
+    const bool cast_off = s.ab_seconds && s.ab_target == "cast" && app::AbB();
+    g_native_cast.store(Opt().test_native && !b_off && !cast_off, std::memory_order_relaxed);
     g_native_bfull.store(!(s.ab_seconds && s.ab_target == "bounds" && app::AbB()), std::memory_order_relaxed);
     g_native_skin2.store(s.ab_seconds && s.ab_target == "skin2" && app::AbB(), std::memory_order_relaxed);
     g_native_skinv.store(!(s.ab_seconds && s.ab_target == "skinv" && app::AbB()), std::memory_order_relaxed);
@@ -2107,6 +2223,7 @@ void UpdateNative() {
     g_native_fast_ray.store(in_place && g_native_ray.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_pset.store(in_place && g_native_pset.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_world.store(in_place && g_native_world.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_cast.store(in_place && g_native_cast.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -2137,6 +2254,9 @@ void UpdateNative() {
          (unsigned long long)g_pset_diffs.load());
     LOGI("native: shadow CCE40 (the world and inverse matrices): %llu calls compared, %llu differ",
          (unsigned long long)g_world_calls.load(), (unsigned long long)g_world_diffs.load());
+    LOGI("native: casts (2C7140): %llu ran the original, %llu results kept, %llu of types not kept",
+         (unsigned long long)g_cast_misses.load(), (unsigned long long)g_cast_fills.load(),
+         (unsigned long long)g_cast_skips.load());
 }
 }  // namespace game
 
@@ -2159,6 +2279,7 @@ NATIVE_ROUTINE(sub_00011680);
 NATIVE_ROUTINE(sub_00233680);
 NATIVE_ROUTINE(sub_002C85AB);
 NATIVE_ROUTINE(sub_002C69C5);
+NATIVE_ROUTINE(sub_002C7140);
 NATIVE_ROUTINE(sub_001E8B30);
 NATIVE_ROUTINE(sub_00280DE0);
 NATIVE_ROUTINE(sub_0001A820);
@@ -2196,6 +2317,11 @@ X86_FUNC(sub_002C85AB) { RunCopy<N2C85AB, &game::g_native_crt, &game::g_native_f
 X86_FUNC(sub_002C69C5) {
     if (!X86_MEM32(ctx.ecx + 4)) return __imp__sub_002C69C5(ctx, base);
     RunCopy<N2C69C5, &game::g_native_rt, &game::g_native_fast_rt>(ctx, base, __imp__sub_002C69C5, 14, 8, 8);
+}
+// __RTDynamicCast (2026-11-29): its results kept by type (N2C7140 above; a miss runs the original)
+X86_FUNC(sub_002C7140) {
+    if (__builtin_expect(game::g_native_fast_cast.load(std::memory_order_relaxed), 1)) return N2C7140(ctx, base);
+    CastSlow(ctx, base);
 }
 X86_FUNC(sub_001E8B30) {
     if (!X86_MEM8(ctx.ecx + 4)) return __imp__sub_001E8B30(ctx, base);
