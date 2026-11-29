@@ -1904,3 +1904,34 @@ From `prof_120` (0.1.24, Docks B-1). Every change is exact and has its own ab_ta
   refused by the session's permission check; not retried. The card went back at once: 0.1.24 (7986e578), the
   shipped toml (aa65e618), the developer file `.off`. B-2 is reached one DDOWN past B-1, with the selection bracket's
   red pixels counted on the list's screenshot before the level's A (B-1 selected: 406 in its row, 0 in B-2's).
+
+## The clock keeper as a floor (2026-11-28, afternoon; the user: "Yes, make it a floor")
+
+The keeper (`host-switch/clocks.cpp`, once a second while the game has focus) set a clock back to the asked rate
+whenever it differed, higher included: an overclock tool's rate (Horizon-OC's 1963 MHz, say) went down to the port's
+1785 within the second. Max Payne 2's session found the same in a player's logs and made its keeper a floor (MPayne2-nx
+4783ece); the user's answer here was the same.
+
+What changed (the design follows 4783ece; the per-level clock is this port's own and needed two additions):
+- **A floor** (`min_hz`): the keeper and the 10 s census leave a clock at or above it as it is, and raise one that
+  fell under it (dock, undock, sleep).
+- **Left to whatever holds it after three pulls a minute** (`Raise`): a fourth raise inside a minute stops the keeping
+  until the next request (a listed level's load, a dock or undock), logged once (`clock: CPU pulled under 1785 MHz 4
+  times in a minute (now 1020 MHz): left to whatever holds it`). Why for this port too: on the developer console
+  Horizon-OC set our 1785 back to 1020 every second and won anyway (runs r1 and r4 of 2026-11-26: the census measured
+  1016-1022 MHz to the end of each run while the keeper re-asked every second), so the fight bought nothing measurable
+  and switched the CPU's clock every second for the whole level. Without a clock manager the system resets clocks
+  only on dock, undock and sleep, well under three a minute, so the 1785 request holds as before (F6, 2026-11-26:
+  one reset 0.4 s after the raise, then 1781-1788 MHz to the end).
+- **`Want` at or above the rate**: a clock already at or above the request is left (`clock: CPU stays at N MHz (asked
+  at least M)`) and its floor kept, except when the clock is at this run's own higher rate (a listed level's 1785
+  going back to a lower `cpu_clock`): that one comes down as before.
+- **`PutBack`** (a listed level's end with no `cpu_clock`, `test_gpu_clocks 0`): the rate before is put back only while
+  the clock is still at the rate this run set; a manager's own rate since is left.
+- `test_gpu_clocks` keeps its exact rate (`exact`), as in Max Payne 2.
+- Unchanged: the exit's put-back of the rates before the run, the caps (1785 / 921.6 / 1600), the log lines of a set.
+
+What it means for the shipped settings: nothing on a console without a clock manager (the requests are 1785 for
+docked and the two listed levels; the system's resets are raised as before). With Horizon-OC, a profile at 1785 or
+higher for the title is kept as it is; without one Horizon-OC's stock rate is left after three raises instead of being
+fought every second (the docked 60 then needs the profile, as TESTING.md said already). Not yet run on the console.

@@ -35,6 +35,11 @@ no Horizon-OC profile back to the stock 1020 MHz within a second of the port's r
 reset to 1020 MHz` lines, and the 10 s `threads:` lines measuring about 1020), so give the forwarder's title a
 profile: start the game from its tile, open the Horizon OC overlay, Edit App Profile, Docked, CPU 1785 (it writes
 `[05F335E311153000]` `docked_cpu=1785` into `/config/horizon-oc/config.ini`). Handheld holds a steady 30 without one.
+From 0.1.25 the port's clock requests are a floor, not an exact rate: a clock at or above the request is left as it is
+(a Horizon-OC profile above 1785, an overclock included), and the port only raises a clock that fell under it (dock,
+undock, sleep). When something pulls the CPU back more than three times in a minute, the port stops asking until the
+next level or mode change and leaves the clock to it (the log's `clock: CPU pulled under 1785 MHz 4 times in a minute
+... left to whatever holds it` line).
 Measured on this console (2026-11-26, 150 s standing at each level's start): handheld, Docks B-1 and Rooftops and
 Alleys-3 a steady 30.0 fps; docked with that profile (1785 held all run), Tenements A-1 60 fps (two short dips) and
 Docks B-1 an even 30.0 (longest frame 34 ms). Vsync on, the deko3d renderer on its own thread. Two choices of yours are on in them (0.1.3): the game's 4:3 picture
