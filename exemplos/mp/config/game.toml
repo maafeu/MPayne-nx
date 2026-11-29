@@ -29,6 +29,10 @@ inline = [0x1F6210, 0x233CA0, 0xE68A0, 0x1A1A60, 0x2D2164, 0x2D1FFF, 0x12420,
 # 0.1.27's profile: 0.3-0.55 % each, 0.6-3.4 KB, 2-14 sites) placed in their callers made the NRO 106 KB larger and
 # Docks B-1 0.13 ms slower (ABBA: 0.1.28 20.338 / 20.413, with them 20.520 / 20.493 ms): larger functions than these
 # cost more in code than their calls did
+# (2026-11-29, the user: "Yes, check and ship") the functions the convention survey finds eligible keep ebx, esi, edi
+# and ebp in host locals across their calls (recompiler analysis.cpp CsrSurvey, codegen_emit.cpp CsrApply): 9,168
+# functions, 0.50 ms a frame in Docks B-1 (series a11). docs/MP-notes.md, "The calling-convention study"
+csr_locals = true
 code_sections = [".text", "D3D", "D3DX", "XGRPH", "DSOUND", "BINK", "BINK32", "BINK32A", "BINK16", "BINK4444", "BINK5551", "BINK16MX", "BINK16X2", "BINK16M", "BINK32MX", "BINK32X2", "BINK32M", "XPP"]
 
 # extra entry points
