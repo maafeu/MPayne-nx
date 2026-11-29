@@ -2092,3 +2092,18 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   commit memory had come back to 8.4 GB. **`LoopV` on by default** from here (AN, acc68505: the 0.1.27 candidate).
 - Navigation: F2's first launch lost the A into Preview Levels; each A into a list is now followed by a check of the
   list's heading (`arrive` in h_nav.sh) and pressed once more if the screen before is still there.
+- **a7** (2026-11-29, 01:10-02:30; AN against 0.1.26, mirrored order, none.toml, Docks B-1, stock clocks, developer
+  mode on): F2 0.1.26 (AJ2) **21.281**, F3 AN **20.956**, F4 AN **20.948**, F5 0.1.26 **21.073** (each 6-7 halves,
+  spread 0.02-0.13 ms). AN 20.952 against 21.177: **0.225 ms less** (1.1 %); both AN runs under both 0.1.26 runs. F1
+  (AL, AN without `LoopV`) 21.100. The session's two 0.1.26 runs differ by 0.21 ms (F2's halves are the noisier ones);
+  the mirrored order is what makes the comparison.
+- **Package 0.1.27** = AN (acc68505, toml 5b0b86d9, commit 7383f18): the [icall] table from two levels, the file read
+  buffers, `LoopV`. 0.1.26 moved to out/old/package-0.1.26.
+- **[icall] from six levels.** PC runs with `XBE_ICALL_STATS=1` (developer file on, then back to .off) in one level of
+  each other part: `p1_l1b-3` (mp_041), `p1_l4-3` (mp_042), `p3_l2-1` (mp_043), `p3_l5-3` (mp_044), each script
+  walking and firing from 72 s. `tools/icall_merge.py` applies the rule above (the second and third 30 s
+  windows; sites with 2,000 calls or more; targets with a quarter or more of a site's calls in a level, two at most,
+  ordered by their calls over the levels where they qualified); from mp_031 and mp_040 alone it gives the current
+  445 sites and 87 pairs (7 sites with their two targets in the other order or another second target). From all six:
+  **516 sites, 109 with two targets**: four more levels add 71 sites, so the hot sites are largely the same through
+  the game.
