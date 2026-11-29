@@ -2074,3 +2074,21 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   included from `icall_docks_b1.toml`, 219 sites in the code) in-run A/B `ipred` (E1, `mp_162`): A 21.063, B 21.250:
   **0.187 ms** (0.9 %), every A half under every B half, B at the plain dispatch's level (0.1.26 21.30-21.32). Kept on
   for 0.1.27, with `LoopV`, once a Ryujinx shadow check has run on them. The card went back to 0.1.26.
+
+### The file reads, [icall] from two levels, the vector skinning loop checked (2026-11-29, 00:30-01:10)
+
+- **The streamed ambience's reads.** In the level the only reads from D: are `docks_loading_area.wav`, 9,216 bytes
+  about three times a second (PC trace, `MP_FILE_TRACE`); on the console they cost the title's thread 0.6 % in
+  `svcSendSyncRequest` (fsFileRead under stdio's refill). A read-only file now gets a 32 KB stream buffer
+  (`ReadBuffer`, files.cpp; logged: 32768) and a read that goes on where the last ended skips the seek. During loading
+  the game makes many small reads (1,087 of 64-1,023 bytes in a run, `x_headers.ras` and `x_data.ras`), which the
+  larger buffer serves too. Console F1 (AL, 00f1841d: AK plus this): 21.100 ms; slow reads (over 8 ms) 14 against 26.
+- **[icall] from two levels.** The Docks B-1 table covered 2.4 % of the Hotel firefight's (`p2_l1-2`) indirect calls;
+  that level's own sites took another 32.5 %, and 9 sites had another usual target there. A site may now list two
+  targets; `icall_levels.toml` holds 445 sites from both levels (87 with two), 547 sites in the generated code (a site
+  in more than one function). AM (8c0eb62a).
+- **Ryujinx shadow check of AM** with `ab_target = "skinv"` (A halves `LoopV`, B halves `LoopT`), `p1_l1b-1` and
+  `p2_l2b-1`, 120 s each: 0 error lines, every native 0 differences (skinning 29,056 and 15,080 calls compared). Free
+  commit memory had come back to 8.4 GB. **`LoopV` on by default** from here (AN, acc68505: the 0.1.27 candidate).
+- Navigation: F2's first launch lost the A into Preview Levels; each A into a list is now followed by a check of the
+  list's heading (`arrive` in h_nav.sh) and pressed once more if the screen before is still there.
