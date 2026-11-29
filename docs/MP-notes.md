@@ -2208,3 +2208,24 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   error lines. The right edge measured on the menu frames: V4 (developer mode off) 46-51 over the last 8 columns, no
   bar; R1 (on) 77 / 214 / 212 / 183 / 157 at the last five: the line is the developer mode's, and gone without it.
   The card holds 0.1.28 (d31e374b, 5b0b86d9) with the developer file `.off`.
+
+## After 0.1.28: where the rest of the frame is, five more inlined functions tried (2026-11-29, from 05:30)
+
+- **The thread by region** (P1, 0.1.27; the XBE's own section table: `.text` 0x11000-0x346F30, `D3D`
+  0x346F40-0x359744, `XGRPH` to 0x375608): the game's code about 78 %, the port's natives 11.3 %, the renderer hand-off
+  2.6 %, the C runtime (in `.text`) 2.2 %, the XDK's Direct3D library under 1 %. No library layer left to replace: the
+  rest is the game's own code.
+- **0x10CCE0** (2.05 % self, 6.3 % with its callees): a loop over a model's elements that looks the same key up in a
+  `std::map` four times a pass (0x1F6210, placed in it: its tree walk's node loads, `ldrb [x0, #17]` / `#21` and
+  `ldr [x0, #8]`, are its hottest instructions). A native would look each key up once per call; it would also have to
+  copy eight callees and an x87 compare exactly, and prove that nothing in the loop changes the map: about 0.15 ms for
+  that work, set aside.
+- **What a call costs, measured** (`prof_ctx2.py`, the 40 hottest recompiled functions): the guest registers written
+  back to the context 13.3 % of their samples, reloaded 2.4 % right after a call and 5.7 % elsewhere, the host's own
+  frame saves and restores 1.9 %: about a fifth of their time is the calls between them.
+- **Series a10: five more functions in their callers** (AT, 0973b54a, 106 KB over AS): 0x23A080, 0x222220, 0x2223B0,
+  0x21EA70 and 0x2EFC30 (`inline_cands.py` on P1: 0.3-0.55 % each, 0.6-3.4 KB, 2-14 sites; "31 of 31 listed"). ABBA in
+  Docks B-1: T1 0.1.28 **20.338**, T2 AT **20.520**, T3 AT **20.493**, T4 0.1.28 **20.413** ms (0 error lines):
+  **0.13 ms slower** with them. Dropped (the list back to 26, the code regenerated; the trial noted in game.toml):
+  functions of this size cost more in code than their calls did; the earlier 26 were smaller.
+- The card back to 0.1.28 (d31e374b, 5b0b86d9, developer file `.off`) at 06:10.
