@@ -1896,3 +1896,11 @@ From `prof_120` (0.1.24, Docks B-1). Every change is exact and has its own ab_ta
   0x1B3C70 spreads over its whole 0x1300 bytes (no 64-byte block over 8 %). The per-object loop at 0x23BF30 (2.1 %)
   is ten calls an object pair (the matrix natives inlined, 0x23A080 a vector's insert of a 0x38-byte record): a
   candidate for a native that keeps its temporaries in registers.
+- **Series a2, prepared, not run** (the user: "Yes, add them", to two console runs at stock clocks with the 30 cap):
+  H1 Docks B-1 and H2 Docks B-2 with the shipping candidate (AD, 0d2debe2) and the shipped settings with
+  `cpu_clock_levels` empty (`out/console/a2/stock30.toml`, 5d4654e5), counting the frames over 40 ms (a missed 33.3 ms
+  slot shows 50 ms) and the game's ms a frame. The card was prepared and read back (NRO and toml hashes right, the
+  Max Payne tile read on the Home screenshot, no title running, the Max Payne 2 session told), but the launch was
+  refused by the session's permission check; not retried. The card went back at once: 0.1.24 (7986e578), the
+  shipped toml (aa65e618), the developer file `.off`. B-2 is reached one DDOWN past B-1, with the selection bracket's
+  red pixels counted on the list's screenshot before the level's A (B-1 selected: 406 in its row, 0 in B-2's).
