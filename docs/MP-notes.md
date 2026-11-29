@@ -2045,3 +2045,27 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   had stayed at its first and longest size (0.1.8's and 0.1.25's alike: 374,765 bytes) and failed its signature as
   soon as a shorter one was written over it. The PC resizes through the file system and was never affected.
 - **The fix** (files.cpp): `ftruncate()` on the open handle's descriptor, and a logged error should it ever fail.
+- **Console checks of the fix**: the fixed build's autosave (SFX) came out at the length written, 287,135 bytes, and
+  verifies under the zero key; Resume Game with the developer file off loaded it (V2: the Docks in play). The same for
+  the 0.1.26 candidate (SAJ: 287,136 bytes, verified; V3: Resume Game loads). Saves that an earlier build wrote over a
+  longer one stay unloadable (their tails are gone): a new save is needed.
+
+### Series a5 and a6, and package 0.1.26 (2026-11-28, 21:10 to 2026-11-29, 00:15)
+
+- **a5** (`out/console/a5`; AF = 03feb4e5; AG = AF plus the [icall] table, 63f67263; AH = AG plus the prefetch hook,
+  6b9fb25b): C1 AF 21.068; C2 AH 21.107; C3 AG `ipred` A/B: A 20.967, B 21.703; C4 AH `pfobj` A/B: A 21.207, B 21.253
+  (**0.046 ms**). C3's B halves were 0.63 ms slower than AF although they run AF's dispatch: see a6.
+- **a6** (the 0.1.26 candidate; the [icall] table off, `LoopV` off until a Ryujinx check): **AJ** (d15712ae) D1
+  21.978 against 0.1.25's D2 21.413: **0.57 ms slower**. The cause: the PC-only indirect call counter added to
+  `x86_icall` for the [icall] table tested a function-local static on every call; on the Switch that gave `x86_icall`
+  a frame (eight registers saved), an acquire load (`ldar`) of the guard and a normal call in place of its tail call,
+  some 2,400 times a frame (C3's B halves paid the same). Compiled on the PC only now (commit c1274b6): **AJ2**
+  (95715a6c), `x86_icall` the same 0x204 bytes as AF's. D3 0.1.25 21.245, D4 AJ2 21.295, D5 AJ2 21.320, D6 0.1.25
+  21.510: **AJ2 21.31 against 0.1.25's 21.39 (D2, D3, D6)**, the same within the session's spread; no error lines.
+  The in-run gains (esub 0.107, wspin 0.034, pfobj 0.046 ms) do not show beyond the run-to-run spread of 0.1-0.25 ms.
+- D1's first launch lost a down press in the developer menu (the cursor on Brightness passed the stage check, the A did
+  nothing): `h_nav.sh` now reads the selected row (`dev_sel.py`, the brackets' red) and moves it to Preview Levels.
+- **Package 0.1.26** = AJ2: the save fix, the render hand-off's early sends and poll, the prefetch hook; `LoopV` and
+  the [icall] table off. The Ryujinx shadow check of these builds waits for 8 GB of free commit memory (7.0-7.7 GB all
+  evening, held by the user's applications); 0.1.26's natives are 0.1.25's (checked), and its new code reads guest
+  memory (the hook) or changes host timing (the hand-off) only.
