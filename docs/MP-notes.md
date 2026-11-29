@@ -1937,3 +1937,32 @@ higher for the title is kept as it is; without one Horizon-OC's stock rate is le
 fought every second (the docked 60 then needs the profile, as TESTING.md said already). Not yet run on the console.
 
 - **Ryujinx check of build AE** (86d30cf3, the floor and the a1 natives with the two-lane skinning loop off): `p1_l1b-1` and `p2_l2b-1`, 120 s each, 0 error lines, every native 0 differences (0xCCE40 1,144,879 and 1,134,097 calls, 0x2FC3C0 1,187,680 and 493,955). The package 0.1.25 is this NRO.
+
+### Series a2: 30 locked in handheld at stock clocks (2026-11-28, 18:35-19:00; the user: "Yes, run them")
+
+Package 0.1.25's NRO (86d30cf3), the shipped settings with `cpu_clock_levels` empty (`out/console/a2/stock30.toml`,
+5d4654e5: handheld 30 cap and vsync, no clock asked anywhere), handheld, each level held 270 s from its start with no
+input. The measure: the time each 300-frame window took in 60 Hz refreshes, from the log's `d3d: Swap` lines (600 when
+every frame made its two-refresh slot; a frame that misses its slot adds a refresh), the load's window and the one
+after it dropped, and the last (the HOME press). `a2_count.py` read r1 of 2026-11-26 (Docks B-1, the CPU pulled
+between 1785 and 1020) as 3 refreshes missed in 130 s (its one 163 ms frame).
+
+| Run | Level | Log | CPU measured | Windows | Missed refreshes | Longest frame |
+| --- | --- | --- | --- | --- | --- | --- |
+| H1 | Docks B-1 (`p2_l2b-1`) | mp_129 | 1017-1020 MHz | 24 (7,200 frames, 240 s) | 0 (every window 600) | 34 ms |
+| H2b | Docks B-2 (`p2_l2b-2`) | mp_131 | 1017-1021 MHz | 23 (6,900 frames, 230 s) | 0 (every window 600) | 44 ms (2 frames over 40 by the game thread's timing; no refresh missed) |
+
+Both: 30.0 fps in every window and every 30 s half, 0 error lines, no `clock:` line after boot (nothing asked), the
+end screenshot in play with the HUD. H2's first launch (mp_130) stopped before the level's A: the list's check
+wanted Docks B-1's band under 100 red pixels, and Docks B-2's bracket reaches 4 px into it (126 against B-2's 415,
+B-2 selected on the screenshot); the game was closed from its dialog and H2b run with the check B-2 over 300 and over
+twice B-1 (B-1 selected: 406 / 0).
+
+**30 holds at stock in the two heaviest levels measured**, so the 1785 MHz raise for them (`cpu_clock_levels`, chosen
+on 2026-11-26 when they took 33-35 ms a frame) is no longer needed in handheld: the a1 series has Docks B-1 at 21.3 ms
+of the game's thread at 1020 MHz, 12 ms inside the 33.3 ms slot. Whether to drop it from the shipped settings is the
+user's (the shipped settings are the user's profile); the other levels measured are lighter (Rooftops-3 26.8 ms and
+Tenements A-1 20.3 ms on 2026-11-26, before a day of natives). The floor's keeper did not run here (no clock asked):
+it is still to be seen on the console with a request (docked, or a listed level).
+
+The card back after the series: 0.1.24 (7986e578), the shipped toml (aa65e618), the developer file `.off`, no title.
