@@ -89,9 +89,16 @@ static bool LoadConfig(const fs::path& path, Config& cfg, const fs::path& xdk_di
     if (auto a = t["xbe"]["inline"].as_array())
         for (auto& i : *a) cfg.inline_funcs.insert(uint32_t(i.value_or(int64_t(0))));
     if (auto tb = t["icall"].as_table())
-        for (auto& [k, v] : *tb)
-            if (auto n = v.value<int64_t>())
-                cfg.icall_predict[uint32_t(std::stoul(std::string(k.str()), nullptr, 0))] = uint32_t(*n);
+        for (auto& [k, v] : *tb) {
+            auto& targets = cfg.icall_predict[uint32_t(std::stoul(std::string(k.str()), nullptr, 0))];
+            auto add = [&](uint32_t x) {
+                if (std::find(targets.begin(), targets.end(), x) == targets.end()) targets.push_back(x);
+            };
+            if (auto n = v.value<int64_t>()) add(uint32_t(*n));
+            if (auto arr = v.as_array())
+                for (auto& e : *arr)
+                    if (auto n = e.value<int64_t>()) add(uint32_t(*n));
+        }
     if (auto v = t["xbe"]["out"].value<std::string>()) cfg.out_dir = *v;
     if (auto v = t["xbe"]["partitions"].value<int64_t>()) cfg.partitions = uint32_t(*v);
     if (auto v = t["xbe"]["gap_fill"].value<bool>()) cfg.gap_fill = *v;

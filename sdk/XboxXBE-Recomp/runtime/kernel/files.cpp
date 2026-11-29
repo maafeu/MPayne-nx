@@ -88,6 +88,10 @@ struct File : Object {
     fs::path host;
     std::string xbox;
     FILE* fp = nullptr;
+    // MPayne-nx (2026-11-29): where fp stands after a read (Transfer), so a read that goes on from there needs no seek
+    // and keeps the stream's buffer; UINT64_MAX after a write or when not known (a seek always comes between a write
+    // and a read on the same stream)
+    uint64_t read_at = UINT64_MAX;
     const Disc::Entry* entry = nullptr;  // on the disc image instead of a host path
     bool dir = false;
     uint64_t pos = 0;
@@ -260,6 +264,19 @@ void Seek(FILE* fp, uint64_t pos) {
     _fseeki64(fp, int64_t(pos), SEEK_SET);
 #else
     fseeko(fp, off_t(pos), SEEK_SET);
+#endif
+}
+
+// MPayne-nx (2026-11-29): a read-only file's stdio buffer on the Switch at 32 KB (before its first transfer). In
+// Docks B-1 the title's thread spent 0.6 % in svcSendSyncRequest under fsFileRead, from __srefill: the streamed
+// ambience (docks_loading_area.wav) is read 9,216 bytes at a time, about three times a second, and each read was
+// filled from the card one stream buffer at a time (the size is logged at the first reads, Transfer). Reads that go on
+// where the last ended no longer seek either, so the buffer serves them. The bytes read are the same.
+static void ReadBuffer(FILE* fp) {
+#ifdef __SWITCH__
+    std::setvbuf(fp, nullptr, _IOFBF, 32 * 1024);
+#else
+    (void)fp;
 #endif
 }
 
@@ -566,13 +583,18 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     // (GENERIC_WRITE, GENERIC_ALL, MAXIMUM_ALLOWED, WRITE_DAC/OWNER, DELETE, FILE_WRITE_DATA/APPEND/EA/ATTRIBUTES)
     if (std::string(mode) == "r+b" && !(access & 0x520D0116u)) mode = "rb";
 #endif
+    bool read_only = std::string(mode) == "rb";
     FILE* fp = std::fopen(host.c_str(), mode);
-    if (!fp && std::string(mode) == "r+b") fp = std::fopen(host.c_str(), "rb");  // read only media
+    if (!fp && std::string(mode) == "r+b") {  // read only media
+        fp = std::fopen(host.c_str(), "rb");
+        read_only = true;
+    }
     if (!fp) {
         LOGW("NtCreateFile: cannot open %s", host.c_str());
         IoStatus(iosb, kAccessDenied, 0);
         return kAccessDenied;
     }
+    if (read_only) ReadBuffer(fp);
     auto f = std::make_shared<File>();
     f->host = host;
     f->xbox = Normalize(name);
@@ -613,7 +635,10 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
 #else
         f->fp = std::fopen(host.c_str(), "r+b");
 #endif
-        if (!f->fp) f->fp = std::fopen(host.c_str(), "rb");
+        if (!f->fp) {
+            f->fp = std::fopen(host.c_str(), "rb");
+            if (f->fp) ReadBuffer(f->fp);
+        }
         if (!f->fp) return kAccessDenied;
     }
     f->sync_io = options & 0x30;
@@ -662,7 +687,8 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         }
     } slow{*f, len, write};
     uint64_t pos = Offset(*f, off);
-    if (f->fp) Seek(f->fp, pos);
+    // a read that goes on where the last read ended keeps the stream and its buffer (no seek; ReadBuffer)
+    if (f->fp && (write || f->read_at != pos)) Seek(f->fp, pos);
     uint32_t n = 0;
     while (n < len) {
         uint32_t at = pages ? R32(pages + n / 0x1000 * 8) + n % 0x1000 : buf + n;
@@ -690,6 +716,11 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         n += uint32_t(done);
         if (done < chunk) break;
     }
+    if (f->fp) f->read_at = !write && n == len ? pos + n : UINT64_MAX;
+#ifdef __SWITCH__
+    // the stream buffers newlib gives (writable files) and ReadBuffer's (read-only ones), for the record
+    if (f->fp && !write) LOG_FIRST(6, "files: %s read through a %d-byte stream buffer", f->xbox.c_str(), f->fp->_bf._size);
+#endif
     if (f->sync_io || !off || int64_t(R64(off)) < 0) f->pos = pos + n;
     // MPayne-nx test aid (PC): MP_FILE_TRACE=<part of a path> logs every transfer on matching files
     static const std::string trace = [] {
