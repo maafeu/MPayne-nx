@@ -2069,3 +2069,8 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   the [icall] table off. The Ryujinx shadow check of these builds waits for 8 GB of free commit memory (7.0-7.7 GB all
   evening, held by the user's applications); 0.1.26's natives are 0.1.25's (checked), and its new code reads guest
   memory (the hook) or changes host timing (the hand-off) only.
+- **[icall] again** (2026-11-29, 00:20): with `x86_icall` back to its frameless fast path and the generated fallback
+  without `__builtin_expect` (it had put `X86_ICALL` in a cold section), **AK** (96c87dc4; 0.1.26 plus the table
+  included from `icall_docks_b1.toml`, 219 sites in the code) in-run A/B `ipred` (E1, `mp_162`): A 21.063, B 21.250:
+  **0.187 ms** (0.9 %), every A half under every B half, B at the plain dispatch's level (0.1.26 21.30-21.32). Kept on
+  for 0.1.27, with `LoopV`, once a Ryujinx shadow check has run on them. The card went back to 0.1.26.

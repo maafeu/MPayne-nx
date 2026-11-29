@@ -327,7 +327,9 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                 auto pr = an_.cfg.icall_predict.find(next);
                 if (pr != an_.cfg.icall_predict.end() && an_.functions.count(pr->second) &&
                     !an_.continuations.count(pr->second)) {
-                    Line(Fmt("\t{ uint32_t t = %s; X86_PUSH32(0x%Xu); if (__builtin_expect(t == 0x%Xu && x86_ipred_on, 1)) "
+                    // no __builtin_expect: with it GCC put the X86_ICALL path in a cold section far away, and every
+                    // site the pointer missed (all of them in an A/B's B half) cost a miss of its own (series a5)
+                    Line(Fmt("\t{ uint32_t t = %s; X86_PUSH32(0x%Xu); if (t == 0x%Xu && x86_ipred_on) "
                              "{ ctx.last_icall = t; %s(ctx, base); } else { X86_ICALL(t); } }",
                              Read(ops[0], ea).c_str(), next, pr->second, FuncName(pr->second).c_str()));
                 } else {

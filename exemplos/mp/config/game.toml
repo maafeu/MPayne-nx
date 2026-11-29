@@ -3,6 +3,9 @@
 # by hand from the code (tools/xdk_match.py ranks candidates by their constants, tools/callers.py lists what the game
 # calls, tools/showfn.py prints a function). docs/MP-notes.md, "XDK 3911", says how each was identified.
 
+# (2026-11-29, a trial) the [icall] table measured in Docks B-1: a call site's usual target called directly
+includes = ["icall_docks_b1.toml"]
+
 [xbe]
 path = "assets/default.xbe"
 title = 0x54540003
