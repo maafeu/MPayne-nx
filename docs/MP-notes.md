@@ -2229,3 +2229,65 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   **0.13 ms slower** with them. Dropped (the list back to 26, the code regenerated; the trial noted in game.toml):
   functions of this size cost more in code than their calls did; the earlier 26 were smaller.
 - The card back to 0.1.28 (d31e374b, 5b0b86d9, developer file `.off`) at 06:10.
+
+## The calling-convention study (2026-11-29, from 06:20; the user: "keep going with the calling-convention study")
+
+**The question.** Every guest register is a field of the context, and every call between game functions is a C++ call
+that is passed the context, so the compiler writes back the registers it changed before a call and reloads them
+after. The x86 convention says a callee leaves ebx, esi, edi and ebp as it found them. If the generator could rely on
+that, a function could keep those four in host locals across its calls. How much would that save, and is it safe?
+
+**How exceptions resume** (it decides what "safe" means). A function that writes `fs:[0]` gets a host `try`; when the
+C runtime's `jmp eax` reaches a catch continuation, `x86_icall` throws `X86Resume{target, esp}`, which unwinds host
+frames only up to the function whose guest frame holds that esp; it runs the continuation (a separate recompiled
+function: the rest of its code from the catch) and returns. Callers above keep their host frames, so a caller's
+locals survive an exception thrown below it. The catch continuation itself reads registers from the context.
+
+**The design that would pay: the four kept in host locals for a whole function.** In a function that saves a register
+in its prologue and restores it in its epilogue, every read, write, push and pop of it uses a local loaded once at
+entry; the context's copy is never written by the function, so it keeps the caller's value, which is what the
+function's epilogue would have restored anyway. The function computes exactly what it did. It is correct when:
+(a) the function really does restore the register; (b) no callee reads the register as an input (it would see the
+caller's value, not the function's); (c) no callee hands a value back in it (the frame helpers do: the SEH prolog
+points ebp at the new frame); (d) the function has no exception frame (its catch continuation reads registers from the
+context); (e) the local is written back to the context before any jump into another entry (the generator splits
+shared tails and epilogues off as their own functions). One thing differs from the original: a callee that saves the
+register pushes the caller's value instead of the function's into its own frame's slot, which nothing but that
+callee's own pop reads, short of a stack walker. A smaller variant that writes the local back before every call and
+only skips the reload after it is exact in memory too, but gains far less (it turns loads into stores).
+
+**The survey** (`XBE_CSR_SURVEY=<report>` on the recompiler, `Analysis::CsrSurvey` in analysis.cpp: reads only, the
+generated code unchanged). For each function and register, the set of states each path can be in: E (the entry
+value), S (saved), X (changed with no save); a push in E saves, a pop in an epilogue (straight-line code from it
+reaches a ret or a jump into another entry with no push, call or branch on the way) restores, any other pop or write
+is data; a call is judged by the callee's own result, the program iterated to a fixed point; jumps into other entries
+are followed with the function's own state (that code finishes its frame), falls into them are not (a call that never
+returns falls into the next function). The XDK's frame helpers act for their callers: the SEH prolog 0x2C89C8 saves
+all four, the SEH epilog 0x2C8A01 restores them, the C++ EH prolog 0x2C96DC saves ebp. Each of these corrections came
+from a false result (in order: shrink-wrapped prologues and split tails in a linear sweep; one helper, the SEH prolog,
+blamed for 7,999 functions; argument pushes taken for nested saves; epilogues with a return value moved between the
+pops; an allocator's epilogue split off as its own entry; walking past a throw into the next function).
+Result (38,460 functions, 15,005 named by a direct call; 5 rounds): functions that do not preserve ebx 1,340, esi
+749, edi 1,021, ebp 879 (the real roots are the Bink decoder's hand-written routines, reached by pointer, a few CRT
+and DirectSound routines, and code reached from them); that read the caller's value: ebx 540, esi 42, edi 138, ebp
+95 (C++ throws capture the registers); eligible (saves, preserves, no input, no saved tail): ebx 4,389, esi 10,691,
+edi 6,075, ebp 3,338 functions, with 31,000-56,000 calls each made while the register is saved.
+
+**What it is worth** (`tools/csr_join.py`: the console profile of 0.1.27, P1, joined with the survey's CSV; a function
+counts for a register when it is eligible, has no exception frame, and none of its direct callees breaks or reads
+it). In the 60 hottest recompiled functions (45.2 % of the title's thread), the context loads and stores of the four
+take **3.02 % of the thread**: ebx 0.74, esi 1.41, edi 0.60, ebp 0.27; in eligible pairs **1.47 %** (esi 0.95, edi
+0.22, ebx 0.18, ebp 0.13). The two hottest (0x23BFC6, 0x1B3C70) and 0xE7760 are not eligible for any (no saves, an
+exception frame, callees that break the convention). So the full design could remove at most about 1.5 % of the
+thread in these functions and perhaps 2-2.5 % over all the game's code; less in practice, since each register is
+still loaded once at entry and large functions would spill some locals to the host stack: about **0.25-0.35 ms a
+frame**, the size of one good native but spread over the whole game, against a change to how every function is
+generated. The rest of the call cost found earlier (esp 4.3 % and eax/ecx/edx 6.4 % of the hot functions' samples,
+in stores) is not touched by it: esp has to be in the context for the callee, and eax/ecx/edx carry arguments and
+results.
+
+**Where this leaves it.** Feasible and measurable: the conditions can be checked statically (above), the transformation
+is local to the generator (a register's name in an eligible function becomes a local; a load at entry; a write-back
+before jumps into other entries), and a PC test build could check the one assumption the static survey cannot cover
+(indirect callees) by comparing the four after every call. The gain is modest for the work and the new kind of risk
+(a register's value in the context no longer matches the original while a function runs).

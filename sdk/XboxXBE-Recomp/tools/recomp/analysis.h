@@ -87,6 +87,11 @@ public:
     // body of a function: instruction addresses reachable without entering other entries
     std::vector<uint32_t> Body(uint32_t entry) const;
 
+    // MPayne-nx (2026-11-29), a study (XBE_CSR_SURVEY=report path): which functions preserve ebx, esi, edi and ebp as
+    // the x86 calling convention asks, which save them in a prologue and could keep them in host locals, and which
+    // break the convention. Reads only; the generated code does not change
+    void CsrSurvey(const std::string& path) const;
+
 private:
     bool DecodeFlow(uint32_t va, Insn& out, JumpTable* jt);
     bool Walk(uint32_t entry, bool trusted, std::vector<uint32_t>* calls);

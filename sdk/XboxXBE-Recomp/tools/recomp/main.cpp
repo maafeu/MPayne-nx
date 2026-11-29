@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -255,6 +256,8 @@ int main(int argc, char** argv) {
 
     Analysis an(img, cfg);
     an.Run();
+    // MPayne-nx (2026-11-29): the calling-convention study (analysis.h); the generated code is the same either way
+    if (const char* survey = std::getenv("XBE_CSR_SURVEY")) an.CsrSurvey(survey);
     if (!CheckOverrides(an)) return 1;
     fs::create_directories(out_dir);
     CodeGen gen(an, out_dir);

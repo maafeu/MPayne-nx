@@ -1,8 +1,12 @@
 #include "analysis.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
+#include <string>
 
 Analysis::Analysis(const xbe::Image& image, const Config& config) : img(image), cfg(config) {
     ZydisDecoderInit(&dec_, ZYDIS_MACHINE_MODE_LEGACY_32, ZYDIS_STACK_WIDTH_32);
@@ -663,4 +667,369 @@ std::vector<uint32_t> Analysis::Body(uint32_t entry) const {
     }
     std::sort(out.begin(), out.end());
     return out;
+}
+
+// MPayne-nx (2026-11-29): the calling-convention study (analysis.h). For each function and each of ebx, esi, edi and
+// ebp, the set of states a path can be in at each instruction: E the register still holds its entry value, S that
+// value was pushed (a save) and the register may hold anything, X it was changed with no save. A push in E saves (to
+// S), a pop in S restores (to E), a write in E breaks (to X); a call to a function that does not preserve the register
+// counts as a write. A ret reached in S or X, or a jump into another entry in X, means the function does not preserve
+// it. Starting from "every function preserves all four", the program is run to a fixed point. A read in E (other
+// than the save) means the function uses its caller's value: an input outside the convention.
+// The saved state counts pushes of the same register on top of the save (S0, S1, S2), so a body that pushes and pops
+// it again (around a loop, say) does not take the inner pop for the restore. The XDK's frame helpers act for their
+// callers: the SEH prolog 0x2C89C8 saves all four (ebp is pointed at the new frame), the SEH epilog 0x2C8A01 restores
+// them, the C++ EH prolog 0x2C96DC saves ebp the same way; so a call to one is a push or pop of those registers.
+namespace {
+enum : uint8_t { kCsrE = 1, kCsrS0 = 2, kCsrS1 = 4, kCsrS2 = 8, kCsrX = 16, kCsrS = kCsrS0 | kCsrS1 | kCsrS2 };
+constexpr uint32_t kSehProlog = 0x2C89C8, kSehEpilog = 0x2C8A01, kEhProlog = 0x2C96DC;
+const ZydisRegister kCsrReg[4] = {ZYDIS_REGISTER_EBX, ZYDIS_REGISTER_ESI, ZYDIS_REGISTER_EDI, ZYDIS_REGISTER_EBP};
+const char* const kCsrName[4] = {"ebx", "esi", "edi", "ebp"};
+int CsrIndex(ZydisRegister r) {
+    if (r == ZYDIS_REGISTER_NONE) return -1;
+    const ZydisRegister big = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LEGACY_32, r);
+    for (int i = 0; i < 4; i++)
+        if (big == kCsrReg[i]) return i;
+    return -1;
+}
+struct CsrEffect {
+    uint8_t push = 0, pop = 0, read = 0, write = 0;  // masks over the four
+    bool epilogue = false;  // a pop followed only by pops, esp adjustments and leave up to a ret
+};
+uint8_t CsrGet(uint32_t st, int k) { return uint8_t((st >> (5 * k)) & 31); }
+uint8_t CsrPush(uint8_t x) { return x == kCsrE ? kCsrS0 : x == kCsrS0 ? kCsrS1 : x == kCsrS1 ? kCsrS2 : x; }
+uint8_t CsrPop(uint8_t x) { return x == kCsrS0 ? kCsrE : x == kCsrS1 ? kCsrS0 : x == kCsrS2 ? kCsrS1 : kCsrX; }
+std::string Fmt2(const char* f, ...) {
+    char buf[256];
+    va_list ap;
+    va_start(ap, f);
+    std::vsnprintf(buf, sizeof(buf), f, ap);
+    va_end(ap);
+    return buf;
+}
+}  // namespace
+
+void Analysis::CsrSurvey(const std::string& path) const {
+    std::unordered_map<uint32_t, CsrEffect> fx;
+    fx.reserve(insns_.size());
+    for (const auto& [va, info] : insns_) {
+        ZydisDecodedInstruction in;
+        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+        if (!Decode(va, in, ops)) continue;
+        CsrEffect e;
+        const bool push = in.mnemonic == ZYDIS_MNEMONIC_PUSH, pop = in.mnemonic == ZYDIS_MNEMONIC_POP;
+        if ((push || pop) && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+            const int k = CsrIndex(ops[0].reg.value);
+            if (k >= 0 && ops[0].reg.value == kCsrReg[k]) (push ? e.push : e.pop) |= uint8_t(1 << k);
+        }
+        if (in.mnemonic == ZYDIS_MNEMONIC_LEAVE) e.pop |= 8;  // mov esp, ebp; pop ebp
+        if (e.pop) {  // the epilogue: straight-line code from here reaches a ret (or a jump into another entry, a tail
+                      // call) with no push, call or other branch on the way (moves of a return value may sit between)
+            uint32_t at = va + in.length;
+            for (int n = 0; n < 16; n++) {
+                ZydisDecodedInstruction ni;
+                ZydisDecodedOperand nops[ZYDIS_MAX_OPERAND_COUNT];
+                if (!Decode(at, ni, nops)) break;
+                if (ni.mnemonic == ZYDIS_MNEMONIC_RET) {
+                    e.epilogue = true;
+                    break;
+                }
+                if (ni.mnemonic == ZYDIS_MNEMONIC_JMP && nops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
+                    const uint32_t t = uint32_t(at + ni.length + nops[0].imm.value.s);
+                    if (functions.count(t)) e.epilogue = true;
+                    break;
+                }
+                const Insn* flow = InsnAt(at);
+                if (!flow || flow->flow != Flow::Normal || ni.mnemonic == ZYDIS_MNEMONIC_PUSH ||
+                    ni.mnemonic == ZYDIS_MNEMONIC_PUSHAD || ni.mnemonic == ZYDIS_MNEMONIC_PUSHFD)
+                    break;
+                at += ni.length;
+            }
+        }
+        for (uint8_t i = 0; i < in.operand_count; i++) {
+            const ZydisDecodedOperand& o = ops[i];
+            if (o.type == ZYDIS_OPERAND_TYPE_REGISTER) {
+                const int k = CsrIndex(o.reg.value);
+                if (k < 0) continue;
+                if (o.actions & ZYDIS_OPERAND_ACTION_MASK_READ) e.read |= uint8_t(1 << k);
+                if (o.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) e.write |= uint8_t(1 << k);
+            } else if (o.type == ZYDIS_OPERAND_TYPE_MEMORY) {
+                int k = CsrIndex(o.mem.base);
+                if (k >= 0) e.read |= uint8_t(1 << k);
+                k = CsrIndex(o.mem.index);
+                if (k >= 0) e.read |= uint8_t(1 << k);
+            }
+        }
+        e.read &= uint8_t(~e.push);  // the save's read
+        e.write &= uint8_t(~e.pop);  // the restore's write
+        // no-ops that name a register as written: lea r, [r] (padding), mov r, r, xchg r, r
+        if (in.operand_count >= 2 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER) {
+            const ZydisRegister r = ops[0].reg.value;
+            const bool same_reg = ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[1].reg.value == r;
+            const bool lea_self = in.mnemonic == ZYDIS_MNEMONIC_LEA && ops[1].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                                  ops[1].mem.base == r && ops[1].mem.index == ZYDIS_REGISTER_NONE && !ops[1].mem.disp.value;
+            if (lea_self || (same_reg && (in.mnemonic == ZYDIS_MNEMONIC_MOV || in.mnemonic == ZYDIS_MNEMONIC_XCHG))) {
+                const int k = CsrIndex(r);
+                if (k >= 0) e.write &= uint8_t(~(1 << k));
+            }
+        }
+        if (e.push || e.pop || e.read || e.write) fx.emplace(va, e);
+    }
+    std::vector<uint32_t> funcs(functions.begin(), functions.end());
+    std::unordered_map<uint32_t, size_t> index;
+    for (size_t i = 0; i < funcs.size(); i++) index[funcs[i]] = i;
+    std::vector<std::vector<uint32_t>> bodies(funcs.size());
+    for (size_t i = 0; i < funcs.size(); i++) bodies[i] = Body(funcs[i]);
+    std::vector<uint32_t> called(funcs.size(), 0);  // direct call sites naming it
+    for (const auto& [va, info] : insns_)
+        if (info.flow == Flow::Call)
+            if (auto it = index.find(info.target); it != index.end()) called[it->second]++;
+
+    std::vector<uint8_t> preserves(funcs.size(), 0xF), reads(funcs.size(), 0), saves(funcs.size(), 0),
+        tail_saved(funcs.size(), 0), root(funcs.size(), 0);
+    std::vector<std::array<uint32_t, 4>> calls_saved(funcs.size());
+    std::vector<std::string> why(funcs.size());
+    const CsrEffect none;
+    auto analyze = [&](size_t fi, bool final_pass) -> uint8_t {
+        const uint32_t entry = funcs[fi];
+        const std::vector<uint32_t>& body = bodies[fi];
+        std::unordered_map<uint32_t, uint32_t> st;
+        std::deque<uint32_t> work;
+        const uint32_t all_e = uint32_t(kCsrE) | uint32_t(kCsrE) << 5 | uint32_t(kCsrE) << 10 | uint32_t(kCsrE) << 15;
+        st[entry] = all_e;
+        work.push_back(entry);
+        uint8_t pres = 0xF, rd = 0, sv = 0, tail = 0;
+        std::string reason;
+        // what first took each register from E to X: 1 its own write, 2 its own pop of an unsaved register, 3 a call
+        std::array<int, 4> cause{};
+        std::array<uint32_t, 4> cause_at{}, cause_to{};
+        auto in_body = [&](uint32_t va) { return std::binary_search(body.begin(), body.end(), va); };
+        while (!work.empty()) {
+            const uint32_t va = work.front();
+            work.pop_front();
+            const uint32_t s0 = st[va];
+            const Insn& info = insns_.at(va);
+            auto fit = fx.find(va);
+            const CsrEffect& e = fit == fx.end() ? none : fit->second;
+            uint8_t callee_pres = 0xF, callee_reads = 0, helper_push = 0, helper_pop = 0;
+            if (info.flow == Flow::Call) {
+                if (info.target == kSehProlog) helper_push = 0xF;
+                else if (info.target == kSehEpilog) helper_pop = 0xF;
+                else if (info.target == kEhProlog) helper_push = 8;
+                else if (auto it = index.find(info.target); it != index.end()) {
+                    callee_pres = preserves[it->second];
+                    callee_reads = reads[it->second];
+                }
+            }
+            uint32_t s1 = 0;
+            for (int k = 0; k < 4; k++) {
+                const uint8_t bit = uint8_t(1 << k), s = CsrGet(s0, k);
+                uint8_t ns = 0;
+                if ((e.read & bit) && (s & kCsrE)) rd |= bit;
+                if ((callee_reads & bit) && (s & kCsrE)) rd |= bit;
+                for (uint8_t x : {kCsrE, kCsrS0, kCsrS1, kCsrS2, kCsrX}) {
+                    if (!(s & x)) continue;
+                    // a push saves only from E (in S it is an argument or a spill: data); a pop restores only in an
+                    // epilogue (or the SEH epilog helper); any other pop is an ordinary write
+                    const bool restore = ((e.pop & bit) && e.epilogue) || (helper_pop & bit);
+                    if ((e.push | helper_push) & bit) {
+                        if (x == kCsrE) sv |= bit;
+                        ns |= x == kCsrE ? kCsrS0 : x;
+                    } else if (restore) {
+                        ns |= (x & kCsrS) ? kCsrE : kCsrX;
+                        if (x == kCsrE && !cause[k]) { cause[k] = 2; cause_at[k] = va; }
+                    } else if (e.pop & bit) {
+                        ns |= x == kCsrE ? kCsrX : x;
+                        if (x == kCsrE && !cause[k]) { cause[k] = 2; cause_at[k] = va; }
+                    } else if ((e.write & bit) || !(callee_pres & bit)) {
+                        ns |= x == kCsrE ? kCsrX : x;
+                        if (x == kCsrE && !cause[k]) {
+                            cause[k] = (e.write & bit) ? 1 : 3;
+                            cause_at[k] = va;
+                            cause_to[k] = info.target;
+                        }
+                    } else {
+                        ns |= x;
+                    }
+                }
+                s1 |= uint32_t(ns) << (5 * k);
+            }
+            if (info.flow == Flow::Ret)
+                for (int k = 0; k < 4; k++)
+                    if (CsrGet(s0, k) & (kCsrS | kCsrX)) {
+                        if ((pres >> k) & 1) reason += Fmt2("%s: ret at %08X in %s; ", kCsrName[k], va, (CsrGet(s0, k) & kCsrX) ? "X" : "S");
+                        pres &= uint8_t(~(1 << k));
+                    }
+            std::vector<uint32_t> next;
+            const uint32_t fall = va + info.len;
+            switch (info.flow) {
+                case Flow::Normal: case Flow::Call: case Flow::CallIndirect: next.push_back(fall); break;
+                case Flow::Jcc: next.push_back(fall); next.push_back(info.target); break;
+                case Flow::Jmp: next.push_back(info.target); break;
+                case Flow::JmpIndirect:
+                    if (auto jt = jump_tables.find(va); jt != jump_tables.end()) next = jt->second.targets;
+                    break;
+                default: break;
+            }
+            for (uint32_t t : next) {
+                // into another entry by a jump (a shared tail, an epilogue the generator split off, a tail call):
+                // noted, and followed with this function's own state, since that code finishes this function's frame.
+                // Falling into one (after a call that does not return, say) is the next function: not followed
+                if (t != entry && functions.count(t)) {
+                    if (t == fall && info.flow != Flow::Jcc) continue;
+                    for (int k = 0; k < 4; k++)
+                        if (CsrGet(s1, k) & kCsrS) tail |= uint8_t(1 << k);
+                }
+                if (!in_body(t) && !insns_.count(t)) continue;
+                auto [it, fresh] = st.emplace(t, s1);
+                if (fresh) {
+                    work.push_back(t);
+                } else if ((it->second | s1) != it->second) {
+                    it->second |= s1;
+                    work.push_back(t);
+                }
+            }
+        }
+        if (final_pass) {
+            reads[fi] = rd;
+            saves[fi] = sv;
+            tail_saved[fi] = tail;
+            for (int k = 0; k < 4; k++)
+                if (!((pres >> k) & 1) && cause[k])
+                    reason += cause[k] == 3 ? Fmt2("[%s: call %08X at %08X] ", kCsrName[k], cause_to[k], cause_at[k])
+                                            : Fmt2("[%s: own %s at %08X] ", kCsrName[k], cause[k] == 1 ? "write" : "pop",
+                                                   cause_at[k]);
+            why[fi] = reason;
+            root[fi] = 0;
+            for (int k = 0; k < 4; k++)
+                if (!((pres >> k) & 1) && (cause[k] == 1 || cause[k] == 2)) root[fi] |= uint8_t(1 << k);
+            for (int k = 0; k < 4; k++) calls_saved[fi][k] = 0;
+            for (uint32_t va : body) {
+                const Insn& info = insns_.at(va);
+                if (info.flow != Flow::Call && info.flow != Flow::CallIndirect) continue;
+                auto it = st.find(va);
+                if (it == st.end()) continue;
+                for (int k = 0; k < 4; k++) {
+                    const uint8_t s = CsrGet(it->second, k);
+                    if (s && !(s & ~kCsrS)) calls_saved[fi][k]++;
+                }
+            }
+        } else {
+            reads[fi] |= rd;
+        }
+        return pres;
+    };
+    int rounds = 0;
+    for (bool changed = true; changed && rounds < 50; rounds++) {
+        changed = false;
+        for (size_t i = 0; i < funcs.size(); i++) {
+            const uint8_t p = uint8_t(preserves[i] & analyze(i, false));
+            if (p != preserves[i]) {
+                preserves[i] = p;
+                changed = true;
+            }
+        }
+    }
+    for (size_t i = 0; i < funcs.size(); i++) analyze(i, true);
+
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (!f) return;
+    size_t n_called = 0;
+    for (size_t i = 0; i < funcs.size(); i++) n_called += called[i] != 0;
+    std::fprintf(f, "functions %zu (%zu named by a direct call), fixed point after %d rounds\n", funcs.size(), n_called, rounds);
+    for (int k = 0; k < 4; k++) {
+        const uint8_t bit = uint8_t(1 << k);
+        size_t pres = 0, broke = 0, rd = 0, elig = 0, tailn = 0;
+        uint64_t calls_elig = 0, sites_broke = 0;
+        for (size_t i = 0; i < funcs.size(); i++) {
+            if (!called[i]) continue;
+            if (preserves[i] & bit) pres++; else { broke++; sites_broke += called[i]; }
+            if (reads[i] & bit) rd++;
+            if (tail_saved[i] & bit) tailn++;
+            if ((preserves[i] & bit) && (saves[i] & bit) && !(reads[i] & bit) && !(tail_saved[i] & bit)) {
+                elig++;
+                calls_elig += calls_saved[i][k];
+            }
+        }
+        std::fprintf(f, "%s, called functions: preserve %zu, do not %zu (%llu direct call sites), read the caller's value %zu, "
+                     "jump out while saved %zu; eligible (save, preserve, no input, no saved tail) %zu with %llu calls "
+                     "while saved\n", kCsrName[k], pres, broke, (unsigned long long)sites_broke, rd, tailn, elig,
+                     (unsigned long long)calls_elig);
+    }
+    // the roots: functions that break the convention by their own instructions (not through a callee), with the
+    // number of functions whose breaking traces back to them (following "call" causes)
+    std::vector<uint32_t> blamed(funcs.size(), 0);
+    for (size_t i = 0; i < funcs.size(); i++) {
+        for (int k = 0; k < 4; k++) {
+            if ((preserves[i] >> k) & 1) continue;
+            size_t j = i;
+            for (int hop = 0; hop < 64; hop++) {
+                if ((root[j] >> k) & 1) { blamed[j]++; break; }
+                const std::string& w = why[j];
+                const std::string key = std::string("[") + kCsrName[k] + ": call ";
+                const size_t p = w.find(key);
+                if (p == std::string::npos) break;
+                const uint32_t t = uint32_t(std::strtoul(w.c_str() + p + key.size(), nullptr, 16));
+                auto it = index.find(t);
+                if (it == index.end()) break;
+                j = it->second;
+            }
+        }
+    }
+    std::fprintf(f, "-- roots (own instructions break a register; functions traced back to them; direct call sites)\n");
+    std::vector<std::pair<uint32_t, size_t>> roots;
+    for (size_t i = 0; i < funcs.size(); i++)
+        if (root[i]) roots.push_back({blamed[i], i});
+    std::sort(roots.rbegin(), roots.rend());
+    for (size_t j = 0; j < roots.size() && j < 80; j++)
+        std::fprintf(f, "  %08X  traced %6u  sites %5u  %s\n", funcs[roots[j].second], roots[j].first,
+                     called[roots[j].second], why[roots[j].second].c_str());
+    std::fprintf(f, "roots in all: %zu\n", roots.size());
+    // every function's masks (bit 0 ebx, 1 esi, 2 edi, 3 ebp) for joining with a profile: an exception frame (writes
+    // fs:[0] or calls the SEH / C++ EH prolog), callees that do not preserve or read a register
+    if (FILE* c = std::fopen((path + ".csv").c_str(), "w")) {
+        std::fprintf(c, "va,called,preserves,reads,saves,tail_saved,eh,callee_breaks,callee_reads,calls_ebx,calls_esi,calls_edi,calls_ebp,why\n");
+        for (size_t i = 0; i < funcs.size(); i++) {
+            bool eh = false;
+            uint8_t cb = 0, cr = 0;
+            for (uint32_t va : bodies[i]) {
+                const Insn& info = insns_.at(va);
+                if (info.flow == Flow::Call) {
+                    if (info.target == kSehProlog || info.target == kEhProlog) eh = true;
+                    if (auto it = index.find(info.target); it != index.end()) {
+                        cb |= uint8_t(~preserves[it->second] & 0xF);
+                        cr |= reads[it->second];
+                    }
+                    continue;
+                }
+                ZydisDecodedInstruction in;
+                ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+                if (Decode(va, in, ops) && in.mnemonic == ZYDIS_MNEMONIC_MOV && ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                    ops[0].mem.segment == ZYDIS_REGISTER_FS)
+                    eh = true;
+            }
+            std::fprintf(c, "%08X,%u,%u,%u,%u,%u,%d,%u,%u,%u,%u,%u,%u,%s\n", funcs[i], called[i], preserves[i], reads[i],
+                         saves[i], tail_saved[i], eh ? 1 : 0, cb, cr, calls_saved[i][0], calls_saved[i][1],
+                         calls_saved[i][2], calls_saved[i][3], why[i].c_str());
+        }
+        std::fclose(c);
+    }
+    for (int k = 0; k < 4; k++) {
+        const uint8_t bit = uint8_t(1 << k);
+        std::fprintf(f, "-- %s: called functions that do not preserve it (call sites, why)\n", kCsrName[k]);
+        std::vector<std::pair<uint32_t, size_t>> list;
+        for (size_t i = 0; i < funcs.size(); i++)
+            if (called[i] && !(preserves[i] & bit)) list.push_back({called[i], i});
+        std::sort(list.rbegin(), list.rend());
+        for (size_t j = 0; j < list.size() && j < 60; j++)
+            std::fprintf(f, "  %08X  %5u  %s\n", funcs[list[j].second], list[j].first, why[list[j].second].c_str());
+        std::fprintf(f, "-- %s: called functions that read the caller's value (call sites)\n", kCsrName[k]);
+        list.clear();
+        for (size_t i = 0; i < funcs.size(); i++)
+            if (called[i] && (reads[i] & bit)) list.push_back({called[i], i});
+        std::sort(list.rbegin(), list.rend());
+        for (size_t j = 0; j < list.size() && j < 40; j++)
+            std::fprintf(f, "  %08X  %5u\n", funcs[list[j].second], list[j].first);
+    }
+    std::fclose(f);
 }
