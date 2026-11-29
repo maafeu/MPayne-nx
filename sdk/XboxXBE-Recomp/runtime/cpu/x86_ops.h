@@ -72,6 +72,41 @@ extern "C" bool x86_icall_fast;
 // MPayne-nx (2026-11-28): [icall] sites call their usual target directly while this is true; a game clears it for an
 // in-run A/B's B half (ab_target "ipred"), when every indirect call goes through X86_ICALL as before
 extern "C" bool x86_ipred_on;
+// MPayne-nx (2026-11-29), [xbe] csr_locals: every call in a function that keeps registers in host locals is
+// X86_LCS_PRE(mask) ... X86_LCS_POST(mask, site) (bit 0 ebx, 1 esi, 2 edi, 3 ebp; site the return address). On the PC
+// test build with XBE_LCS_POISON=1 the context's copies of those registers hold a poison value through the call, so a
+// callee that read one as an input would compute with garbage, and must find it unchanged after (a callee that did not
+// preserve one is reported), then get the function's entry values back (e_<reg>, which such a function declares).
+// Nothing on the Switch
+#if !defined(__SWITCH__)
+extern "C" bool x86_lcs_poison;
+extern "C" void x86_lcs_report(uint32_t site, int reg, uint32_t got);
+#define X86_LCS_PRE(m)                                     \
+    do {                                                   \
+        if (__builtin_expect(x86_lcs_poison, 0)) {         \
+            if ((m) & 1) ctx.ebx = 0xB0B00001u;            \
+            if ((m) & 2) ctx.esi = 0xB0B00002u;            \
+            if ((m) & 4) ctx.edi = 0xB0B00004u;            \
+            if ((m) & 8) ctx.ebp = 0xB0B00008u;            \
+        }                                                  \
+    } while (0)
+#define X86_LCS_POST(m, site)                                                                     \
+    do {                                                                                          \
+        if (__builtin_expect(x86_lcs_poison, 0)) {                                                \
+            if (((m) & 1) && ctx.ebx != 0xB0B00001u) x86_lcs_report((site), 0, ctx.ebx);         \
+            if (((m) & 2) && ctx.esi != 0xB0B00002u) x86_lcs_report((site), 1, ctx.esi);         \
+            if (((m) & 4) && ctx.edi != 0xB0B00004u) x86_lcs_report((site), 2, ctx.edi);         \
+            if (((m) & 8) && ctx.ebp != 0xB0B00008u) x86_lcs_report((site), 3, ctx.ebp);         \
+            if ((m) & 1) ctx.ebx = e_ebx;                                                         \
+            if ((m) & 2) ctx.esi = e_esi;                                                         \
+            if ((m) & 4) ctx.edi = e_edi;                                                         \
+            if ((m) & 8) ctx.ebp = e_ebp;                                                         \
+        }                                                                                         \
+    } while (0)
+#else
+#define X86_LCS_PRE(m) ((void)0)
+#define X86_LCS_POST(m, site) ((void)0)
+#endif
 #if !defined(X86_ICALL_INLINE)
 #define X86_ICALL(target) x86_icall(ctx, base, (target))
 #else

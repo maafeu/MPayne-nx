@@ -31,6 +31,61 @@ static void WriteIfChanged(const fs::path& p, const std::string& text) {
     out << text;
 }
 
+// MPayne-nx (2026-11-29), [xbe] csr_locals: in a function the convention survey finds eligible (Analysis::CsrSurvey),
+// each register in mask (bit 0 ebx, 1 esi, 2 edi, 3 ebp) lives in a host local l_<reg>, loaded once at entry; the
+// context's copy keeps the caller's value, which is what the function's epilogue restores anyway. Every reference in
+// the body is renamed (pushes, pops, pushad, leave, string instructions included), so the function computes what it
+// did. The context gets the locals back wherever control leaves other than by ret: before a tail transfer into another
+// entry (every one starts with X86_SAVE_FLAGS) and around the two runtime helpers that use esi / edi through the
+// context (x86_rep_movs, x86_rep_stos; also x86_cpuid, which writes ebx, and x86_priv), reloaded after them. The call
+// markers become X86_LCS_PRE / X86_LCS_POST (the
+// PC test build's check of each callee; nothing on the Switch); in other functions they go
+static void ReplaceAll(std::string& s, const std::string& from, const std::string& to) {
+    for (size_t p = s.find(from); p != std::string::npos; p = s.find(from, p + to.size())) s.replace(p, from.size(), to);
+}
+
+static std::string CsrApply(std::string body, uint8_t mask) {
+    static const char* const kReg[4] = {"ebx", "esi", "edi", "ebp"};
+    if (!mask) {
+        ReplaceAll(body, "/*LCS<*/", "");
+        for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p))
+            body.erase(p, 16);  // "/*LCS>" + 8 hex digits + "*/"
+        return body;
+    }
+    // wb: the locals to the context; rl: back from it after a helper, and the context's copies to the entry values
+    // again (the caller's, which the context must hold whenever the function is not handing control away: series
+    // a11's first PC build left WaitForMultipleObjectsEx's frame pointer and handles there after its rep movs, and the
+    // callers that rely on the four found them)
+    std::string wb, rl;
+    for (int k = 0; k < 4; k++) {
+        if (!((mask >> k) & 1)) continue;
+        ReplaceAll(body, std::string("ctx.") + kReg[k], std::string("l_") + kReg[k]);
+        wb += F("ctx.%s = l_%s; ", kReg[k], kReg[k]);
+        rl += F("l_%s = ctx.%s; ctx.%s = e_%s; ", kReg[k], kReg[k], kReg[k], kReg[k]);
+    }
+    // the runtime helpers that read or write the four through the context: the rep string helpers (esi, edi), cpuid
+    // (ebx), the privileged instructions' trap (it logs them)
+    for (const char* helper : {"x86_rep_movs(ctx, base, ", "x86_rep_stos(ctx, base, ", "x86_cpuid(ctx", "x86_priv(ctx, "}) {
+        for (size_t p = body.find(helper); p != std::string::npos;) {
+            const size_t end = body.find(");", p);
+            if (end == std::string::npos) break;
+            const std::string call = body.substr(p, end + 2 - p);
+            const std::string wrapped = "{ " + wb + call + " " + rl + "}";
+            body.replace(p, call.size(), wrapped);
+            p = body.find(helper, p + wrapped.size());
+        }
+    }
+    ReplaceAll(body, "X86_SAVE_FLAGS();", "X86_SAVE_FLAGS(); " + wb);
+    ReplaceAll(body, "/*LCS<*/", F("X86_LCS_PRE(%u); ", mask));
+    for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p)) {
+        const std::string site = body.substr(p + 6, 8);
+        const std::string post = F(" X86_LCS_POST(%u, 0x%su);", mask, site.c_str());
+        body.replace(p, 16, post);
+        p += post.size();
+    }
+    return body;
+}
+
 std::string CodeGen::EmitFunction(uint32_t entry) {
     entry_ = entry;
     pending_.valid = false;
@@ -135,6 +190,20 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     out += F("%s(__imp__%s) {\n", inl ? "X86_FUNC_INLINE" : "X86_FUNC", FuncName(entry).c_str());
     if (seh) out += "\tconst uint32_t x86_frame = ctx.esp;\n\ttry {\n";
     out += "\tX86_LOAD_FLAGS();\n\tuint32_t ca = 0, cb = 0;\n\t(void)ca; (void)cb;\n";
+    // [xbe] csr_locals: the registers this function keeps in host locals (CsrApply above), and the entry values the
+    // PC test build's check puts back after each call
+    uint8_t csr = 0;
+    if (!seh)
+        if (auto it = an_.csr_locals.find(entry); it != an_.csr_locals.end()) csr = it->second;
+    if (csr) {
+        csr_count_++;
+        static const char* const kReg[4] = {"ebx", "esi", "edi", "ebp"};
+        for (int k = 0; k < 4; k++)
+            if ((csr >> k) & 1) out += F("\tuint32_t l_%s = ctx.%s;\n", kReg[k], kReg[k]);
+        out += "\tconst uint32_t e_ebx = ctx.ebx, e_esi = ctx.esi, e_edi = ctx.edi, e_ebp = ctx.ebp;\n"
+               "\t(void)e_ebx; (void)e_esi; (void)e_edi; (void)e_ebp;\n";
+    }
+    body_ = CsrApply(std::move(body_), csr);
     if (xc_used_)
         out += "\tdouble x87r0 = 0, x87r1 = 0, x87r2 = 0, x87r3 = 0, x87r4 = 0, x87r5 = 0, x87r6 = 0, x87r7 = 0;\n"
                "\tuint32_t x87t = 0; bool x87f = true;\n"
@@ -334,6 +403,9 @@ bool CodeGen::Run() {
     if (fuse_enabled_) stats += F("x87 compare jumps fused %zu\n", fuse_count_);
     if (!an_.cfg.inline_funcs.empty())
         stats += F("functions inlined into their callers %zu of %zu listed\n", inline_count_, an_.cfg.inline_funcs.size());
+    if (!an_.csr_locals.empty())
+        stats += F("functions with registers in host locals (csr_locals) %zu of %zu eligible\n", csr_count_,
+                   an_.csr_locals.size());
     for (auto& [k, v] : unimpl_) stats += F("unimplemented %s %zu\n", k.c_str(), v);
     WriteIfChanged(out_ / "x86_recomp_stats.txt", stats);
     std::fprintf(stderr, "%s", stats.c_str());

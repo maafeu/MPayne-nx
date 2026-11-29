@@ -28,6 +28,24 @@ bool x86_icall_fast = true;
 bool x86_ipred_on = true;
 }
 
+#if !defined(__SWITCH__)
+// MPayne-nx (2026-11-29), [xbe] csr_locals' check on the PC test build (cpu/x86_ops.h, X86_LCS_PRE / X86_LCS_POST):
+// XBE_LCS_POISON=1 puts a poison value in the context's copy of each register a function keeps in a host local for
+// the length of each of its calls, and reports a callee that does not give it back unchanged
+extern "C" {
+bool x86_lcs_poison = [] {
+    const char* e = std::getenv("XBE_LCS_POISON");
+    return e && e[0] == '1';
+}();
+void x86_lcs_report(uint32_t site, int reg, uint32_t got) {
+    static const char* const names[4] = {"ebx", "esi", "edi", "ebp"};
+    static std::atomic<uint64_t> n{0};
+    if (n.fetch_add(1, std::memory_order_relaxed) < 64)
+        LOGW("lcs: the call returning to %08X did not give %s back (%08X)", site, names[reg & 3], got);
+}
+}
+#endif
+
 namespace {
 
 std::vector<X86Func*> g_table;  // one slot per code byte
@@ -59,6 +77,9 @@ void Init() {
     for (const uint32_t* c = X86Continuations; *c; c++)
         if (*c >= g_lo && *c < g_hi) g_continuation[*c - g_lo] = true;
     LOGI("dispatch: %zu functions over %08X..%08X", n, g_lo, g_hi);
+#if !defined(__SWITCH__)
+    if (x86_lcs_poison) LOGI("lcs: the poison check of registers kept in host locals is on (XBE_LCS_POISON)");
+#endif
 }
 
 X86Func* Find(uint32_t guest) {

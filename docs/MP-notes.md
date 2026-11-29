@@ -2291,3 +2291,50 @@ is local to the generator (a register's name in an eligible function becomes a l
 before jumps into other entries), and a PC test build could check the one assumption the static survey cannot cover
 (indirect callees) by comparing the four after every call. The gain is modest for the work and the new kind of risk
 (a register's value in the context no longer matches the original while a function runs).
+
+### The prototype (series a11; the user: "Yes, prototype it")
+
+- **Switch:** `[xbe] csr_locals = true` in game.toml (off by default; `XBE_CSR_LOCALS=0/1` overrides it for a trial,
+  `XBE_CSR_RANGE=lo-hi` keeps only entries in a range, for bisecting). The survey (`CsrSurvey` with a map) gives each
+  eligible function its mask; `CsrApply` (codegen_emit.cpp) rewrites its body: `ctx.<reg>` becomes `l_<reg>`
+  (loaded at entry); before every tail transfer (they all begin with `X86_SAVE_FLAGS();`) the locals go back to the
+  context; around the runtime helpers that use the registers through the context (`x86_rep_movs`, `x86_rep_stos`,
+  `x86_cpuid`, `x86_priv`) they go to the context and come back, and the context's copies get the entry values again
+  (`e_<reg>`). Calls carry `/*LCS<*/ /*LCS>site*/` markers, which become `X86_LCS_PRE(mask)` / `X86_LCS_POST(mask,
+  site)` in converted functions and nothing elsewhere.
+- **The PC check:** `XBE_LCS_POISON=1` (x86_ops.h, dispatch.cpp; nothing on the Switch): through each call of a
+  converted function the context's copies of its local registers hold 0xB0B0000n (a callee that read one as an input
+  computes with garbage), must come back unchanged (else `lcs: the call returning to X did not give R back`), and
+  then get the entry values back.
+- **Two faults found, both by bisecting with `XBE_CSR_RANGE`** (a PC build and a run a step, 20-70 s each):
+  1. *The helper wrapper left the function's own values in the context* (it reloaded the locals after `rep movs` but
+     did not put the entry values back): WaitForMultipleObjectsEx 0xBD621 returned with its frame pointer and handle
+     pointers in the context's ebp / esi / edi, and its callers, which rely on the convention, crashed later (thread
+     start-up, writes just past a stack's top). Fixed: the reload ends with `ctx.<reg> = e_<reg>`.
+  2. *Pieces of functions taken for functions*: 0xA9DA7 is the middle of a larger function that the generator split
+     off as its own entry; its `push edi` passed the enclosing function's edi as an argument and its epilogue's
+     `pop edi` restored the enclosing function's saved value; the model read them as a save and its restore, so edi
+     went into a local and the enclosing function's caller got the wrong edi (the menu's first frames: a null read
+     in 0x286310). Fixed by two rules: the save must be a real prologue's (a push in straight-line code from the
+     entry, before any call, branch or other use of the register), and the function must be no such piece (no other
+     function jumps, branches or falls into its entry). Converted now: **9,168 functions** (ebx 2,034, esi 8,349,
+     edi 3,289, ebp 1,933; 20,355 before the rules).
+- **PC runs after both fixes:** start-up and the menu clean; five level scripts with the poison check: 0 `lcs:`
+  reports, 0 errors, 0 crashes, Max walking and firing in Docks B-1 for 50 s with it on. But the scripts reached a
+  level in only one run of five, poison or not, and the same scripts failed on a build with nothing converted (the
+  control): the PC game presented frames slowly enough that each scripted press was held across the menu's
+  auto-repeat (three menu moves for one DOWN, others missed; no frame reports after the third swap). It ran at 60 in
+  the menus at 03:40 on the same kind of build, so the PC's own state (the display asleep at 05:00, the window
+  throttled) is the likely cause, not the code. The console decides (its navigation checks each screen).
+- **AU** (d3e3c157, 28,088,226 bytes: **250 KB smaller** than 0.1.28, the context loads and stores gone from 9,168
+  functions; the full conversion, `XBE_CSR_LOCALS=1`; commit to follow).
+- **Series a11 on the console** (ABBA, none.toml, Docks B-1, stock; developer file on for the runs): U1 0.1.28
+  **20.399**, U2 AU **19.893**, U3 AU **19.899**, U4 0.1.28 **20.399** ms (7 halves each, spread 0.02-0.04 ms, 0 error
+  lines; the stall warnings the same as 0.1.28's: the intro films and the suspended game after HOME). **AU: 0.50 ms
+  less (2.5 %)**, both AU runs half a millisecond under both 0.1.28 runs, more than the study's 0.25-0.35 ms. U2's
+  frame 60 s into the level: the usual scene and HUD.
+- **PC with the poison check after U4** (AU's code on the PC; the display awake again): five scripts, 0 `lcs:`
+  reports, 0 errors, 0 crashes; two reached a level (Cold Steel `p3_l1-1`, Docks B-1; the scripts' presses still
+  land on other rows than in the evening) and played it walking and firing for 50 s each with the poison on.
+- The card back to 0.1.28 (d31e374b, 5b0b86d9, developer file `.off`). `[xbe] csr_locals` stays off in game.toml
+  until it ships: not yet checked on the console in other levels, with a save and its resume, or in Ryujinx.

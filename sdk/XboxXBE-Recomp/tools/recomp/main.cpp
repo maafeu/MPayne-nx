@@ -103,6 +103,7 @@ static bool LoadConfig(const fs::path& path, Config& cfg, const fs::path& xdk_di
     if (auto v = t["xbe"]["out"].value<std::string>()) cfg.out_dir = *v;
     if (auto v = t["xbe"]["partitions"].value<int64_t>()) cfg.partitions = uint32_t(*v);
     if (auto v = t["xbe"]["gap_fill"].value<bool>()) cfg.gap_fill = *v;
+    if (auto v = t["xbe"]["csr_locals"].value<bool>()) cfg.csr_locals = *v;
     if (auto v = t["xbe"]["pointer_seeds"].value<bool>()) cfg.pointer_seeds = *v;
     if (auto a = t["xbe"]["code_sections"].as_array())
         for (auto& i : *a)
@@ -257,7 +258,25 @@ int main(int argc, char** argv) {
     Analysis an(img, cfg);
     an.Run();
     // MPayne-nx (2026-11-29): the calling-convention study (analysis.h); the generated code is the same either way
-    if (const char* survey = std::getenv("XBE_CSR_SURVEY")) an.CsrSurvey(survey);
+    // MPayne-nx (2026-11-29): [xbe] csr_locals (XBE_CSR_LOCALS=0/1 overrides it for a trial build): the eligible
+    // functions' registers in host locals; the survey's report as well when XBE_CSR_SURVEY names a file
+    bool csr_locals = cfg.csr_locals;
+    if (const char* e = std::getenv("XBE_CSR_LOCALS")) csr_locals = std::strcmp(e, "0") != 0;
+    const char* survey = std::getenv("XBE_CSR_SURVEY");
+    if (csr_locals || survey) an.CsrSurvey(survey ? survey : "", csr_locals ? &an.csr_locals : nullptr);
+    // a trial aid for bisecting a fault: XBE_CSR_RANGE=lo-hi (hex) keeps host locals only in functions whose entry is
+    // in [lo, hi); "!lo-hi" only outside it
+    if (const char* r = std::getenv("XBE_CSR_RANGE"); r && csr_locals) {
+        const bool outside = *r == '!';
+        char* dash = nullptr;
+        const uint32_t lo = uint32_t(std::strtoul(r + (outside ? 1 : 0), &dash, 16));
+        const uint32_t hi = dash && *dash == '-' ? uint32_t(std::strtoul(dash + 1, nullptr, 16)) : 0xFFFFFFFFu;
+        for (auto it = an.csr_locals.begin(); it != an.csr_locals.end();) {
+            const bool in = it->first >= lo && it->first < hi;
+            it = in != outside ? std::next(it) : an.csr_locals.erase(it);
+        }
+        std::fprintf(stderr, "csr locals: %zu functions left by XBE_CSR_RANGE %s\n", an.csr_locals.size(), r);
+    }
     if (!CheckOverrides(an)) return 1;
     fs::create_directories(out_dir);
     CodeGen gen(an, out_dir);

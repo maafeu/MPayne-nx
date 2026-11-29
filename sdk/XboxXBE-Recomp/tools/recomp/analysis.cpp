@@ -709,7 +709,7 @@ std::string Fmt2(const char* f, ...) {
 }
 }  // namespace
 
-void Analysis::CsrSurvey(const std::string& path) const {
+void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, uint8_t>* locals) const {
     std::unordered_map<uint32_t, CsrEffect> fx;
     fx.reserve(insns_.size());
     for (const auto& [va, info] : insns_) {
@@ -932,6 +932,80 @@ void Analysis::CsrSurvey(const std::string& path) const {
     }
     for (size_t i = 0; i < funcs.size(); i++) analyze(i, true);
 
+    // per function: an exception frame (writes fs:[0], or calls the SEH / C++ EH prolog), a hook inside it, and the
+    // registers its direct callees break or read
+    std::vector<uint8_t> has_eh(funcs.size(), 0), has_hook(funcs.size(), 0), callee_breaks(funcs.size(), 0),
+        callee_reads(funcs.size(), 0);
+    for (size_t i = 0; i < funcs.size(); i++) {
+        for (uint32_t va : bodies[i]) {
+            if (cfg.hooks.count(va)) has_hook[i] = 1;
+            const Insn& info = insns_.at(va);
+            if (info.flow == Flow::Call) {
+                if (info.target == kSehProlog || info.target == kEhProlog) has_eh[i] = 1;
+                if (auto it = index.find(info.target); it != index.end()) {
+                    callee_breaks[i] |= uint8_t(~preserves[it->second] & 0xF);
+                    callee_reads[i] |= reads[it->second];
+                }
+                continue;
+            }
+            ZydisDecodedInstruction in;
+            ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+            if (Decode(va, in, ops) && in.mnemonic == ZYDIS_MNEMONIC_MOV && ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                ops[0].mem.segment == ZYDIS_REGISTER_FS)
+                has_eh[i] = 1;
+        }
+    }
+    // the registers each function may keep in host locals (codegen, [xbe] csr_locals): it saves and preserves the
+    // register, reads no caller value, has no exception frame (its catch continuation reads the context) and no hook
+    // (hooks read the context), is no catch continuation, and no direct callee breaks or reads the register.
+    // Series a11 (the PC, the menu's first frames): a piece of a larger function that the generator split off as its
+    // own entry (0xA9DA7) pushed the enclosing function's edi as an argument and popped the enclosing function's saved
+    // edi in its epilogue, which the model above took for a save and its restore. So the save must be a real
+    // prologue's: the push comes in straight-line code from the entry before any call, branch or other use of the
+    // register; and the function must be no such piece: no other function jumps, branches or falls into its entry
+    std::vector<uint8_t> fragment(funcs.size(), 0), prologue_saves(funcs.size(), 0);
+    for (size_t i = 0; i < funcs.size(); i++) {
+        for (uint32_t va : bodies[i]) {
+            const Insn& info = insns_.at(va);
+            std::vector<uint32_t> to;
+            if (info.flow == Flow::Jmp || info.flow == Flow::Jcc) to.push_back(info.target);
+            if (info.flow == Flow::JmpIndirect)
+                if (auto jt = jump_tables.find(va); jt != jump_tables.end()) to = jt->second.targets;
+            if (info.flow == Flow::Normal || info.flow == Flow::Call || info.flow == Flow::CallIndirect ||
+                info.flow == Flow::Jcc)
+                to.push_back(va + info.len);
+            for (uint32_t t : to)
+                if (t != funcs[i])
+                    if (auto it = index.find(t); it != index.end()) fragment[it->second] = 1;
+        }
+        uint8_t touched = 0;
+        for (uint32_t va = funcs[i]; ; ) {
+            auto ii = insns_.find(va);
+            if (ii == insns_.end() || ii->second.flow != Flow::Normal) break;
+            auto fit = fx.find(va);
+            if (fit != fx.end()) {
+                const CsrEffect& e = fit->second;
+                prologue_saves[i] |= uint8_t(e.push & ~touched);
+                touched |= uint8_t(e.push | e.pop | e.read | e.write);
+            }
+            va += ii->second.len;
+        }
+    }
+    if (locals) {
+        std::array<size_t, 4> per{};
+        for (size_t i = 0; i < funcs.size(); i++) {
+            if (has_eh[i] || has_hook[i] || fragment[i] || continuations.count(funcs[i])) continue;
+            const uint8_t m = uint8_t(preserves[i] & saves[i] & prologue_saves[i] & ~reads[i] & ~callee_breaks[i] &
+                                      ~callee_reads[i] & 0xF);
+            if (!m) continue;
+            (*locals)[funcs[i]] = m;
+            for (int k = 0; k < 4; k++) per[k] += (m >> k) & 1;
+        }
+        std::fprintf(stderr, "csr locals: %zu functions keep registers in host locals (ebx %zu, esi %zu, edi %zu, ebp %zu)\n",
+                     locals->size(), per[0], per[1], per[2], per[3]);
+    }
+
+    if (path.empty()) return;
     FILE* f = std::fopen(path.c_str(), "w");
     if (!f) return;
     size_t n_called = 0;
@@ -990,27 +1064,9 @@ void Analysis::CsrSurvey(const std::string& path) const {
     if (FILE* c = std::fopen((path + ".csv").c_str(), "w")) {
         std::fprintf(c, "va,called,preserves,reads,saves,tail_saved,eh,callee_breaks,callee_reads,calls_ebx,calls_esi,calls_edi,calls_ebp,why\n");
         for (size_t i = 0; i < funcs.size(); i++) {
-            bool eh = false;
-            uint8_t cb = 0, cr = 0;
-            for (uint32_t va : bodies[i]) {
-                const Insn& info = insns_.at(va);
-                if (info.flow == Flow::Call) {
-                    if (info.target == kSehProlog || info.target == kEhProlog) eh = true;
-                    if (auto it = index.find(info.target); it != index.end()) {
-                        cb |= uint8_t(~preserves[it->second] & 0xF);
-                        cr |= reads[it->second];
-                    }
-                    continue;
-                }
-                ZydisDecodedInstruction in;
-                ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
-                if (Decode(va, in, ops) && in.mnemonic == ZYDIS_MNEMONIC_MOV && ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
-                    ops[0].mem.segment == ZYDIS_REGISTER_FS)
-                    eh = true;
-            }
             std::fprintf(c, "%08X,%u,%u,%u,%u,%u,%d,%u,%u,%u,%u,%u,%u,%s\n", funcs[i], called[i], preserves[i], reads[i],
-                         saves[i], tail_saved[i], eh ? 1 : 0, cb, cr, calls_saved[i][0], calls_saved[i][1],
-                         calls_saved[i][2], calls_saved[i][3], why[i].c_str());
+                         saves[i], tail_saved[i], has_eh[i] ? 1 : 0, callee_breaks[i], callee_reads[i], calls_saved[i][0],
+                         calls_saved[i][1], calls_saved[i][2], calls_saved[i][3], why[i].c_str());
         }
         std::fclose(c);
     }

@@ -309,9 +309,10 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                 if (t == next) {  // call $+5 only pushes eip
                     Line(Fmt("\tX86_PUSH32(0x%Xu);", next));
                 } else if (an_.functions.count(t)) {
-                    Line(Fmt("\tX86_PUSH32(0x%Xu); %s(ctx, base);", next, FuncName(t).c_str()));
+                    // /*LCS<*/ /*LCS>site*/: a call's two ends, for [xbe] csr_locals (codegen_emit.cpp, CsrApply)
+                    Line(Fmt("\t/*LCS<*/X86_PUSH32(0x%Xu); %s(ctx, base);/*LCS>%08X*/", next, FuncName(t).c_str(), next));
                 } else {
-                    Line(Fmt("\tX86_PUSH32(0x%Xu); X86_ICALL(0x%Xu);", next, t));
+                    Line(Fmt("\t/*LCS<*/X86_PUSH32(0x%Xu); X86_ICALL(0x%Xu);/*LCS>%08X*/", next, t, next));
                 }
             } else if (ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[0].mem.base == ZYDIS_REGISTER_NONE &&
                        ops[0].mem.index == ZYDIS_REGISTER_NONE && ops[0].mem.segment != ZYDIS_REGISTER_FS &&
@@ -319,7 +320,7 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                        uint32_t(ops[0].mem.disp.value) < an_.img.kernel_thunk + 0x400) {
                 uint32_t slot = uint32_t(ops[0].mem.disp.value), ord = 0;
                 an_.img.Read32(slot, ord);
-                Line(Fmt("\tX86_PUSH32(0x%Xu); x86_kernel(ctx, base, %u);", next, ord & 0x7FFFFFFF));
+                Line(Fmt("\t/*LCS<*/X86_PUSH32(0x%Xu); x86_kernel(ctx, base, %u);/*LCS>%08X*/", next, ord & 0x7FFFFFFF, next));
             } else {
                 std::string ea = ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY ? AddrExpr(ops[0]) : "";
                 // [icall]: the site's usual target called directly when the pointer holds it (the same function the
@@ -334,10 +335,11 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                             tests += Fmt("if (t == 0x%Xu && x86_ipred_on) { ctx.last_icall = t; %s(ctx, base); } else ",
                                          target, FuncName(target).c_str());
                 if (!tests.empty()) {
-                    Line(Fmt("\t{ uint32_t t = %s; X86_PUSH32(0x%Xu); %s{ X86_ICALL(t); } }", Read(ops[0], ea).c_str(),
-                             next, tests.c_str()));
+                    Line(Fmt("\t{ uint32_t t = %s; /*LCS<*/X86_PUSH32(0x%Xu); %s{ X86_ICALL(t); }/*LCS>%08X*/ }",
+                             Read(ops[0], ea).c_str(), next, tests.c_str(), next));
                 } else {
-                    Line(Fmt("\t{ uint32_t t = %s; X86_PUSH32(0x%Xu); X86_ICALL(t); }", Read(ops[0], ea).c_str(), next));
+                    Line(Fmt("\t{ uint32_t t = %s; /*LCS<*/X86_PUSH32(0x%Xu); X86_ICALL(t);/*LCS>%08X*/ }",
+                             Read(ops[0], ea).c_str(), next, next));
                 }
             }
             pending_.valid = false;

@@ -43,6 +43,9 @@ struct Config {
     std::set<uint32_t> no_gap_fill;             // section starts to skip in gap fill
     std::vector<std::pair<uint32_t, uint32_t>> data_ranges;  // data inside code sections
     bool gap_fill = true;
+    // MPayne-nx (2026-11-29): [xbe] csr_locals = true: functions the convention survey finds eligible keep ebx, esi,
+    // edi and ebp in host locals across their calls (analysis.h, CsrSurvey; codegen_emit.cpp). Off by default
+    bool csr_locals = false;
     bool pointer_seeds = true;
     std::multimap<uint32_t, Hook> hooks;
     std::map<uint32_t, uint32_t> function_ends;          // declared entries, exclusive decode limit or 0
@@ -90,7 +93,10 @@ public:
     // MPayne-nx (2026-11-29), a study (XBE_CSR_SURVEY=report path): which functions preserve ebx, esi, edi and ebp as
     // the x86 calling convention asks, which save them in a prologue and could keep them in host locals, and which
     // break the convention. Reads only; the generated code does not change
-    void CsrSurvey(const std::string& path) const;
+    // With locals set it also fills it with each function's registers that codegen may keep in host locals (bit 0 ebx,
+    // 1 esi, 2 edi, 3 ebp); an empty path writes no report
+    void CsrSurvey(const std::string& path, std::unordered_map<uint32_t, uint8_t>* locals = nullptr) const;
+    std::unordered_map<uint32_t, uint8_t> csr_locals;  // filled when [xbe] csr_locals is on (main.cpp)
 
 private:
     bool DecodeFlow(uint32_t va, Insn& out, JumpTable* jt);
