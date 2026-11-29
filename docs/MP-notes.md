@@ -1966,3 +1966,10 @@ Tenements A-1 20.3 ms on 2026-11-26, before a day of natives). The floor's keepe
 it is still to be seen on the console with a request (docked, or a listed level).
 
 The card back after the series: 0.1.24 (7986e578), the shipped toml (aa65e618), the developer file `.off`, no title.
+
+**The Docks' raise dropped from the shipped settings** (the user: "Yes, drop it", after series a2):
+`package/MPayne-nx.toml` and `MPayne-nx_play.toml` now have `cpu_clock_levels = ''` (was `'p2_l2b-1, p2_l2b-2'`), so
+handheld asks no clock anywhere; `cpu_clock_level_mhz` stays 1785, so a level name added to the list is enough to raise
+one again. The shipped toml's values are now a2's `stock30.toml` without its two A/B lines (the toml 5b0b86d9; the card
+keeps aa65e618 until 0.1.25 goes on it). Docked is unchanged: 60 with `cpu_clock_docked = 1785`, now a floor. The NRO is
+unchanged (the code's default list was already empty).

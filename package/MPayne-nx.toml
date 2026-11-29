@@ -1,8 +1,10 @@
 # MPayne-nx shipped settings, the user's profile (2026-11-26): 30 fps locked in handheld, 60 docked.
-# Handheld: a steady 30 (fps_cap_handheld 30: vsync shows each frame for two refreshes) at the system's CPU (1020 MHz),
-# except in Part II's Docks B-1 and B-2, which take 33-35 ms a frame there and are raised to 1785 MHz (cpu_clock_levels;
-# 1785 is the highest rate Nintendo's firmware uses). Docked: 60 (fps_cap_docked 60) with the CPU at 1785 MHz
-# (cpu_clock_docked); a scene that still cannot hold 60 drops to a steady 30 at once (fps_adaptive with
+# Handheld: a steady 30 (fps_cap_handheld 30: vsync shows each frame for two refreshes) at the system's CPU (1020 MHz)
+# everywhere (2026-11-28, the user: "Yes, drop it": Part II's Docks B-1 and B-2, the heaviest levels, no longer need
+# the 1785 MHz raise they had: 0 missed frames there at 1020 with 0.1.25). cpu_clock_levels lists levels that get
+# cpu_clock_level_mhz while loaded ('p2_l2b-1, p2_l2b-2' was the list; 1785 is the highest rate Nintendo's firmware
+# uses). Docked: 60 (fps_cap_docked 60) with the CPU at 1785 MHz or more (cpu_clock_docked: a floor, a clock manager's
+# higher rate is left as it is); a scene that still cannot hold 60 drops to a steady 30 at once (fps_adaptive with
 # fps_adaptive_ms 16) instead of showing uneven frames. cpu_clock_docked 0 and an empty cpu_clock_levels leave every
 # clock to the system (configs/MPayne-nx_stock.toml: those clocks and the earlier 60 with the adaptive cap in both modes).
 # Picture and sound as chosen (2026-11-25): the 4:3 picture stretched over the whole screen (stretch_wide 1; 0 is the
@@ -16,7 +18,7 @@ cpu_clock = 0
 cpu_clock_docked = 1785
 cpu_clock_handheld = 0
 cpu_clock_level_mhz = 1785
-cpu_clock_levels = 'p2_l2b-1, p2_l2b-2'
+cpu_clock_levels = ''
 display_mode = 'borderless'
 fps_adaptive = 1
 fps_adaptive_ms = 16
