@@ -108,6 +108,15 @@ void Hmac(const uint8_t* key, size_t key_len, const uint8_t* a, size_t a_len, co
     ShaFinal(&s, digest);
 }
 
+uint32_t Crc32(const uint8_t* p, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
 void Rc4Key(void* ks, const uint8_t* key, size_t len) {
     auto* s = static_cast<uint8_t*>(ks);
     for (int i = 0; i < 256; i++) s[i] = uint8_t(i);

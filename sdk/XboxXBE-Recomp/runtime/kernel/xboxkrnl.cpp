@@ -1397,11 +1397,30 @@ KERNEL_FASTCALL(87, IofCompleteRequest) { return 0; }
 
 // crypto
 
+// MPayne-nx (2026-11-28) diagnostic: the console's saves will not load ("Unable to load saved game", on the console and
+// on the PC), and the PC's saves end with HMAC-SHA1 under a 16-byte zero key: the game's XAPI signs with the kernel's
+// XboxSignatureKey (325), which this kernel never sets. Its bytes, and XboxHDKey's (323), when a SHA-1 starts
+static void LogKeys(const char* when) {
+    auto hex = [](uint32_t va) {
+        static char s[2][33];
+        static int k = 0;
+        char* o = s[k++ & 1];
+        for (int i = 0; i < 16; i++) std::snprintf(o + i * 2, 3, "%02X", G<uint8_t>(va + i));
+        return o;
+    };
+    LOG_FIRST(24, "kernel: %s: XboxSignatureKey at %08X %s, XboxHDKey at %08X %s", when, DataAddress(325),
+              hex(DataAddress(325)), DataAddress(323), hex(DataAddress(323)));
+}
 KERNEL_EXPORT(335, XcSHAInit, 1) {
+    LogKeys("XcSHAInit");
     crypto::ShaInit(HostPtr(a[0]));
     return 0;
 }
 KERNEL_EXPORT(336, XcSHAUpdate, 3) {
+    // diagnostic (the save signature): each block of 256 bytes or more hashed, with its CRC-32 and guest address
+    if (a[2] >= 256)
+        LOG_FIRST(400, "kernel: XcSHAUpdate %08X+%X crc %08X", a[1], a[2],
+                  crypto::Crc32(static_cast<const uint8_t*>(HostPtr(a[1])), a[2]));
     crypto::ShaUpdate(HostPtr(a[0]), static_cast<const uint8_t*>(HostPtr(a[1])), a[2]);
     return 0;
 }

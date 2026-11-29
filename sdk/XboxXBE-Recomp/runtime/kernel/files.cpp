@@ -16,6 +16,7 @@
 #endif
 
 #include "app/app.h"
+#include "kernel/crypto.h"
 #include "kernel/disc.h"
 #include "kernel/kernel.h"
 #include "kernel/exports.h"
@@ -666,6 +667,11 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
     while (n < len) {
         uint32_t at = pages ? R32(pages + n / 0x1000 * 8) + n % 0x1000 : buf + n;
         uint32_t chunk = pages ? std::min(len - n, 0x1000 - n % 0x1000) : len - n;
+        // MPayne-nx (2026-11-28) diagnostic (the console's saves fail their signature): each block written to a save's
+        // SaveData, its file offset, guest address and CRC-32, against the CRCs XcSHAUpdate logs for what was signed
+        if (write && f->xbox.find("SaveData") != std::string::npos)
+            LOG_FIRST(400, "files: write %s at %llu from %08X+%X crc %08X", f->xbox.c_str(), (unsigned long long)(pos + n),
+                      at, chunk, crypto::Crc32(static_cast<const uint8_t*>(HostPtr(at)), chunk));
 #ifdef __SWITCH__
         // guest memory is code memory here, which the file system's IPC refuses as a buffer: through the heap
         static thread_local std::vector<uint8_t> bounce;
@@ -780,10 +786,19 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
 #endif
                 if (cls == 20 || R64(in) < size) {
 #ifdef __SWITCH__
-                    if (::truncate(f->host.c_str(), off_t(R64(in)))) ec = std::error_code(errno, std::generic_category());
+                    // MPayne-nx (2026-11-28): through the open handle. The card's file system locks a file open for
+                    // writing against any other open, so truncate() by its path failed whenever the title cut a file
+                    // it holds, and the error was dropped. The game writes its save over the old one and then sets the
+                    // end of file: a shorter save kept the longer one's tail, the game read the tail's last 20 bytes
+                    // as the save's signature, and every such save failed ("Unable to load saved game", on the console
+                    // and on the PC; every console autosave in the slot had stayed at its first, longest size)
+                    if (::ftruncate(fileno(f->fp), off_t(R64(in)))) ec = std::error_code(errno, std::generic_category());
 #else
                     fs::resize_file(f->host, R64(in), ec);
 #endif
+                    if (ec)
+                        LOG_FIRST(8, "NtSetInformationFile: %s cut to %llu failed: %s", f->xbox.c_str(),
+                                  (unsigned long long)R64(in), ec.message().c_str());
                 }
             }
             break;
