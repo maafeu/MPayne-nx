@@ -192,9 +192,10 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     out += "\tX86_LOAD_FLAGS();\n\tuint32_t ca = 0, cb = 0;\n\t(void)ca; (void)cb;\n";
     // [xbe] csr_locals: the registers this function keeps in host locals (CsrApply above), and the entry values the
     // PC test build's check puts back after each call
+    // (series a13) an exception frame no longer excludes (Analysis::CsrSurvey says why): the locals are declared in
+    // the try block, and the catch of X86Resume only hands the context to the continuation
     uint8_t csr = 0;
-    if (!seh)
-        if (auto it = an_.csr_locals.find(entry); it != an_.csr_locals.end()) csr = it->second;
+    if (auto it = an_.csr_locals.find(entry); it != an_.csr_locals.end()) csr = it->second;
     if (csr) {
         csr_count_++;
         static const char* const kReg[4] = {"ebx", "esi", "edi", "ebp"};

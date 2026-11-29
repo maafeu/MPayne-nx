@@ -770,7 +770,23 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
                                   ops[1].mem.base == r && ops[1].mem.index == ZYDIS_REGISTER_NONE && !ops[1].mem.disp.value;
             if (lea_self || (same_reg && (in.mnemonic == ZYDIS_MNEMONIC_MOV || in.mnemonic == ZYDIS_MNEMONIC_XCHG))) {
                 const int k = CsrIndex(r);
-                if (k >= 0) e.write &= uint8_t(~(1 << k));
+                if (k >= 0) {
+                    e.write &= uint8_t(~(1 << k));
+                    e.read &= uint8_t(~(1 << k));  // (series a13) nor read: the value goes nowhere
+                }
+            }
+            // (series a13) writes whose result does not depend on the register: xor r, r and sub r, r (zero), sbb r, r
+            // (0 or -1 by the carry), or r, -1 and and r, 0. Zydis names the register as read too, which made a
+            // continuation's "xor ebx, ebx" look like a read of the caller's ebx
+            const bool imm = ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE;
+            const bool idiom =
+                (same_reg && (in.mnemonic == ZYDIS_MNEMONIC_XOR || in.mnemonic == ZYDIS_MNEMONIC_SUB ||
+                              in.mnemonic == ZYDIS_MNEMONIC_SBB)) ||
+                (imm && in.mnemonic == ZYDIS_MNEMONIC_OR && ops[1].imm.value.s == -1) ||
+                (imm && in.mnemonic == ZYDIS_MNEMONIC_AND && ops[1].imm.value.s == 0);
+            if (idiom && ops[0].size == 32) {
+                const int k = CsrIndex(r);
+                if (k >= 0) e.read &= uint8_t(~(1 << k));
             }
         }
         if (e.push || e.pop || e.read || e.write) fx.emplace(va, e);
@@ -785,10 +801,16 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
         if (info.flow == Flow::Call)
             if (auto it = index.find(info.target); it != index.end()) called[it->second]++;
 
+    std::vector<uint8_t> own_reads(funcs.size(), 0);  // reads by the function's own instructions (not its callees')
     std::vector<uint8_t> preserves(funcs.size(), 0xF), reads(funcs.size(), 0), saves(funcs.size(), 0),
         tail_saved(funcs.size(), 0), root(funcs.size(), 0);
     std::vector<std::array<uint32_t, 4>> calls_saved(funcs.size());
     std::vector<std::string> why(funcs.size());
+    struct EntryEdge {
+        size_t from, to;
+        uint8_t kind;  // 0 a fall into the entry, 1 a jump with all four at entry values, 2 a jump mid-frame
+    };
+    std::vector<EntryEdge> entry_edges;  // filled by the final pass
     const CsrEffect none;
     auto analyze = [&](size_t fi, bool final_pass) -> uint8_t {
         const uint32_t entry = funcs[fi];
@@ -798,7 +820,7 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
         const uint32_t all_e = uint32_t(kCsrE) | uint32_t(kCsrE) << 5 | uint32_t(kCsrE) << 10 | uint32_t(kCsrE) << 15;
         st[entry] = all_e;
         work.push_back(entry);
-        uint8_t pres = 0xF, rd = 0, sv = 0, tail = 0;
+        uint8_t pres = 0xF, rd = 0, rd_own = 0, sv = 0, tail = 0;
         std::string reason;
         // what first took each register from E to X: 1 its own write, 2 its own pop of an unsaved register, 3 a call
         std::array<int, 4> cause{};
@@ -825,7 +847,7 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
             for (int k = 0; k < 4; k++) {
                 const uint8_t bit = uint8_t(1 << k), s = CsrGet(s0, k);
                 uint8_t ns = 0;
-                if ((e.read & bit) && (s & kCsrE)) rd |= bit;
+                if ((e.read & bit) && (s & kCsrE)) { rd |= bit; rd_own |= bit; }
                 if ((callee_reads & bit) && (s & kCsrE)) rd |= bit;
                 for (uint8_t x : {kCsrE, kCsrS0, kCsrS1, kCsrS2, kCsrX}) {
                     if (!(s & x)) continue;
@@ -876,7 +898,18 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
                 // noted, and followed with this function's own state, since that code finishes this function's frame.
                 // Falling into one (after a call that does not return, say) is the next function: not followed
                 if (t != entry && functions.count(t)) {
-                    if (t == fall && info.flow != Flow::Jcc) continue;
+                    // the edge into another entry, for telling pieces of functions from tail calls (below): a
+                    // fall into it (kind 0), a jump with all four at their entry values (1: after this function's
+                    // epilogue, a tail call), or a jump with a register saved or changed (2: mid-frame)
+                    const bool falls_in = t == fall;
+                    if (final_pass) {
+                        bool all_e = true;
+                        for (int k = 0; k < 4; k++)
+                            if (CsrGet(s1, k) != kCsrE) all_e = false;
+                        if (auto it = index.find(t); it != index.end())
+                            entry_edges.push_back({fi, it->second, uint8_t(falls_in ? 0 : all_e ? 1 : 2)});
+                    }
+                    if (falls_in && info.flow != Flow::Jcc) continue;
                     for (int k = 0; k < 4; k++)
                         if (CsrGet(s1, k) & kCsrS) tail |= uint8_t(1 << k);
                 }
@@ -892,6 +925,7 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
         }
         if (final_pass) {
             reads[fi] = rd;
+            own_reads[fi] = rd_own;
             saves[fi] = sv;
             tail_saved[fi] = tail;
             for (int k = 0; k < 4; k++)
@@ -963,25 +997,32 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
     // edi in its epilogue, which the model above took for a save and its restore. So the save must be a real
     // prologue's: the push comes in straight-line code from the entry before any call, branch or other use of the
     // register; and the function must be no such piece: no other function jumps, branches or falls into its entry
+    // (2026-11-29, after 0.1.29) a piece is an entry something falls into, or jumps into mid-frame (a register saved or
+    // changed), or jumps into from a piece; an entry jumped to only after the jumper's epilogue, with all four at its
+    // entry values, is a tail call's target, a function of its own (0.1.29 counted every jump target as a piece)
     std::vector<uint8_t> fragment(funcs.size(), 0), prologue_saves(funcs.size(), 0);
+    for (const EntryEdge& e : entry_edges)
+        if (e.kind != 1) fragment[e.to] = 1;
+    // a catch continuation runs mid-frame although the model starts it at entry values: its "tail calls" count as
+    // jumps from a piece
+    for (size_t i = 0; i < funcs.size(); i++)
+        if (continuations.count(funcs[i])) fragment[i] = 1;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const EntryEdge& e : entry_edges)
+            if (e.kind == 1 && fragment[e.from] && !fragment[e.to]) {
+                fragment[e.to] = 1;
+                changed = true;
+            }
+    }
     for (size_t i = 0; i < funcs.size(); i++) {
-        for (uint32_t va : bodies[i]) {
-            const Insn& info = insns_.at(va);
-            std::vector<uint32_t> to;
-            if (info.flow == Flow::Jmp || info.flow == Flow::Jcc) to.push_back(info.target);
-            if (info.flow == Flow::JmpIndirect)
-                if (auto jt = jump_tables.find(va); jt != jump_tables.end()) to = jt->second.targets;
-            if (info.flow == Flow::Normal || info.flow == Flow::Call || info.flow == Flow::CallIndirect ||
-                info.flow == Flow::Jcc)
-                to.push_back(va + info.len);
-            for (uint32_t t : to)
-                if (t != funcs[i])
-                    if (auto it = index.find(t); it != index.end()) fragment[it->second] = 1;
-        }
+        // the prologue: straight-line code from the entry, through the not-taken side of conditional branches (an
+        // early exit before the saves, "shrink-wrapping"), up to the first call, jump or return
         uint8_t touched = 0;
-        for (uint32_t va = funcs[i]; ; ) {
+        int steps = 0;
+        for (uint32_t va = funcs[i]; steps < 64; steps++) {
             auto ii = insns_.find(va);
-            if (ii == insns_.end() || ii->second.flow != Flow::Normal) break;
+            if (ii == insns_.end() || (ii->second.flow != Flow::Normal && ii->second.flow != Flow::Jcc)) break;
             auto fit = fx.find(va);
             if (fit != fx.end()) {
                 const CsrEffect& e = fit->second;
@@ -992,17 +1033,37 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
         }
     }
     if (locals) {
+        // (2026-11-29, series a13) an exception frame no longer excludes: the CRT reaches the function's frame through
+        // its registration record (funclets and the continuation get ebp from it, the continuation esp too), the
+        // continuation runs on the context as its own entry and ends the function (its epilogue pops the saved
+        // registers from the guest stack), and the host frame runs nothing after x86_resume. MSVC treats ebx, esi
+        // and edi as undefined at a continuation; what the continuations read at entry is reported here
+        std::array<size_t, 4> cont_reads{};
+        size_t conts = 0;
+        for (size_t i = 0; i < funcs.size(); i++)
+            if (continuations.count(funcs[i])) {
+                conts++;
+                for (int k = 0; k < 4; k++) cont_reads[k] += (own_reads[i] >> k) & 1;
+                if ((own_reads[i] & 7) && std::getenv("XBE_CSR_CONT_LIST"))
+                    std::fprintf(stderr, "csr continuation %08X reads %X itself (%X with its callees)\n", funcs[i],
+                                 own_reads[i], reads[i]);
+            }
+        std::fprintf(stderr, "csr locals: %zu catch continuations read at entry by their own code: ebx %zu, esi %zu, edi %zu, ebp %zu\n",
+                     conts, cont_reads[0], cont_reads[1], cont_reads[2], cont_reads[3]);
         std::array<size_t, 4> per{};
+        size_t eh_kept = 0;
         for (size_t i = 0; i < funcs.size(); i++) {
-            if (has_eh[i] || has_hook[i] || fragment[i] || continuations.count(funcs[i])) continue;
+            if (has_hook[i] || fragment[i] || continuations.count(funcs[i])) continue;
+            if (has_eh[i] && std::getenv("XBE_CSR_NO_EH")) continue;
             const uint8_t m = uint8_t(preserves[i] & saves[i] & prologue_saves[i] & ~reads[i] & ~callee_breaks[i] &
                                       ~callee_reads[i] & 0xF);
             if (!m) continue;
             (*locals)[funcs[i]] = m;
+            eh_kept += has_eh[i];
             for (int k = 0; k < 4; k++) per[k] += (m >> k) & 1;
         }
-        std::fprintf(stderr, "csr locals: %zu functions keep registers in host locals (ebx %zu, esi %zu, edi %zu, ebp %zu)\n",
-                     locals->size(), per[0], per[1], per[2], per[3]);
+        std::fprintf(stderr, "csr locals: %zu functions keep registers in host locals (ebx %zu, esi %zu, edi %zu, ebp %zu), %zu of them with an exception frame\n",
+                     locals->size(), per[0], per[1], per[2], per[3], eh_kept);
     }
 
     if (path.empty()) return;

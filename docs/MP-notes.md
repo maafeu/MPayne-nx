@@ -2381,3 +2381,58 @@ before jumps into other entries), and a PC test build could check the one assump
   in 0.1.27; esi 0.52 against 1.41): what is left lies in functions the rules exclude (exception frames, entries that
   a tail call jumps to, saves after an early-exit branch, callees that break or read a register). Widening the rules
   safely is the next candidate: up to about 1 % of the thread.
+
+## Wider csr_locals rules (series a12; 2026-11-29 from 14:00, my decision under the user's "make sensible decisions,
+write them down, and keep going")
+
+- **What changed in the recompiler** (`analysis.cpp`, CsrSurvey): 0.1.29 counted every entry that another function
+  jumps to as a piece of a larger function (0xA9DA7's lesson) and excluded it. The final pass now records each edge
+  into another entry by kind: a fall into it, a jump with all four registers at their entry values (after the
+  jumper's epilogue: a tail call), or a jump mid-frame (a register saved or changed). A piece is now an entry that
+  something falls into or jumps into mid-frame, or that a piece (or a catch continuation, which the model starts at
+  entry values although it runs mid-frame) tail-jumps to; a tail call's target is a function of its own. And the
+  prologue walk (where a save must be) follows the not-taken side of conditional branches before the first call: an
+  early exit before the saves.
+- **Result:** 9,729 functions keep registers in host locals (9,168 in 0.1.29; ebx 2,352, esi 9,012, edi 3,846, ebp
+  2,122). 37 of P2's 60 hottest functions keep at least one. **The PC poison check** (every call of a converted
+  function checks the four, `lcs_levels.ps1`, five levels, Docks B-1 and one level of each part): 0 reports, 0
+  errors, 0 crashes; the developer file back to `.off`.
+- **What is still excluded among P2's 60 hottest** (23 functions): 14 have a C++ exception frame (8.6 % of the
+  thread's samples together; 0x1B3C70 2.54 %), two have one of the port's hooks (0x23BFC6, the prefetch hook), the
+  rest save after a call (0x2829D0) or after a one-time init block that calls (0x2223B0). How a catch resumes here:
+  the CRT's jump to the continuation throws `X86Resume`, the host stack unwinds to the function's frame, and
+  `x86_resume` runs the continuation as its own entry on the context, which ends the function (its epilogue pops the
+  saved registers from the guest stack into the context); the function's host frame runs nothing after that. So an
+  exception frame need not exclude ebx/esi/edi if no continuation reads them at entry (MSVC treats them as undefined
+  there). The next candidate after a12.
+- **Series a12 on the console** (ABBA, none.toml, Docks B-1, stock, developer file on for the runs; NRO AW_csr2
+  e9450d70 against 0.1.29 d3e3c157): Y1 0.1.29 19.848, Y2 AW 19.726, Y3 AW 19.519, Y4 0.1.29 19.880 ms; 0 errors in
+  every log. Both AW runs under both controls: **19.62 against 19.86 ms, about 0.24 ms less (1.2 %)**. AW's two
+  runs are 0.2 ms apart (the controls 0.03), wider than a11's pairs; the order is the same both ways. The card
+  restored after the series (`r_card.sh`: 0.1.29's NRO and settings read back by hash, developer file `.off`).
+- **Series a13: exception frames allowed** (recompiler, my decision): the exception-frame exclusion dropped in the
+  survey and in codegen (`XBE_CSR_NO_EH=1` puts it back for a test), with what continuations read at entry
+  reported. That report first said 16 of the 717 continuations read ebx, 2 esi, 8 edi: each was an idiom Zydis names
+  as a read (`xor ebx, ebx`, `or edi, -1`, `mov edi, edi`); the effect model now treats xor/sub/sbb of a register
+  with itself, `or r, -1` and `and r, 0` (32-bit) as writes only, and `mov r, r` / `lea r, [r]` / `xchg r, r` as
+  nothing. After that: **0 continuations read ebx, esi or edi with their own code**, all 717 read ebp (the CRT sets it
+  from the registration record before the jump). Reads a callee brings in still count (anything that can throw
+  "reads" all four: raising an exception stores them in the exception record), which keeps those callers out as
+  before. **14,913 functions** keep registers in host locals (ebx 4,490, esi 13,562, edi 6,431, ebp 3,307), 5,179
+  of them with an exception frame. `x86_resume` now logs the first five catches (`eh: resume at catch
+  continuation`), to see whether a run takes that path at all.
+- **The PC's display again** (15:00): the first poison run of a13 spent 235 ms a frame in "gpu wait" (4 fps) and
+  reached no level. Decision: the PC test runs now set `vsync = false` in the PC build's settings file for the run
+  (`lcs_novsync.ps1`, the file restored after; the game paces itself with `fps_cap = 60`), so they no longer depend
+  on the display. With that: five levels, poison check 0 reports, 0 errors, 0 crashes; no catch resumed in any run.
+- **Series a13 on the console** (AX_eh 0193df01 against AW e9450d70, ABBA): Y5 AW 19.754, Y6 AX 19.626, Y7 AX 19.631,
+  Y8 AW 19.620 ms, 0 errors. AX is not slower, but the closing control matched it: the exception-frame part alone is
+  not resolved by this series (AW's four runs spread 19.52-19.75, AX's two 0.005 apart).
+- **Series a14, the release ABBA** (AX against 0.1.29, same session): Y9 0.1.29 19.893, Y10 AX 19.647, Y11 AX 19.633,
+  Y12 0.1.29 19.890 ms, 0 errors: **19.640 against 19.892 ms, 0.25 ms less (1.3 %)**, both AX runs under both
+  controls. Checks of AX: Subway Station B-3 (X3) and Hotel II-1 (X4) at 60 fps, 0 errors, the same load-time stall
+  warnings as 0.1.29's X1 and X2 (one 132 ms frame in Hotel II-1: `files: slow read, 9216 bytes in 125.6 ms` of a
+  music file on the game thread, the card); a Docks B-1 autosave written by AX (W4, signed with the zero key) loaded
+  with Resume Game without developer mode (V6), 0 errors, the right edge clean. The card restored after the series.
+- **Shipped as 0.1.30** (my decision: the release ABBA is clean, the checks pass): the wider rules, exception frames,
+  and the idiom fix. TESTING.md says what changed.

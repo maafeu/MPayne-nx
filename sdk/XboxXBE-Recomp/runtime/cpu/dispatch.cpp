@@ -182,6 +182,10 @@ void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
 }
 
 void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
+    // (2026-11-29) the first few catches noted: whether a run took the path series a13 opened to csr_locals
+    static std::atomic<int> resumes{0};
+    if (resumes.fetch_add(1, std::memory_order_relaxed) < 5)
+        LOGI("eh: resume at catch continuation %08X, esp %08X", r.target, r.esp);
     ctx.esp = r.esp;
     dispatch::Find(r.target)(ctx, base);
 }
