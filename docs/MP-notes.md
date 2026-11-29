@@ -2202,4 +2202,9 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   B-1 hardly uses.
 - **Package 0.1.28** = AS (d31e374b, toml 5b0b86d9; NRO from 0cee5d8, snapshot cdc705a). 0.1.27 moved to
   out/old/package-0.1.27. On the card at 05:16 with the developer file `.off` (`r_card.sh`: both read back by hash).
-- Still to do for 0.1.28: a resume check (a save written and loaded on the console with the new NRO), as for 0.1.26.
+- **Resume check of 0.1.28** (05:18-05:30): W1 (`save_run.sh`, developer file on, the package's NRO and settings):
+  Docks B-1's autosave, `SaveData.Mps` 287,141 bytes, signed with the zero key (`sig_check.py`). V4 (`v_128.sh`,
+  the developer file `.off`): the main menu without `[developer]`, Resume Game, 45 s later in play in Docks B-1; 0
+  error lines. The right edge measured on the menu frames: V4 (developer mode off) 46-51 over the last 8 columns, no
+  bar; R1 (on) 77 / 214 / 212 / 183 / 157 at the last five: the line is the developer mode's, and gone without it.
+  The card holds 0.1.28 (d31e374b, 5b0b86d9) with the developer file `.off`.
