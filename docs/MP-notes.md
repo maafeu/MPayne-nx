@@ -2338,3 +2338,19 @@ before jumps into other entries), and a PC test build could check the one assump
   land on other rows than in the evening) and played it walking and firing for 50 s each with the poison on.
 - The card back to 0.1.28 (d31e374b, 5b0b86d9, developer file `.off`). `[xbe] csr_locals` stays off in game.toml
   until it ships: not yet checked on the console in other levels, with a save and its resume, or in Ryujinx.
+
+### Shipped as 0.1.29 (the user: "Yes, check and ship")
+
+- `[xbe] csr_locals = true` in game.toml (commit cecb96b). The NRO built from it, **AV**, is byte for byte AU
+  (d3e3c157), so series a11's ABBA is its measurement: **19.896 against 20.399 ms, 0.50 ms less (2.5 %)**.
+- **Other levels on the console** (AV, none.toml, developer file on): X1 Subway Station B-3 (`p1_l1b-3`, mp_194) and
+  X2 Hotel II-1 (`p2_l1-1`, mp_195): the level loaded, 0 error lines, the frames 60 s in show the usual scenes and HUD,
+  and both held **60 fps at the console's own clock in handheld** (16.67 ms, the longest frame 17-22 ms) where Max
+  stood.
+- **Resume check** (W3, V5): Docks B-1's autosave written by AV, 287,141 bytes, signed with the zero key; with the
+  developer file `.off` and the shipped settings, Resume Game loads it and play goes on in Docks B-1; 0 error lines.
+- **Not run:** Ryujinx (free commit memory 7.4 GB through the afternoon, under the 8 GB rule). The PC's poison check
+  (above) and the console runs stand for it.
+- **Package 0.1.29** = AV (d3e3c157, toml 5b0b86d9; NRO from cecb96b). 0.1.28 moved to out/old/package-0.1.28. On the
+  card with the developer file `.off` (`r_card.sh`, both read back by hash). TESTING.md says what changed and that
+  the game's copy of the four registers no longer always matches the original while such a function runs.
