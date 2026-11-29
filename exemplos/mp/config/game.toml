@@ -42,8 +42,8 @@ call = "MpSoundHeader"
 at = 0x23BF30
 call = "MpPrefetchNextObject"
 
-# (2026-11-29) the XBE's entry: game_profiler false turns the game's scope profiler off before any scope opens
-# (src/game/mp.cpp, MpProfilerSwitch; the game as shipped when true, the default)
+# (2026-11-29) the XBE's entry: the game's scope profiler turned off before any scope opens unless game_profiler is
+# true (src/game/mp.cpp, MpProfilerSwitch; off by default from 0.1.28: 0.44 ms a frame in Docks B-1)
 [[hook]]
 at = 0xBC0A5
 call = "MpProfilerSwitch"

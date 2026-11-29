@@ -160,8 +160,9 @@ void MpPrefetchNextObject(X86Context& ctx, uint8_t* base) {
 // scope at 0xE7760 and closes it at 0xE6C70 (298 call sites; 2.5-3 % of the title's thread in 0.1.27's profile, with
 // its timer reads), each testing the byte at 0x46FF0C, which the XBE's data sets to 1 and no code writes. Its state
 // (the current scope 0x4FD274, the node count 0x4FD27C, its nodes) is read only inside 0xE5xxx-0xE7xxx; its timer
-// queries write only the timer object's scratch counter (+0x587). game_profiler false clears the byte here, once,
-// before any scope opens (both ends test it, so it cannot change while a scope is open); true leaves the game as it is
+// queries write only the timer object's scratch counter (+0x587). game_profiler false (the default from 0.1.28) clears
+// the byte here, once, before any scope opens (both ends test it, so it cannot change while a scope is open); true
+// leaves the game as the XBE has it
 void MpProfilerSwitch(X86Context&, uint8_t* base) {
     static bool done = false;
     if (done) return;

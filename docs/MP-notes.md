@@ -2175,3 +2175,22 @@ failed on the PC too, while the PC loaded the saves the PC wrote.
   194 / 151 as before), so the bar is not the profiler's display. Whether the shipped default changes is for the
   console's numbers and a picture check: it would be the first change that is not a native's exact copy (the game's
   memory differs in the profiler's own records only).
+
+## Series a9 (2026-11-29, 03:48-04:33): AR on the console
+
+- **AR** (7943ecce, 28,338,082 bytes, commit 95e5461): AQ with the profiler switch (default on then).
+- **S2** (AR, `test_shadow = true`, Docks B-1): **2,256,938 casts compared, 0 differ**, every other native 0, 0 error
+  lines; the original ran **299** times in the run (one each cast type: 299 kept), against 356,026 in S1: NULL in
+  place and two slots a key took the rest.
+- **The profiler, ABBA on AR** (none.toml, and noprof.toml = none.toml + `game_profiler = false`; Docks B-1, stock):
+  Q1 on **20.798**, Q2 off **20.380**, Q3 off **20.335**, Q4 on **20.797** ms (6 halves each, spread 0.01-0.03 ms, 0
+  error lines; Q2/Q3 log the switch at 1.8 s). **Off: 0.44 ms less (2.1 %).** The pictures: Q2's frame 60 s into the
+  level against Q1's (no input either run) differs as much as two runs with it on do (2.1 % of pixels over 15 against
+  5.2 % for G1/Q1, all in the lower middle where Max's idle animation and the particles move), and shows the same scene
+  and HUD.
+- **Decision (mine, under "make sensible decisions, write them down"): the profiler is off by default from 0.1.28.**
+  It changes no picture (so not a picture decision under the user's rules); its records are bookkeeping that only the
+  profiler reads; it is 2 % of the frame. It is the first change that is not an exact copy of what the game computes,
+  so it is said in TESTING.md, and `game_profiler = true` in the settings file runs the profiler as the XBE does.
+  Code default changed (options.h); the shipped settings file is unchanged.
+- The card went back to 0.1.27 (acc68505, 5b0b86d9, developer file .off) at 04:34, after Q4.
