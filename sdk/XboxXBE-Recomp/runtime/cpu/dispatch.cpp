@@ -86,7 +86,10 @@ uint32_t KernelThunkAddress(uint32_t ordinal) { return kKernelThunkBase + ordina
 // MPayne-nx (2026-11-28) diagnostic, XBE_ICALL_STATS set (the PC build): indirect calls counted by call site (the
 // return address the call pushed, [esp]; a jump through a pointer counts under its caller's return address instead)
 // and target; every 30 s the 400 most frequent pairs go to the log. They give the recompiler's [icall] table: a direct
-// call to a site's usual target, tested in place, before the general dispatch
+// call to a site's usual target, tested in place, before the general dispatch. The PC build only: on the Switch the
+// test alone (a function-local static's guard, an acquire load, on every call) gave x86_icall a stack frame and took
+// away its tail call, about 0.6 ms a frame in Docks B-1 (series a6: D1 against D2)
+#if !defined(__SWITCH__)
 namespace {
 bool IcallStatsOn() {
     static const bool on = std::getenv("XBE_ICALL_STATS") != nullptr;
@@ -112,9 +115,12 @@ void IcallCount(X86Context& ctx, uint32_t target) {
              (unsigned long long)v[i].second);
 }
 }  // namespace
+#endif
 
 void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
+#if !defined(__SWITCH__)
     if (IcallStatsOn()) IcallCount(ctx, target);
+#endif
     ctx.last_icall = target;
     // MP2-nx: a small per-thread cache of recent targets in front of the address-indexed tables (the function table
     // spans the whole code range, about 25 MB, so a lookup was a cache miss or two: x86_icall was 1.7% of the title's
