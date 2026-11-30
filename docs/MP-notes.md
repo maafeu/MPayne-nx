@@ -2494,3 +2494,19 @@ write them down, and keep going")
   load-time stalls; Resume Game without developer mode (V8) loaded the latest autosave, 0 errors. The card restored.
 - **Shipped as 0.1.32** (my decision): `vol_locals = true` in game.toml (regenerated from it: byte-identical to the
   measured build's code).
+
+## After 0.1.32: the profile, vol_all tried and dropped (series a17; 2026-11-29 from 20:20)
+
+- **The profile of 0.1.32** (P4, `prof_229.bin`, Docks B-1): flat as P3 (the skinning loop 3.69 %, 0x23BFC6 2.97 %,
+  0x1B3C70 2.36 %, `PsetPartA` 1.88 %, 0x10CCE0 1.84 %, ...). The context's register traffic in the 150 hottest
+  functions is still 9.4 % of the thread, now mostly at calls and exits: esp 3.65 % (stores 2.86), ecx 1.70, eax
+  1.55, edx 1.06; ebx/esi/edi/ebp 1.4 % together. The call sites themselves are compact (the write-backs of the
+  registers that changed, merged into `stp`/`stur`): what is left is the stack pointer and arguments passing through
+  memory at every call, which only a different function signature (registers as host arguments) would remove.
+- **Series a17, `[xbe] vol_all`** (ebx/esi/edi/ebp synced like the volatile four where csr_locals does not keep
+  them; PC five levels clean; BA_volall fcd42501): Y22 0.1.32 19.090, Y23 BA 19.364, Y24 BA 19.279, Y25 0.1.32
+  19.174 ms: **0.19 ms slower**. Those functions keep the four live across many calls, so a sync at every call costs
+  more than the stores it saves. Dropped (the option stays, off; `XBE_VOL_ALL=1` for trials). Note the controls:
+  0.1.32 ran 19.24 / 19.28 in a16 and 19.09 / 19.17 here, an hour apart: why every comparison has its own controls.
+- **PGO again?** Not now: GCC 16.1's link-time step crashed on the profiled objects (above), and a new attempt needs
+  a new instrumented training run for the current code plus bisecting the crash, hours with an uncertain end.

@@ -56,9 +56,13 @@ static void WrapCalls(std::string& body, const char* prefix, const std::string& 
     }
 }
 
-static std::string CsrApply(std::string body, uint8_t mask, bool vol) {
+static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_all) {
     static const char* const kReg[4] = {"ebx", "esi", "edi", "ebp"};
-    static const char* const kVol[4] = {"eax", "ecx", "edx", "esp"};
+    // (series a17) [xbe] vol_all: ebx/esi/edi/ebp too where csr_locals does not keep them, synced the same way
+    std::vector<const char*> kVol = {"eax", "ecx", "edx", "esp"};
+    if (vol_all)
+        for (int k = 0; k < 4; k++)
+            if (!((mask >> k) & 1)) kVol.push_back(kReg[k]);
     if (!mask && !vol) {
         ReplaceAll(body, "/*LCS<*/", "");
         for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p))
@@ -237,10 +241,16 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     }
     // [xbe] vol_locals (series a16): eax/ecx/edx/esp in locals in every function (CsrApply says where they sync)
     const bool vol = an_.cfg.vol_locals;
+    const bool vol_all = vol && an_.cfg.vol_all;
     if (vol)
         out += "\tuint32_t l_eax = ctx.eax, l_ecx = ctx.ecx, l_edx = ctx.edx, l_esp = ctx.esp;\n"
                "\t(void)l_eax; (void)l_ecx; (void)l_edx; (void)l_esp;\n";
-    body_ = CsrApply(std::move(body_), csr, vol);
+    if (vol_all) {
+        static const char* const kCs[4] = {"ebx", "esi", "edi", "ebp"};
+        for (int k = 0; k < 4; k++)
+            if (!((csr >> k) & 1)) out += F("\tuint32_t l_%s = ctx.%s; (void)l_%s;\n", kCs[k], kCs[k], kCs[k]);
+    }
+    body_ = CsrApply(std::move(body_), csr, vol, vol_all);
     if (xc_used_)
         out += "\tdouble x87r0 = 0, x87r1 = 0, x87r2 = 0, x87r3 = 0, x87r4 = 0, x87r5 = 0, x87r6 = 0, x87r7 = 0;\n"
                "\tuint32_t x87t = 0; bool x87f = true;\n"

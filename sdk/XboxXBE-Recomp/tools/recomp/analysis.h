@@ -50,6 +50,11 @@ struct Config {
     // MPayne-nx (2026-11-29, series a16): [xbe] vol_locals = true: every function keeps eax, ecx, edx and esp in host
     // locals, written back to the context before each call and exit and read back after each call (codegen_emit.cpp)
     bool vol_locals = false;
+    // (series a17) [xbe] vol_all = true (with vol_locals): ebx, esi, edi and ebp the same way where csr_locals does not
+    // keep them in locals. Measured slower (Docks B-1 ABBA: 0.1.32 19.090 / 19.174, with it 19.364 / 19.279 ms): those
+    // functions keep the four live across many calls, so the syncs at every call cost more than the stores they save.
+    // Off; kept for trials (XBE_VOL_ALL=1)
+    bool vol_all = false;
     bool pointer_seeds = true;
     std::multimap<uint32_t, Hook> hooks;
     std::map<uint32_t, uint32_t> function_ends;          // declared entries, exclusive decode limit or 0
