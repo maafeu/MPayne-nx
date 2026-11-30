@@ -2829,3 +2829,82 @@ write them down, and keep going")
 - **Console runs queued** (none ran in this session: the launch was not permitted): PF1, the in-run A/B of "pfcast" in
   Docks B-2 on BL_pfcast (60c04390; settings pfcast.toml 3311212c), then, if it gains, the release ABBA against
   0.1.37 (2d697eea).
+
+## Series a32 on the console (2026-11-30 from 11:10, the user's go-ahead)
+
+- **PF1, in-run A/B of "pfcast" in Docks B-2** (BL_pfcast 60c04390, `mp_290.log`, 0 errors): A (the prefetch)
+  19.28 / 19.28 / 19.29 / 19.28, B (none) 19.38 / 19.39 / 19.39 / 19.39 ms: **A 19.282, B 19.387 ms, 0.105 ms
+  less** in every pair. On to the release ABBA (Y46 0.1.37, Y47 and Y48 BL, Y49 0.1.37; none.toml 4e979130).
+
+## Register calls: eax/ecx/edx/esp passed in host registers (series a33; 2026-11-30 from 12:00)
+
+- **Why:** the survey above puts about 30 % of the game thread's recompiled samples on calls, pushes and rets, two
+  thirds of them on stores. Under vol_locals a direct call still stores the four to the context. The callee loads
+  them, stores them back at its ret, and the caller reloads them.
+- **`[xbe] reg_calls`** (recompiler and runtime/cpu/x86_ops.h, my decision; `XBE_REG_CALLS=0/1` overrides it). Every
+  function but the inlined and traced ones is emitted as a body taking the four as arguments and returning them (a
+  16-byte struct: x0 and x1 on AArch64), plus three entries:
+
+  | entry | what it is | who calls it |
+  |---|---|---|
+  | `__body__sub_X` | the body itself, never replaced | the two entries below |
+  | `__reg__sub_X` | weak, forwards to the body | direct calls |
+  | `__imp__sub_X` | the context entry: the four from the context, the body, back to the context | `sub_X`, natives' slow paths |
+  | `sub_X` | weak, calls `__imp__sub_X`, as before | indirect calls, the runtime, hooks, natives |
+
+  - A direct call site is now `X86_LPUSH32(return address); X86_RCALL(sub_T)`, with no context traffic. The csr
+    check's PRE/POST markers stay.
+  - A body's ret returns its locals. Its other returns follow a transfer through the context (a tail call, a jump
+    to an import or through a pointer, a catch's continuation) and return the context's four.
+  - An exception frame's entry esp comes from the argument.
+- **Host definitions are never bypassed:** `X86_FUNC` (which every native and every HLE macro goes through) now also
+  defines a strong, always-inline `__reg__sub_X`. It hands the four to the host function through the context, so the
+  linker picks it over the generated weak one, and a native is inlined at the call site as before. No list to keep.
+  `X86_GEN_FUNC` is the old `X86_FUNC` for the generated code's own entries.
+- **The context stays exact** wherever anything else can read it (written back before every call through the
+  context, helper, hook, trap and tail transfer, as under vol_locals). The one exception: between a direct call and
+  its callee's return the context's four are stale, and only the callee runs there. The PC test build with
+  `XBE_LCS_POISON=1` poisons them at every body's entry (`X86_REG_POISON`), so a body that read them would compute
+  with garbage.
+- **Generated:** 38,435 functions with the register entry, 110,442 direct call sites using it. Only the 25 inlined
+  functions read the context's four at entry; 7,715 exception frames take esp from the argument. GCC specialises many
+  bodies (`.isra`). The recursive tree walk 0xCC280 keeps no context access around its call: one store of the return
+  address, and the result unpacked from x0/x1. The NRO is 28,772,258 bytes (BL 27,969,442: the entries).
+- **PC checks (the register-call build):**
+  - The five levels with poison (`lcs_novsync.ps1`): 0 csr reports, 0 errors, 0 crashes.
+  - Docks B-2 with test_shadow (`lcs_b2.ps1`, mp_264): 0 errors, 60 fps, 2.4 million searches 0 differ, every native's
+    shadow 0 differ.
+  - The natives' call counts match BL's runs within run-to-run spread (the cast 15.55 M against 15.54 and 15.56 M; find
+    5.338 M against 5.335 and 5.342 M), so no direct call goes past them.
+- **The release ABBA of a32 (BL_pfcast 60c04390 against 0.1.37, Docks B-2):**
+
+  | run | build | ms a frame |
+  |---|---|---|
+  | Y46 | 0.1.37 | 19.326 |
+  | Y47 | BL | 19.240 |
+  | Y48 | BL | 19.274 |
+  | Y49 | 0.1.37 | 19.213 |
+
+  BL 19.257 against 19.270 ms, 0.013 ms. The control drifted 0.11 ms between its two runs, more than the prefetch's
+  in-run 0.105 ms, so this ABBA neither confirms nor refutes the in-run gain. Not shipped on its own: BM below
+  contains it.
+- **The release ABBA of BM_rc** (a227de14: BL's code with reg_calls; Docks B-2, order M K K M, 0 errors in every log):
+
+  | run | build | ms a frame |
+  |---|---|---|
+  | Y50 | BM | 18.123 |
+  | Y51 | 0.1.37 | 19.347 |
+  | Y52 | 0.1.37 | 19.369 |
+  | Y53 | BM | 18.050 |
+
+  **BM 18.087 against 19.358 ms: 1.27 ms less (6.6 %)**, the largest single gain of the port so far. The calls were
+  the cost: this removes no work but the context traffic around 110,000 call sites. game.toml now sets
+  `reg_calls = true`; regenerating from it gives the measured build's 68 generated files byte for byte.
+- **Checks of BM_rc (a227de14):**
+  - Docks B-1 (X12, mp_299): **17.29 ms a frame** in every half (0.1.37's runs: 18.2-18.3), 0 errors. It is 0.62 ms
+    from 16.67.
+  - Hotel II-1 (X13, mp_300): 16.67 in every half, 39 of 39 frame windows of play at 60.0 fps, 0 errors. The 40th is
+    the usual window behind the HOME press at the run's end (17.6 s; X12 and X11 show the same there).
+  - Resume Game without developer mode (V14, mp_301, the shipped settings 5b0b86d9): the menu, then the Hotel II-1
+    autosave X13 wrote, in play; no line at the right edge; 0 errors.
+- **Shipped as 0.1.38** (my decision): the package built from build/mp-rc-lto (the measured NRO).

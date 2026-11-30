@@ -56,7 +56,7 @@ static void WrapCalls(std::string& body, const char* prefix, const std::string& 
     }
 }
 
-static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_all) {
+static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_all, bool reg) {
     static const char* const kReg[4] = {"ebx", "esi", "edi", "ebp"};
     // (series a17) [xbe] vol_all: ebx/esi/edi/ebp too where csr_locals does not keep them, synced the same way
     std::vector<const char*> kVol = {"eax", "ecx", "edx", "esp"};
@@ -72,6 +72,16 @@ static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_a
         body.erase(at, end + 2 - at);
         return n;
     };
+    // (2026-11-30) [xbe] reg_calls: a direct call through the callee's register entry passes and gets back the four
+    // from the caller's locals: its two ends keep only the csr check (X86_LCS_PRE / POST); its push of the return
+    // address moves the local esp (X86_LPUSH32, from the replacement of X86_PUSH32 below)
+    ReplaceAll(body, "/*RCL<*/", mask ? F("X86_LCS_PRE(%u); ", mask) : std::string());
+    for (size_t p = body.find("/*RCL>"); p != std::string::npos; p = body.find("/*RCL>", p)) {
+        const std::string site = body.substr(p + 6, 8);
+        const std::string post = mask ? F(" X86_LCS_POST(%u, 0x%su);", mask, site.c_str()) : std::string();
+        body.replace(p, 16, post);
+        p += post.size();
+    }
     if (!mask && !vol) {
         ReplaceAll(body, "/*LCS<*/", "");
         for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p)) {
@@ -116,6 +126,10 @@ static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_a
         ReplaceAll(body, "\tx86_kernel(ctx, base, ", "\t" + wbv + "x86_kernel(ctx, base, ");  // a jump to an import
     }
     ReplaceAll(body, "X86_SAVE_FLAGS();", "X86_SAVE_FLAGS(); " + wb + wbv);
+    // [xbe] reg_calls: a body's ret gives its locals back (X86_RRET_L); its other returns follow a transfer through the
+    // context (a tail call, a jump to an import or through a pointer), after which the context holds the four
+    // (X86_RRET_CTX, applied at the end below, once the renames are done)
+    if (reg) ReplaceAll(body, "/*RET*/return;", "X86_RRET_L;");
     ReplaceAll(body, "/*RET*/", wbv);
     // after a hook: the registers read back, and (series a32) the callee-saved ones' context copies the caller's again,
     // as after a helper (a plain hook may now sit in a function that keeps them in locals)
@@ -132,7 +146,16 @@ static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_a
         body.replace(p, 16, post);
         p += post.size();
     }
+    if (reg) ReplaceAll(body, "return;", "X86_RRET_CTX;");
     return body;
+}
+
+// [xbe] reg_calls (with vol_locals): every function but the inlined ones (whose callers take the body itself) and the
+// traced ones (whose entry logs through the context) has the register entry
+bool CodeGen::RegCall(uint32_t va) const {
+    if (!an_.cfg.reg_calls || !an_.cfg.vol_locals) return false;
+    if (an_.cfg.trace.count(va)) return false;
+    return !an_.cfg.inline_funcs.count(va);
 }
 
 std::string CodeGen::EmitFunction(uint32_t entry) {
@@ -239,8 +262,18 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     // [hot] funcs (2026-11-29): placed together in .text.hot (the body and its weak entry); not for inlined or traced
     const bool hot = !inl && an_.cfg.hot_funcs.count(entry) != 0 && !an_.cfg.trace.count(entry);
     if (hot) hot_count_++;
-    out += F("%s(__imp__%s) {\n", inl ? "X86_FUNC_INLINE" : hot ? "X86_FUNC_HOT" : "X86_FUNC", FuncName(entry).c_str());
-    if (seh) out += "\tconst uint32_t x86_frame = ctx.esp;\n\ttry {\n";
+    // (2026-11-30) [xbe] reg_calls: the body with the four as arguments and results (x86_ops.h, X86_BODY); the entries
+    // after it. Not for inlined or traced functions (RegCall)
+    const bool reg = RegCall(entry);
+    if (reg) {
+        reg_count_++;
+        out += F("%s(__body__%s) {\n", hot ? "X86_BODY_HOT" : "X86_BODY", FuncName(entry).c_str());
+    } else {
+        out += F("%s(__imp__%s) {\n", inl ? "X86_FUNC_INLINE" : hot ? "X86_FUNC_HOT" : "X86_GEN_FUNC",
+                 FuncName(entry).c_str());
+    }
+    if (reg) out += "\tX86_REG_POISON();\n";
+    if (seh) out += F("\tconst uint32_t x86_frame = %s;\n\ttry {\n", reg ? "a_esp" : "ctx.esp");
     out += "\tX86_LOAD_FLAGS();\n\tuint32_t ca = 0, cb = 0;\n\t(void)ca; (void)cb;\n";
     // [xbe] csr_locals: the registers this function keeps in host locals (CsrApply above), and the entry values the
     // PC test build's check puts back after each call
@@ -259,7 +292,10 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     // [xbe] vol_locals (series a16): eax/ecx/edx/esp in locals in every function (CsrApply says where they sync)
     const bool vol = an_.cfg.vol_locals;
     const bool vol_all = vol && an_.cfg.vol_all;
-    if (vol)
+    if (vol && reg)
+        out += "\tuint32_t l_eax = a_eax, l_ecx = a_ecx, l_edx = a_edx, l_esp = a_esp;\n"
+               "\t(void)l_eax; (void)l_ecx; (void)l_edx; (void)l_esp;\n";
+    else if (vol)
         out += "\tuint32_t l_eax = ctx.eax, l_ecx = ctx.ecx, l_edx = ctx.edx, l_esp = ctx.esp;\n"
                "\t(void)l_eax; (void)l_ecx; (void)l_edx; (void)l_esp;\n";
     if (vol_all) {
@@ -267,7 +303,7 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
         for (int k = 0; k < 4; k++)
             if (!((csr >> k) & 1)) out += F("\tuint32_t l_%s = ctx.%s; (void)l_%s;\n", kCs[k], kCs[k], kCs[k]);
     }
-    body_ = CsrApply(std::move(body_), csr, vol, vol_all);
+    body_ = CsrApply(std::move(body_), csr, vol, vol_all, reg);
     if (xc_used_)
         out += "\tdouble x87r0 = 0, x87r1 = 0, x87r2 = 0, x87r3 = 0, x87r4 = 0, x87r5 = 0, x87r6 = 0, x87r7 = 0;\n"
                "\tuint32_t x87t = 0; bool x87f = true;\n"
@@ -280,7 +316,19 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     if (labels_.count(entry) && entry_first) out += F("loc_%08X:;\n", entry);
     out += body_;
     if (seh) out += "\t} catch (const X86Resume& r) {\n\t\tif (r.esp >= x86_frame) throw;\n\t\tx86_resume(ctx, base, r);\n\t}\n";
+    // a body's end: reached after a catch (the continuation left the four in the context) or never
+    if (reg) out += "\tX86_RRET_CTX;\n";
     out += "}\n";
+    if (reg) {
+        // the direct calls' entry (weak: a host definition of the function brings its own), the context entry, and
+        // the weak entry everything else calls, as before
+        const std::string n = FuncName(entry);
+        out += F("%s(__reg__%s, __body__%s)\n", hot ? "X86_REG_FWD_HOT" : "X86_REG_FWD", n.c_str(), n.c_str());
+        out += F("%s(__imp__%s) { X86_CTX_CALL_BODY(__body__%s); }\n", hot ? "X86_GEN_FUNC_HOT" : "X86_GEN_FUNC",
+                 n.c_str(), n.c_str());
+        out += F("%s(%s, __imp__%s)\n\n", hot ? "X86_WEAK_FUNC_HOT" : "X86_WEAK_FUNC", n.c_str(), n.c_str());
+        return out;
+    }
     if (an_.cfg.trace.count(entry))
         out += F("X86_TRACED_FUNC(%s, __imp__%s, 0x%XU)\n\n", FuncName(entry).c_str(), FuncName(entry).c_str(), entry);
     else if (inl)  // weak and placed in its callers, an out-of-line copy behind x86_inline_on
@@ -601,6 +649,9 @@ bool CodeGen::Run() {
     std::string shared = "#pragma once\n#include \"cpu/x86_ops.h\"\n\n";
     for (uint32_t f : funcs) shared += F("X86_EXTERN_FUNC(%s);\n", FuncName(f).c_str());
     for (uint32_t f : absent) shared += F("X86_EXTERN_FUNC(%s);\n", FuncName(f).c_str());
+    // [xbe] reg_calls: the direct calls' entries
+    for (uint32_t f : funcs)
+        if (RegCall(f)) shared += F("X86_REG_EXTERN(__reg__%s);\n", FuncName(f).c_str());
     std::map<std::string, bool> hooks;
     for (auto& [va, h] : an_.cfg.hooks) hooks.emplace(h.call, h.Returns());
     for (auto& [name, returns] : hooks) shared += F("%s %s(X86Context& ctx, uint8_t* base);\n", returns ? "bool" : "void", name.c_str());
@@ -649,7 +700,7 @@ bool CodeGen::Run() {
     for (uint32_t c : an_.continuations) map += F("\t0x%Xu,\n", c);
     map += "\t0,\n};\n";
     for (uint32_t f : absent) {
-        map += F("\nX86_FUNC(__imp__%s) { x86_trap(ctx, 0x%Xu, \"not in this image\"); }\n", FuncName(f).c_str(), f);
+        map += F("\nX86_GEN_FUNC(__imp__%s) { x86_trap(ctx, 0x%Xu, \"not in this image\"); }\n", FuncName(f).c_str(), f);
         map += F("X86_WEAK_FUNC(%s, __imp__%s)\n", FuncName(f).c_str(), FuncName(f).c_str());
     }
     WriteIfChanged(out_ / "x86_func_mapping.cpp", map);
@@ -666,6 +717,7 @@ bool CodeGen::Run() {
     if (!an_.csr_locals.empty())
         stats += F("functions with registers in host locals (csr_locals) %zu of %zu eligible\n", csr_count_,
                    an_.csr_locals.size());
+    if (reg_count_) stats += F("functions with a register entry (reg_calls) %zu, direct call sites using it %zu\n", reg_count_, reg_sites_);
     for (auto& [k, v] : unimpl_) stats += F("unimplemented %s %zu\n", k.c_str(), v);
     WriteIfChanged(out_ / "x86_recomp_stats.txt", stats);
     std::fprintf(stderr, "%s", stats.c_str());

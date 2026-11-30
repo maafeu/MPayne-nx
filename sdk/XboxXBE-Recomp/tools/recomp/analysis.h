@@ -60,6 +60,10 @@ struct Config {
     // Docks B-1 (ABBA with the two-deep prefetch 0.06 ms, the prefetch alone 0.05), not worth an analysis the game's
     // correctness would rest on; kept for trials (XBE_ESP_KNOWN=1; the PC build checks every site it covers)
     bool esp_known = false;
+    // (2026-11-30) [xbe] reg_calls = true (with vol_locals): each function's body takes and returns eax/ecx/edx/esp in
+    // host registers, and direct calls between recompiled functions use that entry (runtime/cpu/x86_ops.h, X86_BODY);
+    // inlined and traced functions keep the context entry only. XBE_REG_CALLS=0/1 overrides it for a trial build
+    bool reg_calls = false;
     bool pointer_seeds = true;
     std::multimap<uint32_t, Hook> hooks;
     std::map<uint32_t, uint32_t> function_ends;          // declared entries, exclusive decode limit or 0

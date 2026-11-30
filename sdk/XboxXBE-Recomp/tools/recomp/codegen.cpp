@@ -308,6 +308,11 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                 uint32_t t = uint32_t(next + ops[0].imm.value.s);
                 if (t == next) {  // call $+5 only pushes eip
                     Line(Fmt("\tX86_PUSH32(0x%Xu);", next));
+                } else if (an_.functions.count(t) && RegCall(t)) {
+                    // (2026-11-30) [xbe] reg_calls: the callee's register entry; /*RCL<*/ /*RCL>site*/ are the call's
+                    // two ends for CsrApply (the csr check's markers only: nothing goes through the context)
+                    Line(Fmt("\t/*RCL<*/X86_PUSH32(0x%Xu); X86_RCALL(%s);/*RCL>%08X*/", next, FuncName(t).c_str(), next));
+                    reg_sites_++;
                 } else if (an_.functions.count(t)) {
                     // /*LCS<*/ /*LCS>site*/: a call's two ends, for [xbe] csr_locals (codegen_emit.cpp, CsrApply);
                     // /*ESP+n*/ after them (series a19, [xbe] esp_known): the callee's rets pop n bytes past the

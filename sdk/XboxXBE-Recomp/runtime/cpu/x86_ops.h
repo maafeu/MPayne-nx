@@ -49,7 +49,39 @@ inline uint64_t x86_goff(A a) {
 #define X86_GMEMF64(a) (*(x86_f64u*)(base + x86_goff(a)))
 #define X86_GPTR(T, a) ((T*)(base + x86_goff(a)))
 
-#define X86_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
+// MPayne-nx (2026-11-30), [xbe] reg_calls: a recompiled function's body takes eax, ecx, edx and esp as arguments and
+// gives them back (a 16-byte struct, returned in x0 and x1 on AArch64), so a direct call between recompiled functions
+// passes them in host registers instead of storing them to the context and loading them back on both sides. Its entries:
+//   __body__sub_X   the body (X86_BODY), never replaced
+//   __reg__sub_X    what direct calls use: weak, forwarding to the body (X86_REG_FWD)
+//   __imp__sub_X    the context entry (X86_GEN_FUNC): the registers from the context, the body, back to the context
+//   sub_X           weak, calls __imp__sub_X, as before: indirect calls, the runtime, hooks and natives use it
+// A host definition of sub_X (X86_FUNC: a native, an HLE function) also defines a strong __reg__sub_X that hands the
+// registers to it through the context, so a direct call never goes past a host definition. The context stays exact
+// wherever something else can read it: a body writes its registers back before every call through the context, helper,
+// hook, trap and tail transfer, as under vol_locals; only between a direct call and its callee's return does the
+// context's copy of the four go stale, and nothing reads it there (the PC test build poisons it at each body's entry)
+struct X86Regs {
+    uint32_t eax, ecx, edx, esp;
+};
+#define X86_BODY_SIG(name)                                                                                     \
+    X86Regs name(X86Context& __restrict ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx, \
+                 uint32_t a_esp)
+#define X86_REG_EXTERN(name) extern "C" X86_BODY_SIG(name)
+// the generated code's own entries (no forwarder: X86_FUNC below adds one for host definitions)
+#define X86_GEN_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
+#define X86_FUNC(name) X86_FUNC_FWD_(name)
+#define X86_FUNC_FWD_(name)                                                                       \
+    extern "C" void name(X86Context& __restrict ctx, uint8_t* base);                              \
+    extern "C" [[gnu::always_inline]] X86_BODY_SIG(__reg__##name) {                               \
+        ctx.eax = a_eax;                                                                          \
+        ctx.ecx = a_ecx;                                                                          \
+        ctx.edx = a_edx;                                                                          \
+        ctx.esp = a_esp;                                                                          \
+        name(ctx, base);                                                                          \
+        return X86Regs{ctx.eax, ctx.ecx, ctx.edx, ctx.esp};                                       \
+    }                                                                                             \
+    extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
 #define X86_EXTERN_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
 // noinline keeps every call going through the weak symbol, so a hand-written definition elsewhere takes it over at
 // link time. MPayne-nx (2026-11-25): with link-time optimisation (X86_LTO_INLINE, set by PORT_LTO) the linker tells the
@@ -75,6 +107,50 @@ inline uint64_t x86_goff(A a) {
     extern "C" X86_WEAK_ATTRS X86_HOT_SECTION(name) void name(X86Context& __restrict ctx, uint8_t* base) {         \
         impl(ctx, base);                                                                                          \
     }
+// [xbe] reg_calls (above): the body, its weak direct-call entry, the context entry's call of it, a direct call's
+// site (eax/ecx/edx/esp in the caller's locals l_*, as vol_locals keeps them) and a body's two kinds of return
+#define X86_BODY(name) extern "C" X86_BODY_SIG(name)
+#define X86_BODY_HOT(name) extern "C" X86_HOT_SECTION(name) X86_BODY_SIG(name)
+#define X86_REG_FWD(name, body) \
+    extern "C" X86_WEAK_ATTRS X86_BODY_SIG(name) { return body(ctx, base, a_eax, a_ecx, a_edx, a_esp); }
+#define X86_REG_FWD_HOT(name, body)                                       \
+    extern "C" X86_WEAK_ATTRS X86_HOT_SECTION(name) X86_BODY_SIG(name) { \
+        return body(ctx, base, a_eax, a_ecx, a_edx, a_esp);               \
+    }
+#define X86_GEN_FUNC_HOT(name) X86_FUNC_HOT(name)
+#define X86_CTX_CALL_BODY(body)                                                          \
+    do {                                                                                 \
+        const X86Regs x86_r = body(ctx, base, ctx.eax, ctx.ecx, ctx.edx, ctx.esp);      \
+        ctx.eax = x86_r.eax;                                                             \
+        ctx.ecx = x86_r.ecx;                                                             \
+        ctx.edx = x86_r.edx;                                                             \
+        ctx.esp = x86_r.esp;                                                             \
+    } while (0)
+#define X86_RCALL(name)                                                                  \
+    do {                                                                                 \
+        const X86Regs x86_r = __reg__##name(ctx, base, l_eax, l_ecx, l_edx, l_esp);     \
+        l_eax = x86_r.eax;                                                               \
+        l_ecx = x86_r.ecx;                                                               \
+        l_edx = x86_r.edx;                                                               \
+        l_esp = x86_r.esp;                                                               \
+    } while (0)
+#define X86_RRET_L return X86Regs{l_eax, l_ecx, l_edx, l_esp}
+#define X86_RRET_CTX return X86Regs{ctx.eax, ctx.ecx, ctx.edx, ctx.esp}
+// the PC test build with XBE_LCS_POISON=1: the context's four poisoned at each body's entry, where they are stale when
+// a direct call came in, so a body that read them anyway would compute with garbage. Nothing on the Switch
+#if !defined(__SWITCH__)
+#define X86_REG_POISON()                                    \
+    do {                                                    \
+        if (__builtin_expect(x86_lcs_poison, 0)) {          \
+            ctx.eax = 0xB0B000A0u;                          \
+            ctx.ecx = 0xB0B000C0u;                          \
+            ctx.edx = 0xB0B000D0u;                          \
+            ctx.esp = 0xB0B000E0u;                          \
+        }                                                   \
+    } while (0)
+#else
+#define X86_REG_POISON() ((void)0)
+#endif
 // MPayne-nx (2026-11-27): an indirect call through x86_icall. With X86_ICALL_INLINE defined (a build option, through
 // PORT_LTO_EXTRA) it tests x86_icall's per-thread cache of recent targets in place instead, so a hit calls the target
 // straight from the generated code; a miss, or x86_icall_fast false (an in-run A/B's B half), goes through x86_icall.
