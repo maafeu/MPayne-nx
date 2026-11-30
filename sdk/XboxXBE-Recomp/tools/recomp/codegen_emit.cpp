@@ -187,7 +187,10 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
         inl = false;
     }
     if (inl) inline_count_++;
-    out += F("%s(__imp__%s) {\n", inl ? "X86_FUNC_INLINE" : "X86_FUNC", FuncName(entry).c_str());
+    // [hot] funcs (2026-11-29): placed together in .text.hot (the body and its weak entry); not for inlined or traced
+    const bool hot = !inl && an_.cfg.hot_funcs.count(entry) != 0 && !an_.cfg.trace.count(entry);
+    if (hot) hot_count_++;
+    out += F("%s(__imp__%s) {\n", inl ? "X86_FUNC_INLINE" : hot ? "X86_FUNC_HOT" : "X86_FUNC", FuncName(entry).c_str());
     if (seh) out += "\tconst uint32_t x86_frame = ctx.esp;\n\ttry {\n";
     out += "\tX86_LOAD_FLAGS();\n\tuint32_t ca = 0, cb = 0;\n\t(void)ca; (void)cb;\n";
     // [xbe] csr_locals: the registers this function keeps in host locals (CsrApply above), and the entry values the
@@ -223,7 +226,8 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     else if (inl)  // weak and placed in its callers, an out-of-line copy behind x86_inline_on
         out += F("X86_WEAK_FUNC_INL(%s, __imp__%s)\n\n", FuncName(entry).c_str(), FuncName(entry).c_str());
     else  // weak, so a host function of the same name replaces it
-        out += F("X86_WEAK_FUNC(%s, __imp__%s)\n\n", FuncName(entry).c_str(), FuncName(entry).c_str());
+        out += F("%s(%s, __imp__%s)\n\n", hot ? "X86_WEAK_FUNC_HOT" : "X86_WEAK_FUNC", FuncName(entry).c_str(),
+                 FuncName(entry).c_str());
     return out;
 }
 
@@ -404,6 +408,8 @@ bool CodeGen::Run() {
     if (fuse_enabled_) stats += F("x87 compare jumps fused %zu\n", fuse_count_);
     if (!an_.cfg.inline_funcs.empty())
         stats += F("functions inlined into their callers %zu of %zu listed\n", inline_count_, an_.cfg.inline_funcs.size());
+    if (!an_.cfg.hot_funcs.empty())
+        stats += F("functions placed in .text.hot %zu of %zu listed\n", hot_count_, an_.cfg.hot_funcs.size());
     if (!an_.csr_locals.empty())
         stats += F("functions with registers in host locals (csr_locals) %zu of %zu eligible\n", csr_count_,
                    an_.csr_locals.size());

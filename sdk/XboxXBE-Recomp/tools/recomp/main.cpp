@@ -89,6 +89,8 @@ static bool LoadConfig(const fs::path& path, Config& cfg, const fs::path& xdk_di
         for (auto& i : *a) cfg.trace.insert(uint32_t(i.value_or(int64_t(0))));
     if (auto a = t["xbe"]["inline"].as_array())
         for (auto& i : *a) cfg.inline_funcs.insert(uint32_t(i.value_or(int64_t(0))));
+    if (auto a = t["hot"]["funcs"].as_array())
+        for (auto& i : *a) cfg.hot_funcs.insert(uint32_t(i.value_or(int64_t(0))));
     if (auto tb = t["icall"].as_table())
         for (auto& [k, v] : *tb) {
             auto& targets = cfg.icall_predict[uint32_t(std::stoul(std::string(k.str()), nullptr, 0))];

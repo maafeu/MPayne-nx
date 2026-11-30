@@ -96,5 +96,6 @@ private:
     size_t fuse_count_ = 0;
     size_t inline_count_ = 0;  // [xbe] inline functions emitted as X86_FUNC_INLINE
     size_t csr_count_ = 0;     // [xbe] csr_locals: functions emitted with registers in host locals
+    size_t hot_count_ = 0;     // [hot] funcs: functions emitted into .text.hot
     std::string FusedCond(ZydisMnemonic m) const;  // empty when the jump is not one it handles
 };

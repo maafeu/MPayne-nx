@@ -4,7 +4,8 @@
 # calls, tools/showfn.py prints a function). docs/MP-notes.md, "XDK 3911", says how each was identified.
 
 # (2026-11-29) the [icall] table measured in Docks B-1 and the Hotel firefight: call sites' usual targets called directly
-includes = ["icall_levels.toml"]
+# (2026-11-29, series a15) the functions the console profiles found running, placed together in .text.hot
+includes = ["icall_levels.toml", "hot_funcs.toml"]
 
 [xbe]
 path = "assets/default.xbe"

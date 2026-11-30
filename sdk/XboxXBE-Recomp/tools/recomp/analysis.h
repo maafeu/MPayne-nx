@@ -27,6 +27,7 @@ struct Config {
     uint32_t title = 0, entry = 0;  // the image xbe_symbols wrote the config for, 0 = unchecked
     std::set<uint32_t> trace;       // functions whose calls and results are logged
     std::set<uint32_t> inline_funcs;  // [xbe] inline: placed in their callers (LTO), an out-of-line copy behind a flag
+    std::set<uint32_t> hot_funcs;     // [hot] funcs: placed together in .text.hot (the Switch's linker script)
     // [icall] "0xRETURN" = 0xTARGET or [0xTARGET, ...]: an indirect call site (the return address it pushes) and the
     // target(s) it nearly always reaches, each called directly when the pointer holds it (MPayne-nx, 2026-11-28; a list
     // from 2026-11-29: a site's usual target can differ from level to level)

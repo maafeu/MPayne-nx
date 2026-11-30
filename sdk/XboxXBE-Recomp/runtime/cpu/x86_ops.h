@@ -62,6 +62,19 @@ inline uint64_t x86_goff(A a) {
 #endif
 #define X86_WEAK_FUNC(name, impl) \
     extern "C" X86_WEAK_ATTRS void name(X86Context& __restrict ctx, uint8_t* base) { impl(ctx, base); }
+// MPayne-nx (2026-11-29), [hot] funcs: the functions a console profile found running go into .text.hot.<name>
+// sections, which libnx's switch.ld places together ahead of the rest of .text: about 1.8 MB of hot code instead of
+// spread over 17 MB (fewer instruction TLB and cache misses). Placement only; the code is the same. Elsewhere a no-op
+#if defined(__SWITCH__)
+#define X86_HOT_SECTION(name) __attribute__((section(".text.hot." #name)))
+#else
+#define X86_HOT_SECTION(name)
+#endif
+#define X86_FUNC_HOT(name) extern "C" X86_HOT_SECTION(name) void name(X86Context& __restrict ctx, uint8_t* base)
+#define X86_WEAK_FUNC_HOT(name, impl)                                                                            \
+    extern "C" X86_WEAK_ATTRS X86_HOT_SECTION(name) void name(X86Context& __restrict ctx, uint8_t* base) {         \
+        impl(ctx, base);                                                                                          \
+    }
 // MPayne-nx (2026-11-27): an indirect call through x86_icall. With X86_ICALL_INLINE defined (a build option, through
 // PORT_LTO_EXTRA) it tests x86_icall's per-thread cache of recent targets in place instead, so a hit calls the target
 // straight from the generated code; a miss, or x86_icall_fast false (an in-run A/B's B half), goes through x86_icall.

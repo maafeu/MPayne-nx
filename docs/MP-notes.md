@@ -2436,3 +2436,33 @@ write them down, and keep going")
   with Resume Game without developer mode (V6), 0 errors, the right edge clean. The card restored after the series.
 - **Shipped as 0.1.30** (my decision: the release ABBA is clean, the checks pass): the wider rules, exception frames,
   and the idiom fix. TESTING.md says what changed.
+
+## After 0.1.30: the profile, hot code together (series a15; 2026-11-29 from 17:25)
+
+- **Volatile registers in locals: dropped before trying.** Every recompiled function takes `X86Context& __restrict
+  ctx`, so the compiler already keeps eax/ecx/edx (and the rest) in host registers between calls, across the game's
+  memory stores; what is left is the traffic at calls and returns, which the x86 convention needs for eax/ecx/edx
+  (arguments, return values, and helpers with their own conventions). csr_locals gained because ebx/esi/edi/ebp
+  need none of that.
+- **The profile of 0.1.30** (P3, `prof_215.bin`, Docks B-1, the package's ELF; 261,369 samples of the title's
+  thread): flat. The skinning loop 3.65 %, 0x23BFC6 3.01 %, 0x1B3C70 2.38 %, 0x10CCE0 2.09 %, `PsetPartA` 1.81 %,
+  0x235A60 1.68 %, 0x2E9960 1.51 %, `N220230` 1.50 %, `PartStep` 1.43 %; nothing else above 1.3 %. No single function
+  closes the 3 ms to 16.7 ms.
+- **The code's layout:** 99 % of the recompiled code's samples (both threads) fall in 759 functions, 1.38 MB of code
+  (all with a sample: 1,245 functions, 1.84 MB), but those functions are spread over 17.5 MB of addresses in 16.8 MB of
+  recompiled code: each hot function shares its pages and cache lines with cold ones (the A57: 48-entry L1 instruction
+  TLB, 1,024-entry L2 TLB, 48 KB L1 instruction cache). libnx's `switch.ld` places `.text.hot.*` sections together
+  ahead of the rest of `.text`. **Decision (series a15):** a `[hot] funcs` list (`tools/hot_funcs.py` from P3 and P2,
+  each against its own ELF: 1,237 functions with a sample, `exemplos/mp/config/hot_funcs.toml`), and codegen emits
+  those into `.text.hot.<name>` sections (`X86_FUNC_HOT` / `X86_WEAK_FUNC_HOT`; a no-op off the Switch). Placement
+  only: the code is the same, so the picture is the same by construction.
+- **Built:** in AY_hot (f2d0d6ba) the listed functions' symbols span 2.44 MB (`b5c0-27ac78`) against 17.53 MB in
+  0.1.30; the NRO is the same size (27,920,290 bytes).
+- **Series a15 on the console** (ABBA, none.toml, Docks B-1, stock, developer file on for the runs): Y13 0.1.30
+  19.631, Y14 AY 19.486, Y15 AY 19.425, Y16 0.1.30 19.623 ms, 0 errors: **19.456 against 19.627 ms, 0.17 ms less
+  (0.9 %)** from placement alone. Checks: Subway Station B-3 (X5, a level outside the profile) 40 of 40 frame windows
+  at 60.0 fps, 0 errors, the usual load-time stall warnings; Resume Game without developer mode (V7) loaded the
+  latest autosave, 0 errors. The card restored after the series.
+- **Shipped as 0.1.31** (my decision: a clean ABBA, the code unchanged). What the gain says: the instruction side
+  costs real time here (27 MB of code), so a wider hot list (more levels, and the port's own hot natives and runtime)
+  and the order inside the hot region are the next layout candidates.
