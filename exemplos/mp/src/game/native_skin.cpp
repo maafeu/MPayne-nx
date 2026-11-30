@@ -48,6 +48,7 @@ namespace game {
 extern std::atomic<bool> g_native_skin, g_native_shadow;  // native_math.cpp
 extern std::atomic<bool> g_native_skin2;                  // native_math.cpp: LoopN (ab_target "skin2")
 extern std::atomic<bool> g_native_skinv;                  // native_math.cpp: LoopV (ab_target "skinv": off in B)
+extern std::atomic<bool> g_native_skinv2;                 // native_math.cpp: LoopV2 (ab_target "skinv2": LoopV in B)
 }  // namespace game
 
 namespace {
@@ -243,6 +244,107 @@ void LoopV(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count
         r.nrm[2] = w[5];
     }
 }
+
+// MPayne-nx (2026-11-30, series a23): LoopV two vertices a pass. In the console profile of 0.1.32 (prof_229) LoopV
+// waited on each influence's chain (the weight word, the bone's matrix pointer, the matrix rows: 21 % of its samples on
+// the add after the last row's load) with one vertex finished before the next began. Here each influence of vertex v
+// and of v + 1 is done side by side, so the two chains overlap in the code itself; the weights' array pointers are read
+// once (as LoopN does). Each vertex's operations are LoopV's (VInfl and VTail are its body), in the same order; what is
+// left besides the vertices (the temporaries, the weight, the squared length, the condition bits) is the last vertex's,
+// since the two tails run in order. Both vertices' inputs are read before either is written: the output buffer is
+// never one of the inputs. ab_target "skinv2": the B halves run LoopV
+struct VAcc {
+    float32x4_t P, N, last;
+    uint32_t w;
+};
+
+[[gnu::always_inline]] inline void VInfl(uint8_t* base, uint32_t bones, uint32_t pos_arr, uint32_t nrm_arr,
+                                         uint32_t wbits, uint32_t v, VAcc& a) {
+    const uint32_t m = X86_MEM32(bones + (wbits & 0xFF) * 4);
+    const float s = Flt(wbits);
+    a.w = wbits;
+    const float* M = reinterpret_cast<const float*>(base + m);
+    const float32x4_t r0 = vld1q_f32(M), r1 = vld1q_f32(M + 3), r2 = vld1q_f32(M + 6);
+    const float32x4_t r3 = vcombine_f32(vld1_f32(M + 9), vld1_dup_f32(M + 11));
+    const float* p = reinterpret_cast<const float*>(base + pos_arr + v * 12);
+    float32x4_t t = vmulq_n_f32(r0, p[0]);
+    t = vaddq_f32(t, vmulq_n_f32(r1, p[1]));
+    t = vaddq_f32(t, vmulq_n_f32(r2, p[2]));
+    t = vaddq_f32(t, r3);
+    t = vmulq_n_f32(t, s);
+    a.P = vaddq_f32(a.P, t);
+    const float* q = reinterpret_cast<const float*>(base + nrm_arr + v * 12);
+    float32x4_t n = vmulq_n_f32(r0, q[0]);
+    n = vaddq_f32(n, vmulq_n_f32(r1, q[1]));
+    n = vaddq_f32(n, vmulq_n_f32(r2, q[2]));
+    n = vmulq_n_f32(n, s);
+    a.N = vaddq_f32(a.N, n);
+    a.last = n;
+}
+
+[[gnu::always_inline]] inline void VTail(uint8_t* base, uint32_t infl, uint32_t uv_arr, uint32_t v, const VAcc& a,
+                                         uint8_t* out, Result& r) {
+    if (infl) {
+        r.weight = a.w;
+        r.tmp[0] = Bits(vgetq_lane_f32(a.last, 0));
+        r.tmp[1] = Bits(vgetq_lane_f32(a.last, 1));
+        r.tmp[2] = Bits(vgetq_lane_f32(a.last, 2));
+    }
+    const float nx = vgetq_lane_f32(a.N, 0), ny = vgetq_lane_f32(a.N, 1), nz = vgetq_lane_f32(a.N, 2);
+    const float zz = nz * nz, yy = ny * ny;
+    const float len2 = (zz + yy) + nx * nx;
+    r.len2 = Bits(len2);
+    const double d = double(len2);
+    r.fsw_cc = std::isnan(d) ? 0x4500 : d > 0.0 ? 0 : d < 0.0 ? 0x0100 : 0x4000;
+    r.tested = true;
+    float inv;
+    if (r.fsw_cc == 0x4000) {
+        inv = 0.0f;
+    } else {
+        const uint32_t xb = r.len2;
+        const uint32_t t = uint32_t(base[kRsqrtTable + ((xb >> 16) & 0xFF)]);
+        inv = float(double(Flt((((0xBE7FFFFFu - xb) >> 1) & 0xFF800000u) | (t << 15))));
+    }
+    const float32x4_t Nn = vmulq_n_f32(a.N, inv);
+    uint8_t* o = out + size_t(v) * 32;
+    const uint32_t w[6] = {Bits(vgetq_lane_f32(a.P, 0)), Bits(vgetq_lane_f32(a.P, 1)), Bits(vgetq_lane_f32(a.P, 2)),
+                           Bits(vgetq_lane_f32(Nn, 0)),  Bits(vgetq_lane_f32(Nn, 1)),  Bits(vgetq_lane_f32(Nn, 2))};
+    std::memcpy(o, w, 24);
+    std::memcpy(o + 24, base + uv_arr + v * 8, 8);
+    r.pos[0] = w[0];
+    r.pos[1] = w[1];
+    r.pos[2] = w[2];
+    r.nrm[0] = w[3];
+    r.nrm[1] = w[4];
+    r.nrm[2] = w[5];
+}
+
+void LoopV2(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count, uint8_t* out, Result& r) {
+    if (infl > 8) return LoopV(base, a2, a4, infl, count, out, r);
+    const uint32_t pos_arr = X86_MEM32(a2 + 0x28), nrm_arr = X86_MEM32(a2 + 0x2C), uv_arr = X86_MEM32(a2 + 0x38);
+    const uint32_t bones = X86_MEM32(a4 + 4);
+    uint32_t wp[8];
+    for (uint32_t k = 0; k < infl; k++) wp[k] = X86_MEM32(a2 + 0x48 + 4 * k);
+    const float32x4_t z = vdupq_n_f32(0.0f);
+    int32_t v = 0;
+    for (; v + 1 < count; v += 2) {
+        const uint32_t v0 = uint32_t(v), v1 = uint32_t(v + 1);
+        VAcc a{z, z, z, 0}, b{z, z, z, 0};
+        for (uint32_t k = 0; k < infl; k++) {
+            const uint32_t wa = X86_MEM32(wp[k] + v0 * 4), wb = X86_MEM32(wp[k] + v1 * 4);
+            VInfl(base, bones, pos_arr, nrm_arr, wa, v0, a);
+            VInfl(base, bones, pos_arr, nrm_arr, wb, v1, b);
+        }
+        VTail(base, infl, uv_arr, v0, a, out, r);
+        VTail(base, infl, uv_arr, v1, b, out, r);
+    }
+    if (v < count) {
+        VAcc a{z, z, z, 0};
+        for (uint32_t k = 0; k < infl; k++)
+            VInfl(base, bones, pos_arr, nrm_arr, X86_MEM32(wp[k] + uint32_t(v) * 4), uint32_t(v), a);
+        VTail(base, infl, uv_arr, uint32_t(v), a, out, r);
+    }
+}
 #endif
 
 // MPayne-nx (2026-11-28): the loop for a fixed influence count, two vertices a pass. In the console profile of 0.1.24
@@ -411,7 +513,8 @@ void Loop(uint8_t* base, uint32_t a2, uint32_t a4, uint32_t infl, int32_t count,
     }
 #if defined(__aarch64__)
     if (!dbl && game::g_native_skinv.load(std::memory_order_relaxed)) {
-        LoopV(base, a2, a4, infl, count, out, r);
+        if (game::g_native_skinv2.load(std::memory_order_relaxed)) LoopV2(base, a2, a4, infl, count, out, r);
+        else LoopV(base, a2, a4, infl, count, out, r);
         return;
     }
 #endif

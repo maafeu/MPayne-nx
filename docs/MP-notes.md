@@ -2617,3 +2617,27 @@ write them down, and keep going")
   (`LoopV`, 3.7 %, the port's own) waits on each influence's chain (weight word, bone matrix pointer, rows: 21 % of
   its samples on the add after the last row's load), one vertex finished before the next: series a23 tries
   `LoopV2`, two vertices a pass (each vertex's operations LoopV's, in order).
+
+## The two-vertex skinning loop (series a23; 2026-11-30 from 01:40)
+
+- `LoopV2` (`src/game/native_skin.cpp`; ARM only, so the PC cannot run it): BF_skin2 3766e8c6. **Console shadow
+  (SV1, Docks B-1): 26,034 skinning calls compared (each a batch of vertices), 0 differ**, 0 errors.
+- **Looked at while the runs went, and left:** `PsetPartA` (1.9 %, the port's own): its samples spread over many
+  loads of particle data, the largest 6.5 % of its own, no chain to shorten. 0x23BFC6's remaining matrix loads:
+  0x2407D0 is `lea eax, [ecx+0x10]`, the matrix sits in the list node itself, which the two-deep prefetch already
+  brings in two passes ahead; its twelve loads have even samples (about 0.7 % of the function each), not the first
+  one's miss: no further prefetch to add. (Annotations of prof_229 must use 0.1.32's own ELF, `cg1/AZ_vol.elf`:
+  the earlier ones made against 0.1.33's matched the report's per-function totals exactly, so those functions sat
+  at the same addresses.)
+- **In-run A/B (SA1, skinv2.toml):** A (LoopV2) 18.72-18.74, B (LoopV) 18.90 ms in every half: **0.17 ms**, 0
+  errors. **Release ABBA (a24, against 0.1.34 9bef9956):** Y34 0.1.34 18.848, Y35 BF 18.706, Y36 BF 18.689, Y37
+  0.1.34 18.840 ms, 0 errors: **18.698 against 18.844 ms, 0.15 ms less (0.8 %)**. (The scalar two-vertex LoopN was
+  0.08 ms slower than LoopT in series a1; with the vector lanes the overlap pays.)
+- **Next, prepared while the runs went (series a25): `FloatToHalf16` without branches.** PartStep (1.5 %) spent 17 % of
+  its samples on the first instruction after this conversion's exponent tests (`cmn w13, #0xe`, e > -15): particle
+  values fall on both sides, so the branch mispredicts. The same three results computed and one selected; **checked
+  on every one of the 2^32 inputs against the branchy form (the 16 bits, ecx and edx): 0 differ** (h16b_test.cpp, a
+  standalone exhaustive test, 9 s on the PC). ab_target "h16b" runs the branchy form in B halves.
+- **Checks of BF_skin2 (3766e8c6):** Subway Station B-3 (X9) 40 of 40 frame windows at 60.0 fps, 0 errors, the usual
+  load stalls; Resume Game without developer mode (V11) loaded the Subway autosave X9 wrote, 0 errors. **Shipped as
+  0.1.35** (my decision).
