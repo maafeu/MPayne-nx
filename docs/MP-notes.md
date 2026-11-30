@@ -2785,3 +2785,47 @@ write them down, and keep going")
   developer file on), the launch was then not permitted in this session, and the card was restored (0.1.37's NRO and
   settings, developer file .off). The hook stays in, and the A/B is the first run of the next console series. Not
   shipped: 0.1.37 is the release.
+
+## Where the game thread's time goes, by x86 instruction (2026-11-30, from P7; no console runs)
+
+- **`tools/prof_x86.py`** (new): each console sample in recompiled code mapped through the ELF's line table (the
+  console builds carry `.debug_line`) to the generated line, and from it to the x86 instruction whose comment heads that
+  stretch; a sample counts only when that x86 address lies in the function the line belongs to, since the sources move
+  a little between builds. Samples under a call line whose innermost location is another source (a native inlined at
+  the call site) are counted apart.
+- **P7 (Docks B-2, BH_vsnap's ELF), the game thread:** 276,071 samples, 80.4 % in recompiled code, 89 % of those
+  mapped. By class, as a share of the mapped samples:
+
+  | class | share |
+  |---|---|
+  | loads from game memory (not the stack) | 21.6 % |
+  | natives inlined at their call sites | 17.0 % (the vector helpers 0x11630-0x12190 9.5 %, 0xE3390/0xE3300 3.7 %, the cast 1.65 %, find 0.55 %) |
+  | call lines (write-back, return address, call, read-back) | 13.6 %, spread over thousands of sites (the top one 0.31 %) |
+  | x87 | 11.2 % |
+  | push and pop | 10.0 % |
+  | ret | 6.0 % |
+  | the stack's slots (`[esp+n]`, `[ebp+n]` loads, stores, ALU, lea) | 7.1 % |
+  | register ALU, compares, jumps, other | 13 % |
+
+- **What it says (my reading):** the game thread is memory-bound and call-bound, not spread over slow instructions.
+  The hottest single x86 instruction (2.0 %) is 0x21950's getter `mov eax, [ecx+8]`, inlined into 0xCC280, a
+  recursive walk over a node tree (child at +8, next sibling at +0xF8, the flags at +0xEC it sets): 47 % of 0xCC280's
+  host samples are the flags' load, a cache miss per node. 0xCD040's hot loop (a plane test per mask bit) is already
+  float arithmetic in host code; a native would only drop its status-word and x87-slot stores (about 0.05 ms): not a
+  target. 0x138CA0 stays no target (spread thin).
+- **Decisions (mine):**
+  - Promoting the stack's slots to host locals is **not worth its risk**: at most 7 % of the thread, and the
+    stores of arguments and the frames of functions with exception records would stay.
+  - The **call path** (call lines, push/pop, ret: about 30 % of the mapped samples) is the broad target. On a call,
+    the caller stores eax/ecx/edx/esp to the context and the return address to the guest stack. The callee then
+    reloads them, saves its host registers, and stores them back at its ret, and the caller reloads them. The
+    candidate: a second entry for each recompiled function taking and returning the four in host registers (a
+    16-byte struct comes back in x0/x1), used by direct calls between recompiled functions. The context entry stays
+    for indirect calls, the runtime, hooks and natives, and functions a native replaces keep the context call. It is
+    a large recompiler change: it gets the poison checks on the PC and a console ABBA before it ships.
+  - The tree walk 0xCC280 (1.94 % of the thread): a plain hook at its loop head that prefetches the next sibling's
+    two lines. This only helps where nodes have children, since a list of leaves is a chase prefetching can't get
+    ahead of. A PC count of the tree's shape comes first.
+- **Console runs queued** (none ran in this session: the launch was not permitted): PF1, the in-run A/B of "pfcast" in
+  Docks B-2 on BL_pfcast (60c04390; settings pfcast.toml 3311212c), then, if it gains, the release ABBA against
+  0.1.37 (2d697eea).
