@@ -97,5 +97,9 @@ private:
     size_t inline_count_ = 0;  // [xbe] inline functions emitted as X86_FUNC_INLINE
     size_t csr_count_ = 0;     // [xbe] csr_locals: functions emitted with registers in host locals
     size_t hot_count_ = 0;     // [hot] funcs: functions emitted into .text.hot
+    // (series a19) [xbe] esp_known: the bytes past the return address each regular function's rets pop (EspRet)
+    std::unordered_map<uint32_t, int> esp_ret_;
+    size_t esp_sites_ = 0;  // direct call sites that compute esp after the call
+    int EspRet(uint32_t entry) const;
     std::string FusedCond(ZydisMnemonic m) const;  // empty when the jump is not one it handles
 };

@@ -120,6 +120,22 @@ extern "C" void x86_lcs_report(uint32_t site, int reg, uint32_t got);
 #define X86_LCS_PRE(m) ((void)0)
 #define X86_LCS_POST(m, site) ((void)0)
 #endif
+// MPayne-nx (2026-11-29, series a19), [xbe] esp_known: after a direct call to a function whose every ret pops n bytes
+// past the return address and which moves esp only in the regular ways (recompiler, CodeGen::EspRet), the caller's
+// esp is its esp before the return address's push plus n, so it is computed instead of read back from the context
+// (where the callee has just stored it: a store and a load on the path of the next stack access). The PC build checks
+// that against the context at every such site, reports a difference, and goes on with the context's value
+#if defined(__SWITCH__)
+#define X86_ESP_POST(n, site) (l_esp += (n))
+#else
+extern "C" void x86_esp_report(uint32_t site, uint32_t got, uint32_t want);
+#define X86_ESP_POST(n, site)                                                         \
+    do {                                                                              \
+        if (__builtin_expect(ctx.esp != (uint32_t)(l_esp + (n)), 0))                  \
+            x86_esp_report((site), ctx.esp, (uint32_t)(l_esp + (n)));                  \
+        l_esp = ctx.esp;                                                              \
+    } while (0)
+#endif
 #if !defined(X86_ICALL_INLINE)
 #define X86_ICALL(target) x86_icall(ctx, base, (target))
 #else

@@ -309,8 +309,16 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                 if (t == next) {  // call $+5 only pushes eip
                     Line(Fmt("\tX86_PUSH32(0x%Xu);", next));
                 } else if (an_.functions.count(t)) {
-                    // /*LCS<*/ /*LCS>site*/: a call's two ends, for [xbe] csr_locals (codegen_emit.cpp, CsrApply)
-                    Line(Fmt("\t/*LCS<*/X86_PUSH32(0x%Xu); %s(ctx, base);/*LCS>%08X*/", next, FuncName(t).c_str(), next));
+                    // /*LCS<*/ /*LCS>site*/: a call's two ends, for [xbe] csr_locals (codegen_emit.cpp, CsrApply);
+                    // /*ESP+n*/ after them (series a19, [xbe] esp_known): the callee's rets pop n bytes past the
+                    // return address and its stack is regular (EspRet), so the caller computes its esp after the call
+                    std::string esp;
+                    if (auto er = esp_ret_.find(t); er != esp_ret_.end()) {
+                        esp = Fmt("/*ESP+%d*/", er->second);
+                        esp_sites_++;
+                    }
+                    Line(Fmt("\t/*LCS<*/X86_PUSH32(0x%Xu); %s(ctx, base);/*LCS>%08X*/%s", next, FuncName(t).c_str(), next,
+                             esp.c_str()));
                 } else {
                     Line(Fmt("\t/*LCS<*/X86_PUSH32(0x%Xu); X86_ICALL(0x%Xu);/*LCS>%08X*/", next, t, next));
                 }

@@ -2510,3 +2510,53 @@ write them down, and keep going")
   0.1.32 ran 19.24 / 19.28 in a16 and 19.09 / 19.17 here, an hour apart: why every comparison has its own controls.
 - **PGO again?** Not now: GCC 16.1's link-time step crashed on the profiled objects (above), and a new attempt needs
   a new instrumented training run for the current code plus bisecting the crash, hours with an uncertain end.
+- **Where 0x23BFC6's time goes** (P4 by instruction, `prof_annot.py`): memory, not the generated code. Its walk over
+  a list of objects (node: next at +0, object at +8; the object's flag at +0x148 and byte at +0x145 tested first, most
+  passes leave there) spends 7.0 % of the function on the prefetch hook's own read of the next node (nothing had
+  brought that node in), 6.8 % on the object's position at +0x54 (another line than +0x148), and about 10 % on a
+  block of matrix floats. **Series a18 (my decision): the hook two deep**: it also prefetches the node after next
+  (its address is in the line it just read), so the next pass's read finds it on its way, and the object's line
+  holding +0x54. Prefetches only. Measured with an in-run A/B (ab_target "pfobj2": the B halves the one-deep
+  prefetch of 0.1.25-0.1.32), one NRO both ways in one run.
+- **Series a18 on the console** (D10: BB_pf2 651768e7 with pfobj2.toml, Docks B-1, stock): A halves (two deep)
+  19.14 / 19.14 / 19.13, B halves (one deep) 19.22 / 19.17 / 19.16 ms: **A 19.137, B 19.183 ms, 0.05 ms less**, each A
+  half under the B halves beside it; 0 errors. Kept on (`g_pfobj_deep` true by default; prefetches only), to ship with
+  the next change. The card restored.
+- **What 0x10CCE0 and 0x235A60 spend:** 0x10CCE0 walks red-black trees (MSVC `std::map` nodes: the key at +12, the
+  right child at +8, the nil byte at +21), each step waiting on the last node's load: only a native that looks up
+  less would help. 0x235A60's samples sit on the pushes of arguments and the context stores at its many calls.
+
+## esp computed after regular calls (series a19; 2026-11-29 from 21:45, my decision)
+
+- After every call the caller reads esp back from the context, where the callee's `ret` has just stored it: a store
+  and a load on the path of the next stack access, at every call. A callee whose every `ret` pops the same n bytes
+  past the return address, and which moves esp only in the regular ways, returns with the caller's esp (before the
+  return address's push) plus n. **`[xbe] esp_known`** (`XBE_ESP_KNOWN=0/1`; with vol_locals): `CodeGen::EspRet`
+  finds those functions (a ret, rets that agree, no jump out of its code, esp written only by push/pop and the
+  instructions that push and pop, add/sub/and with a constant, `mov esp, ebp`, `lea esp, [ebp/esp + d]`; the
+  helpers that move their caller's stack, the SEH prolog and epilog and alloca's probe, fail it), and a direct call
+  to one ends with `X86_ESP_POST(n, site)`: `l_esp += n` on the Switch; on the PC a check against the context at
+  every such site (`esp: the call returning to ... left esp at ...`) that goes on with the context's value.
+  23,539 functions, 99,243 direct call sites.
+- **The first rule was wrong, and the PC check caught it:** it counted only how a function writes esp, so the SEH
+  epilog (0x2C8A01), whose `leave` restores its caller's frame, passed; every run hit the 64-report cap at its call
+  sites (the PC build went on with the context's value, so nothing broke). It would also have passed the EH prolog,
+  which pushes four words for its caller and returns with them. **The rule now (`CodeGen::EspRet`) is a stack-height
+  pass**: esp as an offset from entry, ebp's offset when set from esp, push/pop/add/sub/enter/leave/`mov esp, ebp`/
+  `lea esp, [ebp/esp + k]` tracked, a direct call to a function already proven moving it by that function's n, an
+  indirect or kernel call (or a call to an unproven function) making it unknown, and every `ret` required to find esp
+  known and at its entry value; repeated over the call graph until a pass proves nothing more (6 passes). **6,515
+  functions, 37,101 direct call sites** (the first rule: 23,539 and 99,243). PC, five levels: **0 esp reports**, 60
+  fps, 0 errors, 0 crashes.
+- **Series a19 on the console** (BC_esp 3370bcb3: esp_known and the two-deep prefetch, against 0.1.32, ABBA): Y26
+  0.1.32 19.204, Y27 BC 19.096, Y28 BC 19.144, Y29 0.1.32 19.154 ms, 0 errors: 19.120 against 19.179 ms, 0.06 ms
+  less, of which the prefetch alone measured 0.05 (a18). **Decision: esp_known stays off** (the option and the PC
+  check kept for trials, `XBE_ESP_KNOWN=1`): about 0.01 ms, inside the noise, is not worth an analysis the game's
+  correctness would rest on. The stack pointer's load after a call costs less than its samples suggested, as the
+  stores did before it (a16: 3.75 % of samples on stores gave 0.18 ms): the A57 hides much of that latency.
+  **0.1.33 = 0.1.32 with the two-deep prefetch.** The card restored.
+- **0.1.33's NRO** (fa131167) was built again from the committed state: it differs from the measured BB_pf2
+  (651768e7) in 40 bytes only, the 20-byte build ID in the NRO's header and its copy (the build ID hashes the ELF with
+  its debug information, where x86_ops.h's new macro moved line numbers); the code is the same. Checks on fa131167:
+  Subway Station B-3 (X7) 40 of 40 windows at 60.0 fps, 0 errors; Resume Game without developer mode (V9) loaded the
+  latest autosave, 0 errors. The card restored, then 0.1.33 put on it.

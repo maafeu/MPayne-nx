@@ -63,10 +63,21 @@ static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_a
     if (vol_all)
         for (int k = 0; k < 4; k++)
             if (!((mask >> k) & 1)) kVol.push_back(kReg[k]);
+    // /*ESP+n*/ (series a19) after a call's /*LCS>site*/: the bytes its callee's rets pop (EspRet); returns n, or -1
+    // when absent, and erases it
+    auto esp_marker = [&body](size_t at) {
+        if (body.compare(at, 6, "/*ESP+") != 0) return -1;
+        const size_t end = body.find("*/", at + 6);
+        const int n = std::atoi(body.substr(at + 6, end - at - 6).c_str());
+        body.erase(at, end + 2 - at);
+        return n;
+    };
     if (!mask && !vol) {
         ReplaceAll(body, "/*LCS<*/", "");
-        for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p))
+        for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p)) {
             body.erase(p, 16);  // "/*LCS>" + 8 hex digits + "*/"
+            esp_marker(p);
+        }
         ReplaceAll(body, "/*RET*/", "");
         ReplaceAll(body, "/*VRL*/", "");
         return body;
@@ -108,10 +119,14 @@ static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_a
     ReplaceAll(body, "/*RET*/", wbv);
     ReplaceAll(body, "/*VRL*/", rlv);
     ReplaceAll(body, "/*LCS<*/", wbv + (mask ? F("X86_LCS_PRE(%u); ", mask) : std::string()));
+    // rlv without esp, for the calls whose callee's stack effect is known (/*ESP+n*/): esp computed (X86_ESP_POST)
+    std::string rlv_noesp = rlv;
+    ReplaceAll(rlv_noesp, "l_esp = ctx.esp; ", "");
     for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p)) {
         const std::string site = body.substr(p + 6, 8);
-        const std::string post = (mask ? F(" X86_LCS_POST(%u, 0x%su);", mask, site.c_str()) : std::string()) +
-                                 (vol ? " " + rlv : std::string());
+        const int esp_n = esp_marker(p + 16);
+        std::string post = mask ? F(" X86_LCS_POST(%u, 0x%su);", mask, site.c_str()) : std::string();
+        if (vol) post += esp_n >= 0 ? F(" %sX86_ESP_POST(%d, 0x%su);", rlv_noesp.c_str(), esp_n, site.c_str()) : " " + rlv;
         body.replace(p, 16, post);
         p += post.size();
     }
@@ -289,6 +304,179 @@ int CodeGen::RetBytes(const std::vector<uint32_t>& body) const {
     return n;
 }
 
+// (series a19) [xbe] esp_known: the bytes past the return address every ret of the function pops, when the function
+// provably returns with esp where it found it (plus those bytes), else -1. A stack-height pass over its code: esp as an
+// offset from its value at entry, and ebp's offset when ebp was set from esp (mov ebp, esp / lea ebp, [esp + k] /
+// enter). push and pop move it by 4 (pushad/popad 32), add/sub esp with a constant by the constant, mov esp, ebp /
+// lea esp, [ebp + k] / leave set it from a known ebp; a direct call to a function already proven moves it by that
+// function's n; an indirect call, a kernel call or a call to an unproven function makes it unknown (and the last also
+// ebp: the EH prolog sets its caller's frame pointer); any other write of esp, a pop of esp, a jump out of the code
+// (a tail call, a shared tail, a kernel import, an indirect jump without a table), paths that meet with different known
+// heights, or a ret with esp unknown or not at its entry value fail. Solved over the call graph by repeating
+// (CodeGen::Run) until nothing more is proven. The SEH prolog and epilog, the EH prolog and alloca's probe fail by
+// themselves (series a19's first rule, which counted only how esp was written, passed the SEH epilog's leave on its
+// caller's frame: the PC check caught it). The PC build checks every call site this covers (X86_ESP_POST)
+int CodeGen::EspRet(uint32_t entry) const {
+    const std::vector<uint32_t> body = an_.Body(entry);
+    if (body.empty()) return -1;
+    std::vector<uint32_t> sorted(body);
+    std::sort(sorted.begin(), sorted.end());
+    auto inside = [&](uint32_t va) { return std::binary_search(sorted.begin(), sorted.end(), va); };
+    struct H {
+        int32_t d = 0, e = 0;
+        bool dk = true, ek = false;
+    };
+    std::unordered_map<uint32_t, H> st;
+    std::vector<uint32_t> work;
+    st[entry] = H{};
+    work.push_back(entry);
+    int n = -1;
+    bool fail = false;
+    auto flow_to = [&](uint32_t t, const H& h) {
+        if (!inside(t)) {
+            fail = true;
+            return;
+        }
+        auto [it, fresh] = st.emplace(t, h);
+        if (fresh) {
+            work.push_back(t);
+            return;
+        }
+        H& o = it->second;
+        H m = o;
+        if (o.dk && h.dk && o.d != h.d) fail = true;
+        if (!h.dk) m.dk = false;
+        if (o.ek && h.ek && o.e != h.e) m.ek = false;
+        if (!h.ek) m.ek = false;
+        if (m.dk != o.dk || m.ek != o.ek) {
+            o = m;
+            work.push_back(t);
+        }
+    };
+    size_t steps = 0;
+    while (!work.empty() && !fail && ++steps < 200000) {
+        const uint32_t va = work.back();
+        work.pop_back();
+        H h = st[va];
+        const Insn* i = an_.InsnAt(va);
+        ZydisDecodedInstruction in;
+        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+        if (!i || !an_.Decode(va, in, ops)) return -1;
+        const ZydisMnemonic m = in.mnemonic;
+        const uint8_t vis = in.operand_count_visible;
+        auto reg0 = [&](ZydisRegister r) { return vis >= 1 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value == r; };
+        auto imm1 = [&]() { return vis >= 2 && ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE; };
+        const uint32_t fall = va + in.length;
+        // the instruction's effect on the heights
+        switch (m) {
+            case ZYDIS_MNEMONIC_PUSH: h.d -= in.operand_width == 16 ? 2 : 4; break;
+            case ZYDIS_MNEMONIC_POP:
+                if (reg0(ZYDIS_REGISTER_ESP)) return -1;
+                h.d += in.operand_width == 16 ? 2 : 4;
+                if (reg0(ZYDIS_REGISTER_EBP)) h.ek = false;
+                break;
+            case ZYDIS_MNEMONIC_RET: break;  // its pop is the return: checked below (esp at its entry value)
+            case ZYDIS_MNEMONIC_PUSHAD: h.d -= 32; break;
+            case ZYDIS_MNEMONIC_POPAD: h.d += 32; h.ek = false; break;
+            case ZYDIS_MNEMONIC_PUSHFD: h.d -= 4; break;
+            case ZYDIS_MNEMONIC_POPFD: h.d += 4; break;
+            case ZYDIS_MNEMONIC_ENTER:
+                if (!imm1() && vis < 1) return -1;
+                h.d -= 4;
+                h.e = h.d;
+                h.ek = h.dk;
+                h.d -= int32_t(ops[0].imm.value.u);
+                break;
+            case ZYDIS_MNEMONIC_LEAVE:
+                h.dk = h.ek;
+                h.d = h.e + 4;
+                h.ek = false;
+                break;
+            case ZYDIS_MNEMONIC_CALL:
+                if (i->flow == Flow::Call && i->target == fall) {
+                    h.d -= 4;  // call $+5: a push of the return address only
+                } else if (i->flow == Flow::Call && an_.functions.count(i->target)) {
+                    auto er = esp_ret_.find(i->target);
+                    if (er != esp_ret_.end()) {
+                        h.d += er->second;
+                    } else {
+                        h.dk = false;
+                        h.ek = false;
+                    }
+                } else {
+                    h.dk = false;  // indirect, kernel, or a call to an address no function starts at
+                }
+                break;
+            default: {
+                // other writes of esp and ebp
+                for (uint8_t k = 0; k < in.operand_count; k++) {
+                    const ZydisDecodedOperand& o = ops[k];
+                    if (o.type != ZYDIS_OPERAND_TYPE_REGISTER || !(o.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE)) continue;
+                    if (o.reg.value == ZYDIS_REGISTER_ESP || o.reg.value == ZYDIS_REGISTER_SP) {
+                        if (k != 0) return -1;
+                        if ((m == ZYDIS_MNEMONIC_ADD || m == ZYDIS_MNEMONIC_SUB) && imm1() && o.reg.value == ZYDIS_REGISTER_ESP) {
+                            const int32_t v = int32_t(ops[1].imm.value.s);
+                            h.d += m == ZYDIS_MNEMONIC_ADD ? v : -v;
+                        } else if (m == ZYDIS_MNEMONIC_AND && imm1()) {
+                            h.dk = false;  // aligned: known again only from ebp
+                        } else if (m == ZYDIS_MNEMONIC_MOV && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                                   ops[1].reg.value == ZYDIS_REGISTER_EBP) {
+                            h.dk = h.ek;
+                            h.d = h.e;
+                        } else if (m == ZYDIS_MNEMONIC_LEA && ops[1].mem.index == ZYDIS_REGISTER_NONE &&
+                                   ops[1].mem.base == ZYDIS_REGISTER_EBP) {
+                            h.dk = h.ek;
+                            h.d = h.e + int32_t(ops[1].mem.disp.value);
+                        } else if (m == ZYDIS_MNEMONIC_LEA && ops[1].mem.index == ZYDIS_REGISTER_NONE &&
+                                   ops[1].mem.base == ZYDIS_REGISTER_ESP) {
+                            h.d += int32_t(ops[1].mem.disp.value);
+                        } else {
+                            return -1;
+                        }
+                    } else if (o.reg.value == ZYDIS_REGISTER_EBP || o.reg.value == ZYDIS_REGISTER_BP) {
+                        if (k == 0 && m == ZYDIS_MNEMONIC_MOV && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                            ops[1].reg.value == ZYDIS_REGISTER_ESP) {
+                            h.e = h.d;
+                            h.ek = h.dk;
+                        } else if (k == 0 && m == ZYDIS_MNEMONIC_LEA && ops[1].mem.index == ZYDIS_REGISTER_NONE &&
+                                   ops[1].mem.base == ZYDIS_REGISTER_ESP) {
+                            h.e = h.d + int32_t(ops[1].mem.disp.value);
+                            h.ek = h.dk;
+                        } else {
+                            h.ek = false;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        // where control goes
+        switch (i->flow) {
+            case Flow::Ret: {
+                if (!h.dk || h.d != 0) return -1;
+                const int k = vis && ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE ? int(ops[0].imm.value.u) : 0;
+                if (n >= 0 && n != k) return -1;
+                n = k;
+                break;
+            }
+            case Flow::Jmp: flow_to(i->target, h); break;
+            case Flow::Jcc: flow_to(i->target, h); flow_to(fall, h); break;
+            case Flow::JmpIndirect: {
+                auto jt = an_.jump_tables.find(va);
+                if (jt == an_.jump_tables.end()) return -1;
+                for (uint32_t t : jt->second.targets) flow_to(t, h);
+                break;
+            }
+            case Flow::Normal:
+            case Flow::Call:
+            case Flow::CallIndirect: flow_to(fall, h); break;
+            default: return -1;
+        }
+    }
+    if (fail || !work.empty()) return -1;
+    return n;
+}
+
 bool CodeGen::CheckHooks(const std::vector<uint32_t>& funcs) const {
     bool ok = true;
     auto fail = [&](const Hook& h, uint32_t f, const char* why) {
@@ -366,6 +554,22 @@ bool CodeGen::Run() {
     std::vector<uint32_t> funcs(an_.functions.begin(), an_.functions.end());
     std::sort(funcs.begin(), funcs.end());
     if (!an_.cfg.hooks.empty() && !CheckHooks(funcs)) return false;
+    // (series a19) [xbe] esp_known: the functions with a regular stack and what their rets pop
+    // (a function is proven once its callees are: repeated until a pass proves nothing more)
+    if (an_.cfg.esp_known && an_.cfg.vol_locals) {
+        int rounds = 0;
+        for (bool more = true; more && rounds < 40; rounds++) {
+            more = false;
+            for (uint32_t f : funcs) {
+                if (esp_ret_.count(f)) continue;
+                if (const int n = EspRet(f); n >= 0) {
+                    esp_ret_[f] = n;
+                    more = true;
+                }
+            }
+        }
+        std::printf("esp_known: %zu functions proven in %d passes\n", esp_ret_.size(), rounds);
+    }
 
     // symbols the host binds to by name; one missing from this image gets a placeholder address whose
     // recompiled body traps, so the host override still links
@@ -454,6 +658,9 @@ bool CodeGen::Run() {
         stats += F("functions inlined into their callers %zu of %zu listed\n", inline_count_, an_.cfg.inline_funcs.size());
     if (!an_.cfg.hot_funcs.empty())
         stats += F("functions placed in .text.hot %zu of %zu listed\n", hot_count_, an_.cfg.hot_funcs.size());
+    if (!esp_ret_.empty())
+        stats += F("functions with a regular stack (esp_known) %zu, direct call sites computing esp %zu\n", esp_ret_.size(),
+                   esp_sites_);
     if (!an_.csr_locals.empty())
         stats += F("functions with registers in host locals (csr_locals) %zu of %zu eligible\n", csr_count_,
                    an_.csr_locals.size());

@@ -61,6 +61,7 @@ X86_EXTERN_FUNC(__imp__sub_002D8330);
 
 namespace game {
 extern bool g_pfobj_on;  // mp.cpp: the prefetch hook at 0x23BF30 (ab_target "pfobj" turns it off in B halves)
+extern bool g_pfobj_deep;  // mp.cpp: its two-deep prefetch (ab_target "pfobj2": the one-deep one in B halves)
 std::atomic<bool> g_native{true};
 std::atomic<bool> g_native_skin{true};  // native_skin.cpp's and native_bounds.cpp's loops; ab_target "skin" turns them alone off in B halves
 std::atomic<bool> g_native_shadow{false};
@@ -2231,6 +2232,7 @@ void UpdateNative() {
     x86_icall_fast = !(s.ab_seconds && s.ab_target == "icall" && app::AbB());
     x86_ipred_on = !(s.ab_seconds && s.ab_target == "ipred" && app::AbB());
     g_pfobj_on = !(s.ab_seconds && s.ab_target == "pfobj" && app::AbB());
+    g_pfobj_deep = !(s.ab_seconds && s.ab_target == "pfobj2" && app::AbB());
     if (!shadow) return;
     static uint32_t frames = 0;
     if (++frames % 600) return;

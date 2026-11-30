@@ -55,6 +55,11 @@ struct Config {
     // functions keep the four live across many calls, so the syncs at every call cost more than the stores they save.
     // Off; kept for trials (XBE_VOL_ALL=1)
     bool vol_all = false;
+    // (series a19) [xbe] esp_known = true (with vol_locals): after a direct call to a function with a regular stack
+    // (CodeGen::EspRet) the caller computes its esp instead of reading it back from the context. Off: about 0.01 ms in
+    // Docks B-1 (ABBA with the two-deep prefetch 0.06 ms, the prefetch alone 0.05), not worth an analysis the game's
+    // correctness would rest on; kept for trials (XBE_ESP_KNOWN=1; the PC build checks every site it covers)
+    bool esp_known = false;
     bool pointer_seeds = true;
     std::multimap<uint32_t, Hook> hooks;
     std::map<uint32_t, uint32_t> function_ends;          // declared entries, exclusive decode limit or 0

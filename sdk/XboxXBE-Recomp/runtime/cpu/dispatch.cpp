@@ -43,6 +43,13 @@ void x86_lcs_report(uint32_t site, int reg, uint32_t got) {
     if (n.fetch_add(1, std::memory_order_relaxed) < 64)
         LOGW("lcs: the call returning to %08X did not give %s back (%08X)", site, names[reg & 3], got);
 }
+// (series a19) [xbe] esp_known's check (cpu/x86_ops.h, X86_ESP_POST): a direct call whose callee left esp elsewhere
+// than the recompiler computed
+void x86_esp_report(uint32_t site, uint32_t got, uint32_t want) {
+    static std::atomic<uint64_t> n{0};
+    if (n.fetch_add(1, std::memory_order_relaxed) < 64)
+        LOGW("esp: the call returning to %08X left esp at %08X, computed %08X", site, got, want);
+}
 }
 #endif
 

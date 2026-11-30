@@ -144,8 +144,13 @@ void MpSoundHeader(X86Context& ctx, uint8_t* base) {
 // Reads and a prefetch only: nothing the game computes changes. In the profile of 0.1.25 (prof_133) the walk's loads
 // of those two were the function's hottest instructions (6.6 % and 8.7 % of its samples in prof_120).
 // ab_target "pfobj": the B halves do nothing here
+// (2026-11-29, series a18) two deep: P4 (prof_229) showed this hook's own read of the next node (a miss: nothing had
+// brought that node in) as 7 % of the walk's samples, and the object's position (+0x54, another line) as 6.8 %. So the
+// node after next is prefetched too (its address is in the line just read), which the next pass's read then finds on
+// its way, and the line holding +0x54 with +0x148's. ab_target "pfobj2": the B halves the one-deep prefetch as before
 namespace game {
 bool g_pfobj_on = true;
+bool g_pfobj_deep = true;
 }
 void MpPrefetchNextObject(X86Context& ctx, uint8_t* base) {
     if (!game::g_pfobj_on) return;
@@ -154,6 +159,12 @@ void MpPrefetchNextObject(X86Context& ctx, uint8_t* base) {
     if (!next) return;
     std::memcpy(&obj, base + uint64_t(next) + 8, 4);
     __builtin_prefetch(base + uint64_t(obj) + 0x148);
+    if (game::g_pfobj_deep) {
+        uint32_t n2;
+        std::memcpy(&n2, base + uint64_t(next), 4);  // the line just read for next + 8
+        if (n2) __builtin_prefetch(base + uint64_t(n2));
+        __builtin_prefetch(base + uint64_t(obj) + 0x54);
+    }
 }
 
 // MPayne-nx (2026-11-29) [[hook]] at 0xBC0A5, the XBE's entry: the game's scope profiler ("Remedy Library") opens a
