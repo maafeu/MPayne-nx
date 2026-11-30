@@ -115,6 +115,8 @@ static bool LoadConfig(const fs::path& path, Config& cfg, const fs::path& xdk_di
     if (const char* e = std::getenv("XBE_ESP_KNOWN")) cfg.esp_known = std::strcmp(e, "0") != 0;
     if (auto v = t["xbe"]["reg_calls"].value<bool>()) cfg.reg_calls = *v;
     if (const char* e = std::getenv("XBE_REG_CALLS")) cfg.reg_calls = std::strcmp(e, "0") != 0;
+    if (auto v = t["xbe"]["reg_icalls"].value<bool>()) cfg.reg_icalls = *v;
+    if (const char* e = std::getenv("XBE_REG_ICALLS")) cfg.reg_icalls = std::strcmp(e, "0") != 0;
     if (auto v = t["xbe"]["pointer_seeds"].value<bool>()) cfg.pointer_seeds = *v;
     if (auto a = t["xbe"]["code_sections"].as_array())
         for (auto& i : *a)

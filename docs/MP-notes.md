@@ -2908,3 +2908,72 @@ write them down, and keep going")
   - Resume Game without developer mode (V14, mp_301, the shipped settings 5b0b86d9): the menu, then the Hotel II-1
     autosave X13 wrote, in play; no line at the right edge; 0 errors.
 - **Shipped as 0.1.38** (my decision): the package built from build/mp-rc-lto (the measured NRO).
+
+## After 0.1.38: profile P8; register indirect calls and tail transfers (series a34; 2026-11-30 from 14:05)
+
+- **P8, Docks B-1 on 0.1.38** (`prof_302.bin`, BM_rc's ELF, 0 errors), still flat: 0x23BFC6's object walk 3.2 %,
+  the skinning loop 3.0 %, the particle set-up native 2.7 %, 0x1B3C70 2.5 %. By x86 instruction (`prof_x86.py`,
+  87 % of the recompiled samples mapped; P7 was another level on 0.1.37, so the comparison is rough):
+
+  | class | P8 (0.1.38, B-1) | P7 (0.1.37, B-2) |
+  |---|---|---|
+  | natives inlined at their call sites | 25.6 % | 17.0 % |
+  | loads from game memory | 17.9 % | 21.6 % |
+  | x87 | 13.8 % | 11.2 % |
+  | push and pop | 9.0 % | 10.0 % |
+  | call lines | 7.4 % (direct 4.2, indirect 3.2) | 13.6 % |
+  | ret | 3.1 % | 6.0 % |
+
+  The register calls halved the call and ret lines. What is left there is mostly the indirect calls, and the stores of
+  the return address and of pushed arguments. The natives' sites: the half-float load 0xE3390 4.4 % in all, the
+  4x3 matrix copies 0x11990 2.6 % and 0x12190 2.6 % (single sites up to 0.7 %: 0x14586, 0x234CB3, 0x23C027,
+  0x233CB7).
+- **`[xbe] reg_icalls`** (my decision; `XBE_REG_ICALLS=0/1`; with reg_calls):
+  - **Indirect calls:** a body's indirect calls go through `x86_icall_reg` (runtime/cpu/dispatch.cpp) with the four
+    in host registers. The per-thread target cache now holds the register entry (`rf`) next to the context entry.
+    `x86_icall` clears `rf` whenever it fills a slot, so a slot never pairs one target with another's entry. On a
+    miss the entry is found by binary search in `X86RegMappings` (38,435 entries the generator emits sorted by
+    address), not in a second address-indexed table: that would have been one pointer per byte of the code range
+    again. A catch continuation, a kernel or host thunk, or a function without a register entry goes through the
+    context and `x86_icall` as before.
+  - **Tail transfers:** a tail transfer from one register entry to another returns the callee's register entry
+    (`X86_RTAIL`) after writing the flags and the callee-saved locals to the context, as any transfer does. A tail
+    inside an exception frame's try stays inside it.
+  - 6,950 indirect call sites and 15,108 tail transfers converted.
+- **PC checks (the reg_icalls build):** the five levels with poison 0 reports, 0 errors, 0 crashes.
+- **BN_ri (42bf3cac), not run on the console:** its NRO was 32.2 MB, 3.4 MB more than 0.1.38 (text 1.7 MB more).
+  - The table listed every register entry, so it took each one's address. 38,430 forwarders became real functions
+    (1.0 MB), and 9,563 bodies the inliner had placed in all their callers needed a standalone copy as well (5.6 MB,
+    partly offset elsewhere).
+  - At 0.9 MB of hot code, growth like that risks the gain (0.1.31's placement measured how much the instruction side
+    costs here).
+- **The narrowed form (BO_ri2):**
+  - The sites in the measured [icall] table (the hottest indirect calls, 2,000 or more a minute) were still calling
+    their usual targets through the context. They now call them through their register entries, and the rest of
+    each such site goes through `x86_icall_reg`. 637 predicted sites, 7,587 indirect sites in all.
+  - `X86RegMappings` lists only those measured targets: 269 entries. An indirect call to anything else goes through
+    the context, as before.
+  - The NRO is 28,747,682 bytes, 24 KB less than 0.1.38 (text 74 KB less).
+  - PC: the five levels with poison 0 reports, 0 errors, 0 crashes.
+- **The release ABBA of BO_ri2** (1a504dce against 0.1.38 a227de14, Docks B-2, order O M M O, 0 errors in every log):
+
+  | run | build | ms a frame |
+  |---|---|---|
+  | Y55 | BO | 17.931 |
+  | Y56 | 0.1.38 | 18.033 |
+  | Y57 | 0.1.38 | 18.061 |
+  | Y58 | BO | 17.953 |
+
+  **BO 17.942 against 18.047 ms: 0.105 ms less (0.6 %).** Y58 counts halves 10-12 only. Half 8 held one 1.3 s
+  frame: the card took 1,303 ms to read 9 KB of `docks_loading_area.wav` on the game thread. That is the card's
+  latency, not this code; the other halves read 17.94-17.95.
+- **Checks of BO_ri2:**
+  - Docks B-1 (X14, mp_307): **17.17 ms** in every half (0.1.38: 17.29), 0 errors: 0.50 ms from 16.67.
+  - Docks A-1 (X15, mp_308): 16.67 in every half, 53 of 53 frame windows after the load at 60.0 fps, 0 errors.
+  - Resume Game without developer mode (V15, mp_309, the shipped settings): the Docks A-1 autosave in play, no line
+    at the right edge, 0 errors.
+- game.toml sets `reg_icalls = true`; regenerating from it gives BO's 68 generated files byte for byte. **Shipped as
+  0.1.39** (my decision).
+- **Noted for later:** the music and sound files are read on the game thread, so a slow card read is a hitch the
+  player sees (1.3 s here; 125 ms in Hotel II-1 under 0.1.30). It does not touch the frame-time target, but a
+  locked 60 needs those reads off the frame's path.

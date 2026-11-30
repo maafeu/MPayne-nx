@@ -38,7 +38,7 @@ private:
     std::string FuncName(uint32_t va) const;
     // [xbe] reg_calls: whether the function at va has the register entry (codegen_emit.cpp)
     bool RegCall(uint32_t va) const;
-    size_t reg_sites_ = 0, reg_count_ = 0;
+    size_t reg_sites_ = 0, reg_count_ = 0, reg_isites_ = 0, reg_tails_ = 0;
     void Line(const std::string& s) { body_ += s; body_ += '\n'; }
     void Unimpl(uint32_t va, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops);
     std::string Text(uint32_t va, const ZydisDecodedInstruction& in, const ZydisDecodedOperand* ops) const;

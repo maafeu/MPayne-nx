@@ -64,6 +64,10 @@ struct Config {
     // host registers, and direct calls between recompiled functions use that entry (runtime/cpu/x86_ops.h, X86_BODY);
     // inlined and traced functions keep the context entry only. XBE_REG_CALLS=0/1 overrides it for a trial build
     bool reg_calls = false;
+    // (2026-11-30) [xbe] reg_icalls = true (with reg_calls): indirect calls through x86_icall_reg (the target's register
+    // entry when it has one) and tail transfers between two register entries pass the four in host registers too.
+    // XBE_REG_ICALLS=0/1 overrides it for a trial build
+    bool reg_icalls = false;
     bool pointer_seeds = true;
     std::multimap<uint32_t, Hook> hooks;
     std::map<uint32_t, uint32_t> function_ends;          // declared entries, exclusive decode limit or 0

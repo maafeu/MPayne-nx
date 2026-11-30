@@ -173,6 +173,12 @@ std::string CodeGen::Target(uint32_t t) {
         labels_.insert(t);
         return Fmt("goto loc_%08X;", t);
     }
+    // (2026-11-30) [xbe] reg_icalls: a tail transfer between two register entries passes the four in host registers
+    // (X86_SAVE_FLAGS_R: the flags and the callee-saved locals to the context, as before any transfer; CsrApply)
+    if (an_.functions.count(t) && an_.cfg.reg_icalls && RegCall(entry_) && RegCall(t)) {
+        reg_tails_++;
+        return Fmt("{ X86_SAVE_FLAGS_R(); X86_RTAIL(%s); }", FuncName(t).c_str());
+    }
     if (an_.functions.count(t)) return Fmt("{ X86_SAVE_FLAGS(); %s(ctx, base); return; }", FuncName(t).c_str());
     return Fmt("{ X86_SAVE_FLAGS(); X86_ICALL(0x%Xu); return; }", t);
 }
@@ -347,9 +353,29 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                             // every site the pointer missed (all of them in an A/B's B half) cost a miss (series a5)
                             tests += Fmt("if (t == 0x%Xu && x86_ipred_on) { ctx.last_icall = t; %s(ctx, base); } else ",
                                          target, FuncName(target).c_str());
-                if (!tests.empty()) {
+                // (2026-11-30) [xbe] reg_icalls: the usual targets through their register entries, the rest through
+                // x86_icall_reg, when every usual target of the site has one
+                std::string rtests;
+                bool all_reg = an_.cfg.reg_calls && an_.cfg.vol_locals && an_.cfg.reg_icalls && !tests.empty();
+                if (all_reg && pr != an_.cfg.icall_predict.end())
+                    for (uint32_t target : pr->second)
+                        if (an_.functions.count(target) && !an_.continuations.count(target)) {
+                            if (!RegCall(target)) all_reg = false;
+                            rtests += Fmt("if (t == 0x%Xu && x86_ipred_on) { ctx.last_icall = t; X86_RCALL(%s); } else ",
+                                          target, FuncName(target).c_str());
+                        }
+                if (all_reg) {
+                    Line(Fmt("\t{ uint32_t t = %s; /*RCL<*/X86_PUSH32(0x%Xu); %sX86_RICALL(t);/*RCL>%08X*/ }",
+                             Read(ops[0], ea).c_str(), next, rtests.c_str(), next));
+                    reg_isites_++;
+                } else if (!tests.empty()) {
                     Line(Fmt("\t{ uint32_t t = %s; /*LCS<*/X86_PUSH32(0x%Xu); %s{ X86_ICALL(t); }/*LCS>%08X*/ }",
                              Read(ops[0], ea).c_str(), next, tests.c_str(), next));
+                } else if (an_.cfg.reg_calls && an_.cfg.vol_locals && an_.cfg.reg_icalls) {
+                    // (2026-11-30) [xbe] reg_icalls: through the target's register entry when it has one (x86_icall_reg)
+                    Line(Fmt("\t{ uint32_t t = %s; /*RCL<*/X86_PUSH32(0x%Xu); X86_RICALL(t);/*RCL>%08X*/ }",
+                             Read(ops[0], ea).c_str(), next, next));
+                    reg_isites_++;
                 } else {
                     Line(Fmt("\t{ uint32_t t = %s; /*LCS<*/X86_PUSH32(0x%Xu); X86_ICALL(t);/*LCS>%08X*/ }",
                              Read(ops[0], ea).c_str(), next, next));

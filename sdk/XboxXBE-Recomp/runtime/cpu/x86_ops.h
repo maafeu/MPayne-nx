@@ -61,10 +61,8 @@ inline uint64_t x86_goff(A a) {
 // wherever something else can read it: a body writes its registers back before every call through the context, helper,
 // hook, trap and tail transfer, as under vol_locals; only between a direct call and its callee's return does the
 // context's copy of the four go stale, and nothing reads it there (the PC test build poisons it at each body's entry)
-struct X86Regs {
-    uint32_t eax, ecx, edx, esp;
-};
-#define X86_BODY_SIG(name)                                                                                     \
+// (X86Regs: cpu/x86_context.h)
+#define X86_BODY_SIG(name)                                                                                   \
     X86Regs name(X86Context& __restrict ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx, \
                  uint32_t a_esp)
 #define X86_REG_EXTERN(name) extern "C" X86_BODY_SIG(name)
@@ -273,6 +271,9 @@ extern "C" bool x86_inline_on;
     } while (0)
 
 #define X86_SAVE_FLAGS() (ctx.cf = cf, ctx.zf = zf, ctx.sf = sf, ctx.of = of, ctx.pf = pf)
+// [xbe] reg_icalls: the recompiler's mark for a tail transfer to a register entry (CsrApply makes it X86_SAVE_FLAGS();
+// and the callee-saved write-back); as X86_SAVE_FLAGS if one is ever left
+#define X86_SAVE_FLAGS_R() X86_SAVE_FLAGS()
 #define X86_LOAD_FLAGS() uint32_t cf = ctx.cf, zf = ctx.zf, sf = ctx.sf, of = ctx.of, pf = ctx.pf
 // The backward jumps' barrier, so a spin loop reads again the guest memory another thread writes. MPayne-nx
 // (2026-11-27): it names the guest's memory (the 4 GB from base) as read and written, no longer all memory. The context
@@ -297,6 +298,23 @@ inline uint32_t x86_parity_even(uint32_t r) { return (0x9669u >> ((r ^ (r >> 4))
 
 // runtime services, implemented in src/cpu/dispatch.cpp
 void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target);
+// (2026-11-30) [xbe] reg_calls: an indirect call from a register entry's caller, with the four in host registers. A
+// target with a register entry is called through it (the per-thread cache holds it next to the context entry);
+// anything else (a catch continuation, a kernel or host thunk, a function without one) goes through the context and
+// x86_icall, and its four come back from the context
+X86Regs x86_icall_reg(X86Context& ctx, uint8_t* base, uint32_t target, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                      uint32_t a_esp);
+#define X86_RICALL(target)                                                                         \
+    do {                                                                                           \
+        const X86Regs x86_r = x86_icall_reg(ctx, base, (target), l_eax, l_ecx, l_edx, l_esp);    \
+        l_eax = x86_r.eax;                                                                         \
+        l_ecx = x86_r.ecx;                                                                         \
+        l_edx = x86_r.edx;                                                                         \
+        l_esp = x86_r.esp;                                                                         \
+    } while (0)
+// a tail transfer from a body to another function's register entry (the flags and the callee-saved four already in
+// the context, as before any transfer)
+#define X86_RTAIL(name) return __reg__##name(ctx, base, l_eax, l_ecx, l_edx, l_esp)
 // a jump to a C++ catch continuation unwinds the host stack to the frame that resumes there (esp as the CRT set it)
 struct X86Resume {
     uint32_t target, esp;

@@ -10,6 +10,13 @@ union X86Xmm {
 
 struct X86Context;
 using X86Func = void(X86Context& __restrict ctx, uint8_t* base);
+// MPayne-nx (2026-11-30), [xbe] reg_calls: eax, ecx, edx and esp as a register entry takes and returns them
+// (cpu/x86_ops.h, X86_BODY)
+struct X86Regs {
+    uint32_t eax, ecx, edx, esp;
+};
+using X86RegFunc = X86Regs(X86Context& __restrict ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                           uint32_t a_esp);
 
 struct alignas(64) X86Context {
     uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
@@ -30,9 +37,11 @@ struct alignas(64) X86Context {
     // MPayne-nx (2026-11-25): x86_icall's cache of recent indirect-call targets, per thread here rather than thread_local
     // (devkitA64 reaches thread_local through a call to __aarch64_read_tp on every access: 0.8 % of Max Payne's
     // title thread on the console). Zeroed with the context.
+    // (2026-11-30) rf: the target's register entry, for x86_icall_reg (null until that looks it up, or when it has none)
     struct ICache {
         uint32_t guest;
         X86Func* f;
+        X86RegFunc* rf;
     } icache[512] = {};
 };
 
@@ -40,8 +49,15 @@ struct X86FuncMapping {
     uint32_t guest;
     X86Func* host;
 };
+// [xbe] reg_calls: the functions with a register entry, sorted by guest address (x86_icall_reg searches it)
+struct X86RegMapping {
+    uint32_t guest;
+    X86RegFunc* host;
+};
 
 // produced by the recompiler
 extern const X86FuncMapping X86FuncMappings[];
+extern const X86RegMapping X86RegMappings[];  // zero terminated
+extern const uint32_t X86RegMappingCount;
 extern const uint32_t X86Continuations[];  // zero terminated
 extern const uint32_t X86CodeBase, X86CodeEnd, X86ImageBase, X86ImageEnd, X86EntryPoint, X86KernelThunk;

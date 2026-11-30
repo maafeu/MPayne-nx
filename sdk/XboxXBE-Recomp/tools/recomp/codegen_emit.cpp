@@ -126,6 +126,9 @@ static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_a
         ReplaceAll(body, "\tx86_kernel(ctx, base, ", "\t" + wbv + "x86_kernel(ctx, base, ");  // a jump to an import
     }
     ReplaceAll(body, "X86_SAVE_FLAGS();", "X86_SAVE_FLAGS(); " + wb + wbv);
+    // [xbe] reg_icalls: a tail transfer to a register entry writes back only the callee-saved locals (the four go as
+    // arguments); after the line above, so its insertions are not matched again
+    ReplaceAll(body, "X86_SAVE_FLAGS_R();", "X86_SAVE_FLAGS(); " + wb);
     // [xbe] reg_calls: a body's ret gives its locals back (X86_RRET_L); its other returns follow a transfer through the
     // context (a tail call, a jump to an import or through a pointer), after which the context holds the four
     // (X86_RRET_CTX, applied at the end below, once the renames are done)
@@ -696,6 +699,23 @@ bool CodeGen::Run() {
     map += "const X86FuncMapping X86FuncMappings[] = {\n";
     for (uint32_t f : funcs) map += F("\t{0x%Xu, %s},\n", f, FuncName(f).c_str());
     map += "\t{0, nullptr},\n};\n";
+    // [xbe] reg_icalls: the register entries of the measured indirect-call targets ([icall]) by guest address, for
+    // x86_icall_reg's search. Only those: the table takes each entry's address, which keeps an out-of-line copy of it
+    // (and of a body the inliner had placed in all its callers); with every function's entry listed the NRO grew
+    // 3.4 MB (series a34, BN_ri). Any other target goes through the context
+    std::set<uint32_t> itargets;
+    if (an_.cfg.reg_icalls)
+        for (auto& [site, targets] : an_.cfg.icall_predict)
+            for (uint32_t t : targets) itargets.insert(t);
+    map += "\nconst X86RegMapping X86RegMappings[] = {\n";
+    uint32_t nreg = 0;
+    for (uint32_t f : funcs)
+        if (RegCall(f) && itargets.count(f) && !an_.continuations.count(f)) {
+            map += F("\t{0x%Xu, __reg__%s},\n", f, FuncName(f).c_str());
+            nreg++;
+        }
+    map += "\t{0, nullptr},\n};\n";
+    map += F("const uint32_t X86RegMappingCount = %uu;\n", nreg);
     map += "\nconst uint32_t X86Continuations[] = {\n";
     for (uint32_t c : an_.continuations) map += F("\t0x%Xu,\n", c);
     map += "\t0,\n};\n";
@@ -718,6 +738,9 @@ bool CodeGen::Run() {
         stats += F("functions with registers in host locals (csr_locals) %zu of %zu eligible\n", csr_count_,
                    an_.csr_locals.size());
     if (reg_count_) stats += F("functions with a register entry (reg_calls) %zu, direct call sites using it %zu\n", reg_count_, reg_sites_);
+    if (reg_isites_ || reg_tails_)
+        stats += F("indirect call sites through x86_icall_reg (reg_icalls) %zu, tail transfers between register entries %zu\n",
+                   reg_isites_, reg_tails_);
     for (auto& [k, v] : unimpl_) stats += F("unimplemented %s %zu\n", k.c_str(), v);
     WriteIfChanged(out_ / "x86_recomp_stats.txt", stats);
     std::fprintf(stderr, "%s", stats.c_str());

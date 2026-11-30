@@ -163,6 +163,7 @@ void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
     if (X86Func* f = dispatch::Find(target)) {
         e.guest = target;
         e.f = f;
+        e.rf = nullptr;  // (2026-11-30) never another target's register entry: x86_icall_reg fills it on its own miss
         f(ctx, base);
         return;
     }
@@ -186,6 +187,53 @@ void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
     LOGE("indirect call to %08X has no recompiled function (return address %08X, esp %08X)", target, ret, ctx.esp);
     LOGE("add 0x%X to [functions] in the image's config/*.toml and rebuild", target);
     x86_trap(ctx, ret, "indirect call to unknown code");
+}
+
+// (2026-11-30) [xbe] reg_calls: the register entry of a guest function, or null (X86RegMappings is sorted by guest)
+static X86RegFunc* FindReg(uint32_t guest) {
+    size_t lo = 0, hi = X86RegMappingCount;
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        const uint32_t g = X86RegMappings[mid].guest;
+        if (g == guest) return X86RegMappings[mid].host;
+        if (g < guest) lo = mid + 1;
+        else hi = mid;
+    }
+    return nullptr;
+}
+
+X86Regs x86_icall_reg(X86Context& ctx, uint8_t* base, uint32_t target, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                      uint32_t a_esp) {
+    X86Context::ICache& e = ctx.icache[(target ^ (target >> 9)) & 511];
+#if !defined(__SWITCH__)
+    if (IcallStatsOn()) {
+        ctx.esp = a_esp;
+        IcallCount(ctx, target);
+    }
+#endif
+    if (e.guest == target && e.rf) {
+        ctx.last_icall = target;
+        return e.rf(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+    }
+    // a miss: a target with a register entry that is not a catch continuation goes into the cache (both entries)
+    const bool cont = target >= g_lo && target < g_hi && g_continuation[target - g_lo];
+    if (!cont) {
+        if (X86RegFunc* rf = FindReg(target)) {
+            if (X86Func* f = dispatch::Find(target)) {
+                e.guest = target;
+                e.f = f;
+                e.rf = rf;
+                ctx.last_icall = target;
+                return rf(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+            }
+        }
+    }
+    ctx.eax = a_eax;
+    ctx.ecx = a_ecx;
+    ctx.edx = a_edx;
+    ctx.esp = a_esp;
+    x86_icall(ctx, base, target);
+    return X86Regs{ctx.eax, ctx.ecx, ctx.edx, ctx.esp};
 }
 
 void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
