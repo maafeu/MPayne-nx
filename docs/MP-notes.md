@@ -2641,3 +2641,8 @@ write them down, and keep going")
 - **Checks of BF_skin2 (3766e8c6):** Subway Station B-3 (X9) 40 of 40 frame windows at 60.0 fps, 0 errors, the usual
   load stalls; Resume Game without developer mode (V11) loaded the Subway autosave X9 wrote, 0 errors. **Shipped as
   0.1.35** (my decision).
+- **Series a25 on the console** (HA1: BG_h16b 0196fae1 with h16b.toml, Docks B-1): A (branchless) 18.53 / 18.53 /
+  18.54 / 18.53, B (branchy) 18.55 / 18.54 / 18.54 ms: **0.01 ms, noise. Dropped**: the source is back to the
+  shipped form. The 17 % on the instruction after the exponent tests was most likely the sampling's skid from the
+  long-latency work before it (the half-float decode and its conversions), not a mispredicted branch. (The whole run
+  at 18.53 against 0.1.35's 18.70 in a24 is the session's drift, which is why only the run's own A/B halves count.)
