@@ -1,5 +1,6 @@
 // Max Payne 2: what src/common needs from the game. No hooks on the game's functions yet: each one goes here (or in
 // its own file in this folder) with the address, what the function does and how that was found (docs/MP2-notes.md).
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -181,4 +182,123 @@ void MpProfilerSwitch(X86Context&, uint8_t* base) {
     if (game::Opt().game_profiler) return;
     base[0x46FF0C] = 0;
     LOGI("mp: the game's scope profiler off (game_profiler false: byte 0x46FF0C cleared at the entry)");
+}
+
+// MPayne-nx (2026-11-30, series a29) [[hook]] at 0x13B19B in 0x13AB90, with on_true going to 0x13B2C4: the search the
+// game makes for each record of the current object (esi: the owner; [esi+0x618..0x61C) a vector of object pointers,
+// [esi+0x624] the current one's index, in edi; each object's records [+0x64, +0x68) in the owner's array of 0x38-byte
+// records at [esi+0x634], in ebx; ecx the record's key, its first dword) for the same key in any later object's records,
+// leaving byte [esp+0x18] 1 when there is none, 0 when there is. In the console profile of Docks B-2 (prof_280) that
+// search was 0.23 ms a frame (each record against every later object's records, the vector reloaded at every step), and
+// nothing in Docks B-1. Done here in one pass with the same reads (the search only reads); the registers left as the
+// loop leaves them at 0x13B2C4: edi, eax and edx (the vector's size, the size and its base), ebp (the last object a
+// compare failed in, else unchanged), the flags of its last cmp edi, eax. ab_target "lastuse": the B halves run the
+// loop. With test_shadow the loop runs and MpLastUseCheck (a hook at 0x13B2C4) compares what it left with this
+namespace game {
+extern std::atomic<bool> g_native_shadow;  // native_math.cpp
+bool g_lastuse_on = true;
+}
+namespace {
+struct LastUse {
+    uint32_t flag, edi, eax, edx, ebp, cf, zf, sf, of, pf;
+};
+struct LastUseExpect {
+    bool pending = false;
+    const X86Context* ctx = nullptr;
+    uint32_t esp = 0;
+    LastUse want{};
+};
+LastUseExpect g_lu_expect;
+std::atomic<uint64_t> g_lu_checked{0}, g_lu_diff{0};
+
+uint32_t LuR32(const uint8_t* base, uint32_t a) {
+    uint32_t v;
+    std::memcpy(&v, base + a, 4);
+    return v;
+}
+
+// false: the vector is empty or malformed (the loop runs as before)
+bool LastUseSearch(const X86Context& ctx, const uint8_t* base, LastUse& o) {
+    const uint32_t esi = ctx.esi, key = ctx.ecx, recs = ctx.ebx, cur = ctx.edi;
+    const uint32_t vec = LuR32(base, esi + 0x618);
+    if (!vec) return false;
+    const int32_t bytes = int32_t(LuR32(base, esi + 0x61C) - vec);
+    if (bytes < 0) return false;
+    const uint32_t size = uint32_t(bytes >> 2);  // sub, sar 2
+    uint32_t e = cur, bp = ctx.ebp;
+    bool found = false;
+    for (;;) {
+        e++;
+        if (e >= size) break;  // cmp edi, eax; jnb
+        const uint32_t obj = LuR32(base, vec + e * 4);
+        int32_t a = int32_t(LuR32(base, obj + 0x64));
+        const int32_t last = int32_t(LuR32(base, obj + 0x68));
+        if (!(a < last)) continue;  // jnl
+        uint32_t rp = uint32_t(a) * 0x38u + recs;
+        for (;;) {
+            if (LuR32(base, rp) == key) {
+                found = true;
+                break;
+            }
+            bp = obj;  // mov ebp, [vector + edi * 4]
+            a++;
+            rp += 0x38;
+            if (!(a < last)) break;
+        }
+        if (found) break;
+    }
+    // found: edi = size - 1, then the loop head once more; not found: the first index at or past the size
+    o.edi = found ? size : e;
+    o.eax = size;
+    o.edx = vec;
+    o.ebp = bp;
+    o.flag = found ? 0 : 1;
+    const uint32_t r = o.edi - size;
+    o.cf = o.edi < size;
+    o.zf = r == 0;
+    o.sf = r >> 31;
+    o.of = ((o.edi ^ size) & (o.edi ^ r)) >> 31;
+    o.pf = uint32_t(__builtin_parity(r & 0xFF) ^ 1);
+    return true;
+}
+}  // namespace
+
+bool MpLastUseSearch(X86Context& ctx, uint8_t* base) {
+    if (!game::g_lastuse_on) return false;
+    LastUse o;
+    if (!LastUseSearch(ctx, base, o)) return false;
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) {
+        g_lu_expect = {true, &ctx, ctx.esp, o};
+        return false;  // the loop runs; MpLastUseCheck compares at 0x13B2C4
+    }
+    base[ctx.esp + 0x18] = uint8_t(o.flag);
+    ctx.edi = o.edi;
+    ctx.eax = o.eax;
+    ctx.edx = o.edx;
+    ctx.ebp = o.ebp;
+    ctx.cf = o.cf;
+    ctx.zf = o.zf;
+    ctx.sf = o.sf;
+    ctx.of = o.of;
+    ctx.pf = o.pf;
+    return true;
+}
+
+void MpLastUseCheck(X86Context& ctx, uint8_t* base) {
+    LastUseExpect& x = g_lu_expect;
+    if (!x.pending || x.ctx != &ctx) return;
+    x.pending = false;
+    const LastUse& w = x.want;
+    g_lu_checked.fetch_add(1, std::memory_order_relaxed);
+    const bool same = base[x.esp + 0x18] == w.flag && ctx.edi == w.edi && ctx.eax == w.eax && ctx.edx == w.edx &&
+                      ctx.ebp == w.ebp && ctx.esp == x.esp;
+    if (!same) {
+        g_lu_diff.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(16, "mp: 0x13AB90's search differs from the native's (flag %u/%u edi %08X/%08X eax %08X/%08X edx "
+                  "%08X/%08X ebp %08X/%08X)", base[x.esp + 0x18], w.flag, ctx.edi, w.edi, ctx.eax, w.eax, ctx.edx,
+                  w.edx, ctx.ebp, w.ebp);
+    }
+    if (g_lu_checked.load(std::memory_order_relaxed) % 100000 == 0)
+        LOGI("mp: 0x13AB90's searches checked %llu, %llu differ", (unsigned long long)g_lu_checked.load(),
+             (unsigned long long)g_lu_diff.load());
 }

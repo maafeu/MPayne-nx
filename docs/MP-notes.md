@@ -2720,3 +2720,29 @@ write them down, and keep going")
   the particle natives (set-up, step, ray test, bounds: 7-9 % of the thread together), the rain. **Decision:** the
   Docks levels are the target now; next a survey of the Docks A levels and a profile of Docks B-2. Docks A-1
   (`p2_l2a-1`, LM9): 16.67 in every half, 60 fps: only the Docks B section misses.
+
+## Docks B-2's extra time; 0x13AB90's search (series a29; 2026-11-30 from 06:50)
+
+- **Profile P7, Docks B-2** (`prof_280.bin`, BH_vsnap's ELF, 0 errors) against P6 (Docks B-1), each function's share
+  times its level's frame time: B-2's extra 1.2 ms is not the particles; it is a group of the game's functions near
+  0x13A000 (0x13AB90 +0.44 ms, 0x138CA0 +0.35, 0x13E150 +0.22, which hardly runs in B-1), the per-object ones near
+  0xCD000 (0xCD040 +0.23, 0xCD340 +0.19, 0xCC280 +0.17) and the scene's (0x2F0270, 0x2EFC30 +0.16-0.17), with more
+  draws to hand over (SendState and Header +0.28): more objects of that kind in view.
+- **0x13AB90's search** (its samples' hot loop, host 0xadb28-0xadbd8: **0.229 ms a frame in B-2, none in B-1**): for
+  each record of the current object (an owner's vector of object pointers at +0x618, the current index at +0x624, each
+  object's records [+0x64, +0x68) in the owner's array of 0x38-byte records at +0x634), the game scans every record of
+  every later object for the same key (the record's first dword) and leaves byte [esp+0x18] 1 when there is none,
+  re-reading the vector and the range's end at every step. 0x138CA0's samples are spread thin (its top instruction
+  3.9 %): no target.
+- **The change (my decision):** a `[[hook]]` at 0x13B19B (where each record's search starts) with `on_true` going to
+  0x13B2C4 (where the loop exits), `MpLastUseSearch` (src/game/mp.cpp): the same reads in one tight pass, then the byte
+  and the registers as the loop leaves them (edi, eax, edx, ebp, the flags of its last `cmp edi, eax`); it falls back to
+  the loop for a null or malformed vector. The search only reads, so nothing else differs. With test_shadow it lets the
+  loop run and a second hook at 0x13B2C4 (`MpLastUseCheck`) compares what the loop left with the native's.
+  ab_target "lastuse" runs the loop in B halves. (0x13AB90 keeps no callee-saved register in locals, so the hook costs
+  it nothing there.)
+- **Checks (BI_lastuse d5e8c499):** PC, Docks B-2 with test_shadow: **2.4 million searches compared, 0 differ**, 0
+  errors; console SL1, Docks B-2 with test_shadow: **over 1 million compared, 0 differ**, 0 errors. **In-run A/B
+  (LA1, lastuse.toml, Docks B-2):** A (native) 19.39-19.40, B (the loop) 19.45-19.47 ms: **0.065 ms**, every A half
+  under every B half. Less than the loop's 0.23 ms of samples: the native makes the same reads, which are most of the
+  cost. Kept on (my decision), to ship with the next change, as the two-deep prefetch was.

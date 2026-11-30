@@ -55,6 +55,18 @@ call = "MpSoundHeader"
 at = 0x23BF30
 call = "MpPrefetchNextObject"
 
+# (2026-11-30, series a29) 0x13AB90's search of the later objects' records for each record's key, done in one pass
+# (src/game/mp.cpp MpLastUseSearch; 0.23 ms a frame in Docks B-2): on_true goes on where the loop exits. The second
+# hook compares the loop's own result with the native's when test_shadow runs the loop
+[[hook]]
+at = 0x13B19B
+call = "MpLastUseSearch"
+on_true = 0x13B2C4
+
+[[hook]]
+at = 0x13B2C4
+call = "MpLastUseCheck"
+
 # (2026-11-29) the XBE's entry: the game's scope profiler turned off before any scope opens unless game_profiler is
 # true (src/game/mp.cpp, MpProfilerSwitch; off by default from 0.1.28: 0.44 ms a frame in Docks B-1)
 [[hook]]
