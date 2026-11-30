@@ -46,6 +46,7 @@ X86_EXTERN_FUNC(__imp__sub_00233680);
 X86_EXTERN_FUNC(__imp__sub_002C85AB);
 X86_EXTERN_FUNC(__imp__sub_002C69C5);
 X86_EXTERN_FUNC(__imp__sub_002C7140);
+X86_EXTERN_FUNC(__imp__sub_001F6210);
 X86_EXTERN_FUNC(__imp__sub_001E8B30);
 X86_EXTERN_FUNC(__imp__sub_001A38F0);
 X86_EXTERN_FUNC(__imp__sub_00280DE0);
@@ -102,6 +103,8 @@ std::atomic<bool> g_native_world{true};  // a renderable's world and inverse mat
 std::atomic<bool> g_native_fast_world{true};
 std::atomic<bool> g_native_cast{true};  // __RTDynamicCast 0x2C7140's results kept by type (2026-11-29); ab_target "cast"
 std::atomic<bool> g_native_fast_cast{true};
+std::atomic<bool> g_native_find{true};  // std::map<int, V>::find 0x1F6210 (2026-11-30); ab_target "find"
+std::atomic<bool> g_native_fast_find{true};
 }  // namespace game
 
 namespace {
@@ -1893,6 +1896,8 @@ void PsetDiff(const char* part, const char* what, const uint8_t* want, const X86
               ctx.edx, w.esi, ctx.esi, w.edi, ctx.edi, w.esp, ctx.esp, w.fsw, ctx.fsw);
 }
 
+constexpr bool kPsetShadowRetired = true;  // PsetShadow below says why
+
 // the original's call of 0x2D8330 while PsetShadow runs it
 void PsetHook(X86Context& ctx, uint8_t* base) {
     g_pck.seen = true;
@@ -1913,7 +1918,11 @@ void PsetHook(X86Context& ctx, uint8_t* base) {
 }
 
 [[gnu::noinline]] void PsetShadow(X86Context& ctx, uint8_t* base) {
-    if (g_pck.active || !PsetCan(ctx, base)) return __imp__sub_00281C90(ctx, base);
+    // (2026-11-30) retired: since 0.1.29's csr_locals the original 0x281C90 keeps its ebx/esi/edi/ebp in host locals,
+    // so the context during its call of 0x2D8330 holds its caller's values, not the ones part A compares and PsetHook
+    // reads (ctx.ebx, the renderable: the shadow run read guest address ebx + 0xEC and faulted). The original runs
+    // alone; the native (unchanged) was compared on the console in 0.1.24 (docs/MP-notes.md)
+    if (kPsetShadowRetired || g_pck.active || !PsetCan(ctx, base)) return __imp__sub_00281C90(ctx, base);
     const uint32_t sp = ctx.esp, top0 = ctx.top;
     uint8_t c0[kCtxBytes], g0[0x40], f0[0x3C];
     std::memcpy(c0, &ctx, kCtxBytes);
@@ -2156,6 +2165,96 @@ NATIVE_BODY void N2C7140(X86Context& ctx, uint8_t* base) {
     N2C7140(ctx, base);
 }
 
+// 0x1F6210 (2026-11-30): MSVC's std::map<int, V>::find(iterator* out, const int* key), thiscall (ecx the map), ret 8.
+// The header at this+4, the root at header+4; a node: left +0, right +8, key +0xC (signed), the nil byte +0x15. A
+// lower-bound walk, then end() (the header) unless the candidate's key equals the key. The registers as the original
+// leaves them: eax out; found, ecx the map and edx the node; not found, ecx the header and edx the walk's candidate.
+// The original's stores below the esp it returns with (its pushes, the key argument's slot) are dead: not made.
+// 0x10CCE0 looks the same key up in the same map five times in each pass of its loop (returning to 0x10CD29, 0x10CD6E,
+// 0x10CDC8, 0x10CDF4, 0x10CE22). Between the first and the fifth only 0x121FA0 can run, a contains test on another set
+// through 0x1AF1D0, itself a find: both read only, and write nothing but their own stack frames. So the first lookup's
+// walk is kept, and the next four take it when the thread, the map and the key are the same; every other call walks.
+// The natives off (an A/B's B half) drop what is kept, so a kept walk is always the same pass's first
+struct FindMemo {
+    const X86Context* ctx;
+    uint32_t self, key, head, cand;
+    bool found, valid;
+};
+FindMemo g_find_memo{};
+uint64_t g_find_kept = 0;  // lookups that took the kept walk (counted without atomics: approximate)
+
+NATIVE_BODY void N1F6210(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, self = ctx.ecx, ret = X86_MEM32(sp), out = X86_MEM32(sp + 4), keyp = X86_MEM32(sp + 8);
+    FindMemo& m = g_find_memo;
+    uint32_t head, cand;
+    bool found;
+    if ((ret == 0x10CD6Eu || ret == 0x10CDC8u || ret == 0x10CDF4u || ret == 0x10CE22u) && m.valid && m.ctx == &ctx &&
+        m.self == self && m.key == X86_MEM32(keyp)) {
+        head = m.head;
+        cand = m.cand;
+        found = m.found;
+        g_find_kept++;
+    } else {
+        head = X86_MEM32(self + 4);
+        uint32_t node = X86_MEM32(head + 4);
+        cand = head;
+        found = false;
+        if (!X86_MEM8(node + 0x15)) {
+            const int32_t key = int32_t(X86_MEM32(keyp));
+            do {
+                if (int32_t(X86_MEM32(node + 0xC)) < key) {
+                    node = X86_MEM32(node + 8);
+                } else {
+                    cand = node;
+                    node = X86_MEM32(node);
+                }
+            } while (!X86_MEM8(node + 0x15));
+            found = cand != head && !(key < int32_t(X86_MEM32(cand + 0xC)));
+        }
+        if (ret == 0x10CD29u) m = FindMemo{&ctx, self, X86_MEM32(keyp), head, cand, found, true};
+    }
+    X86_MEM32(out) = found ? cand : head;
+    ctx.eax = out;
+    ctx.ecx = found ? self : head;
+    ctx.edx = cand;
+    ctx.esp = sp + 12;
+}
+
+// the shadow check: both from the same state, the registers and the iterator written compared (not the dead stack)
+std::atomic<uint64_t> g_find_calls{0}, g_find_diffs{0};
+[[gnu::noinline]] void FindShadow(X86Context& ctx, uint8_t* base) {
+    const uint32_t sp = ctx.esp, out = X86_MEM32(sp + 4), out0 = X86_MEM32(out);
+    uint8_t c0[kCtxBytes], cn[kCtxBytes];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    N1F6210(ctx, base);
+    std::memcpy(cn, &ctx, kCtxBytes);
+    const uint32_t outn = X86_MEM32(out);
+    std::memcpy(&ctx, c0, kCtxBytes);
+    X86_MEM32(out) = out0;
+    __imp__sub_001F6210(ctx, base);
+    g_find_calls.fetch_add(1, std::memory_order_relaxed);
+    const X86Context& n = *reinterpret_cast<const X86Context*>(cn);
+    const char* what = nullptr;
+    if (std::memcmp(cn, &ctx, kCtxBytes) != 0) what = "registers, flags or other state";
+    else if (outn != X86_MEM32(out)) what = "the iterator";
+    if (what) {
+        g_find_diffs.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(20, "native: 1F6210 differs from the original in %s (return to %08X, eax %08X/%08X ecx %08X/%08X edx "
+                  "%08X/%08X, iterator %08X/%08X)", what, X86_MEM32(sp), n.eax, ctx.eax, n.ecx, ctx.ecx, n.edx, ctx.edx,
+                  outn, X86_MEM32(out));
+    }
+}
+
+// off (what is kept dropped), the shadow check, or the native
+[[gnu::noinline]] void FindSlow(X86Context& ctx, uint8_t* base) {
+    if (!game::g_native_find.load(std::memory_order_relaxed)) {
+        g_find_memo.valid = false;
+        return __imp__sub_001F6210(ctx, base);
+    }
+    if (game::g_native_shadow.load(std::memory_order_relaxed)) return FindShadow(ctx, base);
+    N1F6210(ctx, base);
+}
+
 }  // namespace
 
 namespace game {
@@ -2197,6 +2296,8 @@ void UpdateNative() {
     g_native_world.store(Opt().test_native && !b_off && !world_off, std::memory_order_relaxed);
     const bool cast_off = s.ab_seconds && s.ab_target == "cast" && app::AbB();
     g_native_cast.store(Opt().test_native && !b_off && !cast_off, std::memory_order_relaxed);
+    const bool find_off = s.ab_seconds && s.ab_target == "find" && app::AbB();
+    g_native_find.store(Opt().test_native && !b_off && !find_off, std::memory_order_relaxed);
     g_native_bfull.store(!(s.ab_seconds && s.ab_target == "bounds" && app::AbB()), std::memory_order_relaxed);
     g_native_skin2.store(s.ab_seconds && s.ab_target == "skin2" && app::AbB(), std::memory_order_relaxed);
     g_native_skinv.store(!(s.ab_seconds && s.ab_target == "skinv" && app::AbB()), std::memory_order_relaxed);
@@ -2225,6 +2326,7 @@ void UpdateNative() {
     g_native_fast_pset.store(in_place && g_native_pset.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_world.store(in_place && g_native_world.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_cast.store(in_place && g_native_cast.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_find.store(in_place && g_native_find.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -2259,6 +2361,9 @@ void UpdateNative() {
     LOGI("native: casts (2C7140): %llu ran the original, %llu results kept, %llu of types not kept",
          (unsigned long long)g_cast_misses.load(), (unsigned long long)g_cast_fills.load(),
          (unsigned long long)g_cast_skips.load());
+    LOGI("native: shadow 1F6210 (std::map find): %llu calls compared, %llu differ; %llu lookups took a kept walk",
+         (unsigned long long)g_find_calls.load(), (unsigned long long)g_find_diffs.load(),
+         (unsigned long long)g_find_kept);
 }
 }  // namespace game
 
@@ -2282,6 +2387,7 @@ NATIVE_ROUTINE(sub_00233680);
 NATIVE_ROUTINE(sub_002C85AB);
 NATIVE_ROUTINE(sub_002C69C5);
 NATIVE_ROUTINE(sub_002C7140);
+NATIVE_ROUTINE(sub_001F6210);
 NATIVE_ROUTINE(sub_001E8B30);
 NATIVE_ROUTINE(sub_00280DE0);
 NATIVE_ROUTINE(sub_0001A820);
@@ -2324,6 +2430,11 @@ X86_FUNC(sub_002C69C5) {
 X86_FUNC(sub_002C7140) {
     if (__builtin_expect(game::g_native_fast_cast.load(std::memory_order_relaxed), 1)) return N2C7140(ctx, base);
     CastSlow(ctx, base);
+}
+// std::map<int, V>::find (2026-11-30): a walk, or 0x10CCE0's pass's first walk kept (N1F6210 above)
+X86_FUNC(sub_001F6210) {
+    if (__builtin_expect(game::g_native_fast_find.load(std::memory_order_relaxed), 1)) return N1F6210(ctx, base);
+    FindSlow(ctx, base);
 }
 X86_FUNC(sub_001E8B30) {
     if (!X86_MEM8(ctx.ecx + 4)) return __imp__sub_001E8B30(ctx, base);

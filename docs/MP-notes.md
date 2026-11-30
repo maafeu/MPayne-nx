@@ -2570,3 +2570,50 @@ write them down, and keep going")
   while standing idle, his death camera and a reload (a 1.9 s frame): the screenshots show the letterboxed cutscene at
   60 s and Max dead at the end. Not steady play, and not comparable across builds; a scripted survey that plays
   (moves, fires) would be needed to measure fights. The card restored (0.1.33, developer file `.off`).
+
+## std::map's find: a native that walks less (series a21; 2026-11-30 from 00:00, the user: "start on the red-black tree native. Keep pushing the testing through the night")
+
+- **What the tree time is:** 0x10CCE0's hot loads were the inlined body of 0x1F6210, MSVC's
+  `std::map<int, V>::find(iterator* out, const int* key)` (thiscall, `ret 8`): the header at `this+4`, the root at
+  `header+4`, a node's left `+0`, right `+8`, signed key `+0xC`, nil byte `+0x15`; a lower-bound walk, then end()
+  unless the candidate's key equals the key. 0x10CCE0 calls it **five times in each pass of its loop with the same
+  map (`esi+0x169`, in ebx) and the same key** (its second argument): returns to 0x10CD29, 0x10CD6E, 0x10CDC8,
+  0x10CDF4, 0x10CE22. Between the first and the fifth only 0x121FA0 can run: a contains test on another set through
+  0x1AF1D0, itself a find (unsigned keys, nil byte `+0x11`); both read only and write nothing but their own frames.
+  The calls after the fifth (0x113480, 0x10B8C0, 0x11860, 0x10B870, 0x11890, 0x11990, 0xCC2C0) may change things,
+  so nothing is kept across passes.
+- **N1F6210** (`src/game/native_math.cpp`; 0x1F6210 left the `[xbe] inline` list, a host definition cannot replace
+  an inlined body): the walk in C++, and at the pass's first call (return address 0x10CD29) the result kept with the
+  thread's context, the map and the key; the four later calls of the same pass take it when all three match. Every
+  other caller (about 20 functions) walks. The registers as the original leaves them (eax out; found: ecx the map,
+  edx the node; not found: ecx the header, edx the walk's candidate); the original's stores below the esp it returns
+  with are dead and not made. With the natives off (an A/B's B half) what is kept is dropped. `ab_target "find"`:
+  the original in B halves. The shadow check (`FindShadow`) runs both from the same state and compares the whole
+  guest state and the iterator written.
+- **A test-harness fault found on the way:** the PC shadow runs crashed at about 50 s in every level, in the hook
+  the particle set-up's shadow check puts on 0x2D8330 (`PsetHook`): it reads the renderable from ctx.ebx during
+  0x281C90's call, but since 0.1.29's csr_locals the original 0x281C90 keeps ebx in a host local, so ctx.ebx held
+  its caller's value (3, or the poison value 0xB0B00001 with `XBE_LCS_POISON=1`) and `ebx + 0xEC` faulted. Shadow
+  mode only: the shipped path never runs it. The particle set-up's shadow check is retired (`kPsetShadowRetired`;
+  the native, unchanged, was compared on the console in 0.1.24); every other shadow check stays.
+- **PC, five levels with the shadow and poison checks (vsync off):** 25.6 million finds compared, **0 differ**; 14.4
+  million (58 %) took the kept walk (about 1,200 a frame in Docks B-1); no crash, 0 errors, 0 poison reports, every
+  other native 0 differences.
+- **Console:** FS1 lost its A on the level (the attract film ran; no level load in the log) and was rerun; then
+  (`cg_level2.sh`, which checks 8 s after the A that the level list is gone and presses A again if not) **FS2, the
+  shadow check in Docks B-1: 3,173,767 finds compared, 0 differ, 1,843,924 took the kept walk**, 0 errors. FA1, the
+  in-run A/B (ab_target "find"): A (the native) 18.84-18.85, B (the original) 18.99 ms in every half: **0.14 ms**.
+- **Release ABBA (a22; against 0.1.33 fa131167):** Y30 0.1.33 19.006, Y31 BE 18.851, Y32 BE 18.859, Y33 0.1.33
+  18.973 ms, 0 errors: **18.855 against 18.990 ms, 0.14 ms less (0.7 %)**.
+- **A slip, written down:** between runs I called the close script (`cg_close.sh`, which starts with an A) without
+  a close dialog on screen: the A landed on the Home menu with Max Payne's tile selected and launched it (the title
+  checked: Max Payne's). It was closed at once the proper way (HOME, X, the dialog's screenshot read, then A). The
+  close script is only ever run right after reading a close dialog.
+- **Checks of BE_find (9bef9956):** Hotel II-1 (X8) 40 of 40 frame windows at 60.0 fps, 0 errors, the usual load
+  stalls; Resume Game without developer mode (V10) loaded the Hotel autosave X8 wrote, 0 errors. **Shipped as
+  0.1.34** (my decision: shadow clean on both machines, in-run A/B and release ABBA agree at 0.14 ms).
+- **Next looked at while the runs went:** 0x1B3C70 (2.4 %) is a 23 KB function whose samples are spread thin (its
+  hottest instructions 3.5 % and 3.2 % of its own): no target for a native or a prefetch; left. The skinning loop
+  (`LoopV`, 3.7 %, the port's own) waits on each influence's chain (weight word, bone matrix pointer, rows: 21 % of
+  its samples on the add after the last row's load), one vertex finished before the next: series a23 tries
+  `LoopV2`, two vertices a pass (each vertex's operations LoopV's, in order).

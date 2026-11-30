@@ -20,8 +20,9 @@ data_ranges = [[0x2D29F4, 0x2D29FC]]
 # every caller under link-time optimisation: each a few hundred bytes of host code, few call sites, and none calling
 # itself (0xCC280, 0.70 %, does). docs/MP-notes.md, "The game's own calls". ab_target "ginline" measures them.
 # The C runtime's floor 0x2C85AB left the list for its native (src/game/native_math.cpp), its helpers stay; so did the
-# float-to-int routines 0x1A820 and 0x1A880 and the curve sample 0xF42D0 (2026-11-27)
-inline = [0x1F6210, 0x233CA0, 0xE68A0, 0x1A1A60, 0x2D2164, 0x2D1FFF, 0x12420,
+# float-to-int routines 0x1A820 and 0x1A880 and the curve sample 0xF42D0 (2026-11-27); std::map's find 0x1F6210 left it
+# for its native (2026-11-30, src/game/native_math.cpp, N1F6210)
+inline = [0x233CA0, 0xE68A0, 0x1A1A60, 0x2D2164, 0x2D1FFF, 0x12420,
           0xF4140, 0x12B00, 0x63C70, 0x234CA0, 0x1AF1D0, 0x116F0, 0x115A0, 0x2808B0, 0x1738B0, 0x14530, 0x33410,
           0xCC920, 0x282360,
           # (2026-11-27, the profile of 0.1.14, prof_061) the next small ones with few call sites
