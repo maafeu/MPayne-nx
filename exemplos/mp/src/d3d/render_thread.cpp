@@ -268,6 +268,7 @@ public:
         esub_ab_ = set.ab_seconds && set.ab_target == "esub";
         spin_ab_ = set.ab_seconds && set.ab_target == "wspin";
         vsnap_ab_ = set.ab_seconds && set.ab_target == "vsnap";
+        recent_mask_ = set.ab_seconds && set.ab_target == "hcache" && app::AbB() ? 63u : 511u;
         if (++snap_presents_ % 600 == 0)
             LOGI("render thread: vertex copies %.1f a frame (%.1f KB), %.2f read in place for want of room; checked "
                  "%llu, %llu differ", double(snap_n_) / 600, double(snap_bytes_) / 600 / 1024,
@@ -436,7 +437,7 @@ private:
         const uint32_t type = kernel::R32(header) & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
         uint8_t now[kHeaderBytes] = {};
         std::memcpy(now, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
-        Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & 63];
+        Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & recent_mask_];
         HeaderCopy& c = r.key == header ? *r.value : headers_[header];
         r = {header, &c};
         if (c.made && !std::memcmp(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2) return c.at;
@@ -649,7 +650,7 @@ private:
     // resources by guest header: the batch that last read them
     void Use(uint32_t header) {
         if (!header) return;
-        Recent<uint64_t>& r = recent_uses_[(header >> 3) & 63];
+        Recent<uint64_t>& r = recent_uses_[(header >> 3) & recent_mask_];
         if (r.key != header) r = {header, &last_use_[header]};
         *r.value = cur_->id;
     }
@@ -792,8 +793,13 @@ private:
         uint32_t key = 0;
         T* value = nullptr;
     };
-    std::array<Recent<HeaderCopy>, 64> recent_headers_{};
-    std::array<Recent<uint64_t>, 64> recent_uses_{};
+    // MPayne-nx (2026-11-30, series a30): 512 each (64 before): in the console profile of Docks B-2 (prof_280) most of
+    // Header()'s time went to the map lookups its 64 missed (the bucket's load after the modulo's udiv), with some
+    // hundred headers a frame. A cache only: the maps are never erased, so their elements stay put. ab_target
+    // "hcache": the B halves use the first 64 as before
+    std::array<Recent<HeaderCopy>, 512> recent_headers_{};
+    std::array<Recent<uint64_t>, 512> recent_uses_{};
+    uint32_t recent_mask_ = 511;
     uint32_t ring_ = 0;
     uint64_t ring_pos_ = 0;
     Batch* cur_ = nullptr;

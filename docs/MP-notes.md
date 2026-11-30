@@ -2746,3 +2746,14 @@ write them down, and keep going")
   (LA1, lastuse.toml, Docks B-2):** A (native) 19.39-19.40, B (the loop) 19.45-19.47 ms: **0.065 ms**, every A half
   under every B half. Less than the loop's 0.23 ms of samples: the native makes the same reads, which are most of the
   cost. Kept on (my decision), to ship with the next change, as the two-deep prefetch was.
+
+## The header and use caches; the hot list from Docks B-2 (series a30; 2026-11-30 from 07:25)
+
+- **Header()** in P7 (Docks B-2, 1.18 % of the thread): most of its samples on its 64-entry recent cache's miss test
+  (8.7 %) and the `std::unordered_map` lookup behind it (the bucket's load after the modulo's `udiv`, 10.6 %); `Use()`
+  has the same 64-entry cache over its map. Both now 512 entries (render_thread.cpp; the maps are never erased, so their
+  elements stay put: a cache only). PC Docks B-2 with the checks: 0 errors, 1.1 million state sends checked, 0 without
+  their mark. **In-run A/B (HC1, hcache.toml, Docks B-2, BJ_hcache 958a6acb):** A (512) 19.28-19.29, B (64) 19.32-19.33
+  ms: **0.04 ms**, every A half under every B half, 0 errors. Kept on.
+- **The hot list** came from P3 and P2 (Docks B-1): 83 functions sampled in P7 (Docks B-2) were not in it, 1.56 % of
+  the thread there (0x13E150 alone 1.11 %). Rebuilt from P2-P7, each profile against its own build's ELF.
