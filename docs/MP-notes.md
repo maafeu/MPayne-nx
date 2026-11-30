@@ -2686,3 +2686,37 @@ write them down, and keep going")
   stalls (no hot buffer there in steady play: 0 copies a frame, the path unchanged); Resume Game without developer
   mode (V12) loaded the Hotel autosave X10 wrote, 0 errors. **Shipped as 0.1.36** (my decision: the copy compared
   equal on both machines, the in-run A/B and the release ABBA agree at 0.41-0.42 ms).
+
+## After 0.1.36: the profile, then the level map at stock (series a28; 2026-11-30 from 05:10)
+
+- **The profile of 0.1.36** (P6, `prof_270.bin`, BH_vsnap's ELF): the title's waits are gone (svcWaitProcessWideKey
+  0.12 %, svcArbitrateLock 0.15 %, svcSendSyncRequest 0.25 %). What the hand-over to the render thread still costs
+  the title (`Threaded::Draw` 3.6 % inclusive, about 0.65 ms a frame for some 73 draws): SendState 0.92 % self, the
+  copies and other memmoves 0.94 %, Draw itself 0.69 % (with the hot draws' scalar index scan), Header 0.59 %, Same
+  0.21 %: several small pieces, none worth a series alone. The rest is the game's code, flat as before (0x23BFC6
+  3.02 %, the skinning loop 2.95 %, 0x1B3C70 2.59 %, the particle set-up 2.55 %, ...).
+- **Decision:** before more of these, a map of the target itself: the heaviest levels of the PC sweep (by their game
+  work) run on the console at stock with the frame rate free (none.toml: the halves show each level's real ms a
+  frame even where it holds 60), on 0.1.36. Docks B-1 is the known worst; this says which others miss 16.7 ms.
+- **The level map at stock on 0.1.36** (handheld, 1020 MHz, the frame rate free, steady play after the opening
+  pages, no input; each run's in-run halves, 0 errors in every run):
+
+| Level | Run | ms a frame | 60 fps |
+| --- | --- | --- | --- |
+| The Docks B-2 (`p2_l2b-2`) | LM1 | **19.51** | no |
+| The Docks B-1 (`p2_l2b-1`) | Y39/Y40 | **18.25-18.38** | no |
+| Rooftops and Alleys-1 (`p1_l4-1`) | LM2 | 16.67 (one early half 18.14) | yes |
+| The Asgard Building B-2 (`p3_l5b-2`) | LM3 | 16.67 | yes |
+| The Aesir Corp HQ-1 (`p3_l6-1`) | LM4 | 16.67 | yes |
+| The Tenements A-1 (`p1_l3-1`) | LM5 | 16.67 | yes |
+| The Manor-1 (`p2_l4-1`) | LM6 | 16.67 | yes |
+| The Hotel A-1 (`p1_l2-1`) | LM7 | 16.67 (one early half 16.85) | yes |
+| Nicole Horne's Penthouse-1 (`p3_l7-1`) | LM8 | 16.67 | yes |
+| The Military Bunker-1 (`p3_l3-1`) | LV1 (0.1.33) | 16.67 | yes |
+| Subway Station B-3 (`p1_l1b-3`), Hotel II-1 (`p2_l1-1`) | X5-X10 | 60.0 in every window | yes |
+
+  The PC sweep's game work does not predict the console here: Docks B-1 was 3.1 ms on the PC against 4.2 for the
+  Military Bunker, which holds 60 on the console. What the Docks have that the others lack shows in their profile:
+  the particle natives (set-up, step, ray test, bounds: 7-9 % of the thread together), the rain. **Decision:** the
+  Docks levels are the target now; next a survey of the Docks A levels and a profile of Docks B-2. Docks A-1
+  (`p2_l2a-1`, LM9): 16.67 in every half, 60 fps: only the Docks B section misses.
