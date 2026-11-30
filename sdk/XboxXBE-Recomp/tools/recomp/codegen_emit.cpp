@@ -44,13 +44,42 @@ static void ReplaceAll(std::string& s, const std::string& from, const std::strin
     for (size_t p = s.find(from); p != std::string::npos; p = s.find(from, p + to.size())) s.replace(p, from.size(), to);
 }
 
-static std::string CsrApply(std::string body, uint8_t mask) {
+// wraps each call of a runtime function that starts with `prefix` (up to its ");") in "{ pre call post}"
+static void WrapCalls(std::string& body, const char* prefix, const std::string& pre, const std::string& post) {
+    for (size_t p = body.find(prefix); p != std::string::npos;) {
+        const size_t end = body.find(");", p);
+        if (end == std::string::npos) break;
+        const std::string call = body.substr(p, end + 2 - p);
+        const std::string wrapped = "{ " + pre + call + " " + post + "}";
+        body.replace(p, call.size(), wrapped);
+        p = body.find(prefix, p + wrapped.size());
+    }
+}
+
+static std::string CsrApply(std::string body, uint8_t mask, bool vol) {
     static const char* const kReg[4] = {"ebx", "esi", "edi", "ebp"};
-    if (!mask) {
+    static const char* const kVol[4] = {"eax", "ecx", "edx", "esp"};
+    if (!mask && !vol) {
         ReplaceAll(body, "/*LCS<*/", "");
         for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p))
             body.erase(p, 16);  // "/*LCS>" + 8 hex digits + "*/"
+        ReplaceAll(body, "/*RET*/", "");
+        ReplaceAll(body, "/*VRL*/", "");
         return body;
+    }
+    // [xbe] vol_locals (2026-11-29, series a16): eax/ecx/edx/esp in locals in every function. wbv writes them to the
+    // context wherever control or the context leaves the function's code (a call, a helper, a hook, a trap, a tail
+    // transfer, a ret), rlv reads them back after a call, a helper or a hook. A call's return address is pushed onto
+    // the context's esp after the write-back (X86_CPUSH32), every other push moves the local (X86_LPUSH32)
+    std::string wbv, rlv;
+    if (vol) {
+        ReplaceAll(body, "/*LCS<*/X86_PUSH32(", "/*LCS<*/X86_CPUSH32(");
+        ReplaceAll(body, "X86_PUSH32(", "X86_LPUSH32(");
+        for (const char* r : kVol) {
+            ReplaceAll(body, std::string("ctx.") + r, std::string("l_") + r);
+            wbv += F("ctx.%s = l_%s; ", r, r);
+            rlv += F("l_%s = ctx.%s; ", r, r);
+        }
     }
     // wb: the locals to the context; rl: back from it after a helper, and the context's copies to the entry values
     // again (the caller's, which the context must hold whenever the function is not handing control away: series
@@ -63,23 +92,22 @@ static std::string CsrApply(std::string body, uint8_t mask) {
         wb += F("ctx.%s = l_%s; ", kReg[k], kReg[k]);
         rl += F("l_%s = ctx.%s; ctx.%s = e_%s; ", kReg[k], kReg[k], kReg[k], kReg[k]);
     }
-    // the runtime helpers that read or write the four through the context: the rep string helpers (esi, edi), cpuid
-    // (ebx), the privileged instructions' trap (it logs them)
-    for (const char* helper : {"x86_rep_movs(ctx, base, ", "x86_rep_stos(ctx, base, ", "x86_cpuid(ctx", "x86_priv(ctx, "}) {
-        for (size_t p = body.find(helper); p != std::string::npos;) {
-            const size_t end = body.find(");", p);
-            if (end == std::string::npos) break;
-            const std::string call = body.substr(p, end + 2 - p);
-            const std::string wrapped = "{ " + wb + call + " " + rl + "}";
-            body.replace(p, call.size(), wrapped);
-            p = body.find(helper, p + wrapped.size());
-        }
+    // the runtime helpers that read or write registers through the context: the rep string helpers (ecx, esi, edi),
+    // cpuid (eax-edx), the privileged instructions' trap (it logs them)
+    for (const char* helper : {"x86_rep_movs(ctx, base, ", "x86_rep_stos(ctx, base, ", "x86_cpuid(ctx", "x86_priv(ctx, "})
+        WrapCalls(body, helper, wb + wbv, rl + rlv);
+    if (vol) {
+        WrapCalls(body, "x86_trap(ctx", wbv, "");  // it logs the registers (and does not return)
+        ReplaceAll(body, "\tx86_kernel(ctx, base, ", "\t" + wbv + "x86_kernel(ctx, base, ");  // a jump to an import
     }
-    ReplaceAll(body, "X86_SAVE_FLAGS();", "X86_SAVE_FLAGS(); " + wb);
-    ReplaceAll(body, "/*LCS<*/", F("X86_LCS_PRE(%u); ", mask));
+    ReplaceAll(body, "X86_SAVE_FLAGS();", "X86_SAVE_FLAGS(); " + wb + wbv);
+    ReplaceAll(body, "/*RET*/", wbv);
+    ReplaceAll(body, "/*VRL*/", rlv);
+    ReplaceAll(body, "/*LCS<*/", wbv + (mask ? F("X86_LCS_PRE(%u); ", mask) : std::string()));
     for (size_t p = body.find("/*LCS>"); p != std::string::npos; p = body.find("/*LCS>", p)) {
         const std::string site = body.substr(p + 6, 8);
-        const std::string post = F(" X86_LCS_POST(%u, 0x%su);", mask, site.c_str());
+        const std::string post = (mask ? F(" X86_LCS_POST(%u, 0x%su);", mask, site.c_str()) : std::string()) +
+                                 (vol ? " " + rlv : std::string());
         body.replace(p, 16, post);
         p += post.size();
     }
@@ -207,7 +235,12 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
         out += "\tconst uint32_t e_ebx = ctx.ebx, e_esi = ctx.esi, e_edi = ctx.edi, e_ebp = ctx.ebp;\n"
                "\t(void)e_ebx; (void)e_esi; (void)e_edi; (void)e_ebp;\n";
     }
-    body_ = CsrApply(std::move(body_), csr);
+    // [xbe] vol_locals (series a16): eax/ecx/edx/esp in locals in every function (CsrApply says where they sync)
+    const bool vol = an_.cfg.vol_locals;
+    if (vol)
+        out += "\tuint32_t l_eax = ctx.eax, l_ecx = ctx.ecx, l_edx = ctx.edx, l_esp = ctx.esp;\n"
+               "\t(void)l_eax; (void)l_ecx; (void)l_edx; (void)l_esp;\n";
+    body_ = CsrApply(std::move(body_), csr, vol);
     if (xc_used_)
         out += "\tdouble x87r0 = 0, x87r1 = 0, x87r2 = 0, x87r3 = 0, x87r4 = 0, x87r5 = 0, x87r6 = 0, x87r7 = 0;\n"
                "\tuint32_t x87t = 0; bool x87f = true;\n"
@@ -289,11 +322,12 @@ void CodeGen::EmitHooks(uint32_t va, bool after) {
         const Hook& h = it->second;
         if (h.after != after) continue;
         auto leave = [&](const Hook::Exit& x) {
-            if (x.ret) return F("ctx.esp += %d; return;", 4 + ret_bytes_);  // return address plus the ret n bytes
+            if (x.ret) return F("ctx.esp += %d; /*RET*/return;", 4 + ret_bytes_);  // return address plus the ret n bytes
             return (x.to <= va ? std::string("X86_BARRIER(); ") : std::string()) + Target(x.to);
         };
         Line("\tX86_SAVE_FLAGS();");
-        std::string reload = "cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;";
+        // /*VRL*/: [xbe] vol_locals reloads its locals there (the hook may change the registers)
+        std::string reload = "cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf; /*VRL*/";
         if (!h.Returns()) {
             Line(F("\t%s(ctx, base); %s", h.call.c_str(), reload.c_str()));
         } else {

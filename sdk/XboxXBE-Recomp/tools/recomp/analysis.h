@@ -47,6 +47,9 @@ struct Config {
     // MPayne-nx (2026-11-29): [xbe] csr_locals = true: functions the convention survey finds eligible keep ebx, esi,
     // edi and ebp in host locals across their calls (analysis.h, CsrSurvey; codegen_emit.cpp). Off by default
     bool csr_locals = false;
+    // MPayne-nx (2026-11-29, series a16): [xbe] vol_locals = true: every function keeps eax, ecx, edx and esp in host
+    // locals, written back to the context before each call and exit and read back after each call (codegen_emit.cpp)
+    bool vol_locals = false;
     bool pointer_seeds = true;
     std::multimap<uint32_t, Hook> hooks;
     std::map<uint32_t, uint32_t> function_ends;          // declared entries, exclusive decode limit or 0

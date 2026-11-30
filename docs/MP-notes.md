@@ -2466,3 +2466,31 @@ write them down, and keep going")
 - **Shipped as 0.1.31** (my decision: a clean ABBA, the code unchanged). What the gain says: the instruction side
   costs real time here (27 MB of code), so a wider hot list (more levels, and the port's own hot natives and runtime)
   and the order inside the hot region are the next layout candidates.
+
+## Volatile registers in locals (series a16; 2026-11-29 from 18:50)
+
+- **A correction to "dropped before trying" above:** the restrict lets GCC forward loads of the context, but a
+  context field stays memory: every write to `ctx.eax` is a store (GCC keeps memory in registers only across loops,
+  store motion). P3 by register (`prof_gpr.py`, the 150 hottest recompiled functions, 57 % of the title's thread):
+  context register accesses 9.5 % of the thread; esp 2.98 %, ecx 2.03 %, eax 1.68 %, edx 0.69 %, the four csr
+  registers 2.1 % (functions the rules leave out); the stores away from any call alone: eax 1.35, esp 0.97, ecx 0.94,
+  edx 0.49 % of the thread.
+- **`[xbe] vol_locals`** (recompiler, my decision; `XBE_VOL_LOCALS=0/1` overrides it for a trial): every function
+  keeps eax/ecx/edx/esp in host locals. CsrApply writes them back to the context wherever control or the context
+  leaves the function's code: before each call (the `/*LCS<*/` marker), each runtime helper (rep movs/stos, cpuid,
+  privileged instructions), each hook (the `X86_SAVE_FLAGS();` before it), each trap, each tail transfer (the same
+  anchor), each jump to a kernel import and each `ret` (a new `/*RET*/` marker); it reads them back after each call,
+  helper and hook (`/*VRL*/` after a hook). A call's return address goes onto the context's esp after the write-back
+  (`X86_CPUSH32`), every other push moves the local (`X86_LPUSH32`). Nothing else in the generated code passes the
+  context to anything that reads those four (checked: the calls, `x86_resume` in the catch outside the body, the x87
+  helpers, which touch only the FPU state, traps, helpers, kernel calls, the three hooks). No analysis is needed: the
+  context is exact at every point another function or the runtime can see it.
+- **PC:** the five levels with vsync off (`lcs_novsync.ps1`): each loaded, 60 fps, 0 poison reports, 0 errors, 0
+  crashes. The NRO grew 45 KB (the write-back sequences).
+- **Series a16 on the console** (AZ_vol fac4871c against 0.1.31, ABBA): Y17 0.1.31 19.433, Y18 AZ 19.236, Y19 AZ
+  19.283 ms; Y20 (0.1.31) was invalid: the level's A was lost and the menu ran its attract film (`Attract00.bik`, no
+  level load in the log), so its control ran again as Y21: 19.450 ms. 0 errors in every log. **19.260 against 19.442
+  ms, 0.18 ms less (0.9 %)**. Checks: Hotel II-1 (X6) 40 of 40 frame windows at 60.0 fps, 0 errors, the usual
+  load-time stalls; Resume Game without developer mode (V8) loaded the latest autosave, 0 errors. The card restored.
+- **Shipped as 0.1.32** (my decision): `vol_locals = true` in game.toml (regenerated from it: byte-identical to the
+  measured build's code).

@@ -106,6 +106,9 @@ static bool LoadConfig(const fs::path& path, Config& cfg, const fs::path& xdk_di
     if (auto v = t["xbe"]["partitions"].value<int64_t>()) cfg.partitions = uint32_t(*v);
     if (auto v = t["xbe"]["gap_fill"].value<bool>()) cfg.gap_fill = *v;
     if (auto v = t["xbe"]["csr_locals"].value<bool>()) cfg.csr_locals = *v;
+    if (auto v = t["xbe"]["vol_locals"].value<bool>()) cfg.vol_locals = *v;
+    // XBE_VOL_LOCALS=0/1 overrides it for a trial build
+    if (const char* e = std::getenv("XBE_VOL_LOCALS")) cfg.vol_locals = std::strcmp(e, "0") != 0;
     if (auto v = t["xbe"]["pointer_seeds"].value<bool>()) cfg.pointer_seeds = *v;
     if (auto a = t["xbe"]["code_sections"].as_array())
         for (auto& i : *a)

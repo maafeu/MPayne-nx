@@ -169,6 +169,16 @@ extern "C" bool x86_inline_on;
         ctx.esp -= 4;            \
         X86_MEM32(ctx.esp) = _v; \
     } while (0)
+// MPayne-nx (2026-11-29), [xbe] vol_locals: a function keeps eax/ecx/edx/esp in host locals (l_*), written back to the
+// context before every call and exit and reloaded after every call. A call's return address goes onto the context's
+// esp after that write-back (X86_CPUSH32); every other push moves the local esp (X86_LPUSH32)
+#define X86_CPUSH32(v) X86_PUSH32(v)
+#define X86_LPUSH32(v)           \
+    do {                         \
+        uint32_t _v = (v);       \
+        l_esp -= 4;              \
+        X86_MEM32(l_esp) = _v;   \
+    } while (0)
 
 #define X86_SAVE_FLAGS() (ctx.cf = cf, ctx.zf = zf, ctx.sf = sf, ctx.of = of, ctx.pf = pf)
 #define X86_LOAD_FLAGS() uint32_t cf = ctx.cf, zf = ctx.zf, sf = ctx.sf, of = ctx.of, pf = ctx.pf
