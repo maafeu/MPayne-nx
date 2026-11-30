@@ -58,6 +58,12 @@ call = "MpPrefetchNextObject"
 # (2026-11-30, series a29) 0x13AB90's search of the later objects' records for each record's key, done in one pass
 # (src/game/mp.cpp MpLastUseSearch; 0.23 ms a frame in Docks B-2): on_true goes on where the loop exits. The second
 # hook compares the loop's own result with the native's when test_shadow runs the loop
+# (2026-11-30, series a32) the head of 0x13E150's walk over a list of objects it casts: the next nodes and object
+# prefetched (src/game/mp.cpp MpPrefetchCastList; reads and prefetches only). ab_target "pfcast" turns it off in B
+[[hook]]
+at = 0x13E1C0
+call = "MpPrefetchCastList"
+
 [[hook]]
 at = 0x13B19B
 call = "MpLastUseSearch"

@@ -117,7 +117,9 @@ static std::string CsrApply(std::string body, uint8_t mask, bool vol, bool vol_a
     }
     ReplaceAll(body, "X86_SAVE_FLAGS();", "X86_SAVE_FLAGS(); " + wb + wbv);
     ReplaceAll(body, "/*RET*/", wbv);
-    ReplaceAll(body, "/*VRL*/", rlv);
+    // after a hook: the registers read back, and (series a32) the callee-saved ones' context copies the caller's again,
+    // as after a helper (a plain hook may now sit in a function that keeps them in locals)
+    ReplaceAll(body, "/*VRL*/", rl + rlv);
     ReplaceAll(body, "/*LCS<*/", wbv + (mask ? F("X86_LCS_PRE(%u); ", mask) : std::string()));
     // rlv without esp, for the calls whose callee's stack effect is known (/*ESP+n*/): esp computed (X86_ESP_POST)
     std::string rlv_noesp = rlv;

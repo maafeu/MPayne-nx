@@ -972,7 +972,11 @@ void Analysis::CsrSurvey(const std::string& path, std::unordered_map<uint32_t, u
         callee_reads(funcs.size(), 0);
     for (size_t i = 0; i < funcs.size(); i++) {
         for (uint32_t va : bodies[i]) {
-            if (cfg.hooks.count(va)) has_hook[i] = 1;
+            // (series a32) only a hook with an exit (on_true / on_false) excludes: a plain one sees the function's
+            // registers written back before it and the caller's put back after it (codegen_emit.cpp CsrApply, /*VRL*/),
+            // as a runtime helper does; one with an exit may leave the function without its epilogue
+            for (auto [h, e] = cfg.hooks.equal_range(va); h != e; ++h)
+                if (h->second.Returns() || std::getenv("XBE_CSR_NO_HOOKS")) has_hook[i] = 1;
             const Insn& info = insns_.at(va);
             if (info.flow == Flow::Call) {
                 if (info.target == kSehProlog || info.target == kEhProlog) has_eh[i] = 1;

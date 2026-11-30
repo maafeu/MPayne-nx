@@ -168,6 +168,28 @@ void MpPrefetchNextObject(X86Context& ctx, uint8_t* base) {
     }
 }
 
+// MPayne-nx (2026-11-30, series a32) [[hook]] at 0x13E1C0, the head of 0x13E150's walk over the same kind of list
+// (esi the node: next at +0, object at +8; the head from 0x2EFDD0, as 0x23BFC6's): each object is cast (0x2C7140, the
+// cast native) and most casts fail, so the walk is a chain of misses, the node and then the object's vtable word (in
+// the profile of Docks B-2, prof_280, 43 % and 32 % of the function's samples, 0.22 ms a frame). Here the next node's
+// line is prefetched, and from it (prefetched one pass before) the node after that and the next object's first line.
+// Prefetches only; the reads are of nodes the walk reads anyway. ab_target "pfcast": the B halves do nothing here
+namespace game {
+bool g_pfcast_on = true;
+}
+void MpPrefetchCastList(X86Context& ctx, uint8_t* base) {
+    if (!game::g_pfcast_on) return;
+    uint32_t next;
+    std::memcpy(&next, base + ctx.esi, 4);
+    if (!next) return;
+    __builtin_prefetch(base + uint64_t(next));
+    uint32_t n2, obj;
+    std::memcpy(&n2, base + uint64_t(next), 4);
+    std::memcpy(&obj, base + uint64_t(next) + 8, 4);
+    if (n2) __builtin_prefetch(base + uint64_t(n2));
+    if (obj) __builtin_prefetch(base + uint64_t(obj));
+}
+
 // MPayne-nx (2026-11-29) [[hook]] at 0xBC0A5, the XBE's entry: the game's scope profiler ("Remedy Library") opens a
 // scope at 0xE7760 and closes it at 0xE6C70 (298 call sites; 2.5-3 % of the title's thread in 0.1.27's profile, with
 // its timer reads), each testing the byte at 0x46FF0C, which the XBE's data sets to 1 and no code writes. Its state

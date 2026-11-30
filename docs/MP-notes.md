@@ -2764,3 +2764,24 @@ write them down, and keep going")
 - **Checks of BK_bundle (2d697eea):** Subway Station B-3 (X11) 40 of 40 frame windows at 60.0 fps, 0 errors, the usual
   load stalls; Resume Game without developer mode (V13) loaded the Subway autosave X11 wrote, 0 errors. **Shipped as
   0.1.37** (my decision).
+
+## Plain hooks in register-local functions; 0x13E150's cast walk (series a32; 2026-11-30 from 08:40)
+
+- **0x13E150** (1.11 % of the thread in Docks B-2, P7; 0.22 ms a frame, almost nothing in B-1): an outer loop over
+  cells, each giving a list (0x2EFDD0, the same list type 0x23BFC6 walks: next at +0, object at +8); for every node
+  the object is cast (0x2C7140, the cast native) and most casts fail, so the walk is a chain of misses: 43 % of its
+  samples on the node's load, 32 % on the object's vtable word.
+- **The recompiler (my decision):** a hook used to exclude its whole function from csr_locals (hooks read the
+  context). A plain (void) hook now does not: before it the function's registers are written back (as before, at the
+  `X86_SAVE_FLAGS();` the hook line starts with), and after it they are read back and the context's copies of the
+  callee-saved four set to the caller's again (the `/*VRL*/` marker now gets the helpers' `rl` as well as `rlv`), the
+  same wrap a runtime helper gets. Hooks with an exit (on_true / on_false) still exclude, since they may leave the
+  function without its epilogue (`XBE_CSR_NO_HOOKS=1` excludes all, as before). 14,916 functions (14,913).
+- **MpPrefetchCastList**, a plain hook at 0x13E1C0 (the walk's head; 0x13E150 keeps its four registers in locals with
+  it): the next node's line prefetched, and from that node (prefetched a pass before) the node after it and the next
+  object's first line. Reads and prefetches only. ab_target "pfcast" does nothing in B halves.
+- **Checks of BL_pfcast (60c04390) on the PC:** the poison run over five levels 0 reports, 0 errors, no crash; Docks
+  B-2 0 errors at 60 fps. **Console in-run A/B (PF1) not run:** the card was prepared (BL_pfcast, pfcast.toml,
+  developer file on), the launch was then not permitted in this session, and the card was restored (0.1.37's NRO and
+  settings, developer file .off). The hook stays in, and the A/B is the first run of the next console series. Not
+  shipped: 0.1.37 is the release.
