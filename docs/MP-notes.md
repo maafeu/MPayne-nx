@@ -2757,3 +2757,10 @@ write them down, and keep going")
   ms: **0.04 ms**, every A half under every B half, 0 errors. Kept on.
 - **The hot list** came from P3 and P2 (Docks B-1): 83 functions sampled in P7 (Docks B-2) were not in it, 1.56 % of
   the thread there (0x13E150 alone 1.11 %). Rebuilt from P2-P7, each profile against its own build's ELF.
+- **The bundle** (the search hook, the 512-entry caches and the hot list of 1,477 functions; BK_bundle 2d697eea).
+  **Release ABBA in Docks B-2 (a31, against 0.1.36 b3f2ebe4):** Y42 0.1.36 19.537, Y43 BK 19.336, Y44 BK 19.246, Y45
+  0.1.36 19.489 ms, 0 errors: **19.291 against 19.513 ms, 0.22 ms less (1.1 %)**, both BK runs under both controls.
+  The two in-run gains add to 0.105 ms, so the wider hot list likely brought about 0.12 ms in B-2.
+- **Checks of BK_bundle (2d697eea):** Subway Station B-3 (X11) 40 of 40 frame windows at 60.0 fps, 0 errors, the usual
+  load stalls; Resume Game without developer mode (V13) loaded the Subway autosave X11 wrote, 0 errors. **Shipped as
+  0.1.37** (my decision).
