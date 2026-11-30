@@ -45,7 +45,17 @@ constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a
 
 enum class WaitFor : uint8_t { ReadBack, Resource, Fence, Flush, Copy, Frame, Count };
 
-enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport, Overlay };
+enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport, Overlay,
+                          SnapCheck };
+
+// MPayne-nx (2026-11-30, series a26): the vertices a draw reads from a hot vertex buffer (one the title locks again
+// while the draw waits in the queue) are copied at the draw into this ring of guest memory, and the draw reads the copy
+// through a header of its own: the title's lock then has nothing to wait for. A half of the ring is written again only
+// once the batches that read it are done; when one is not, the draw reads the buffer itself as before
+constexpr uint32_t kSnapRing = 4u << 20;
+constexpr uint32_t kSnapHalf = kSnapRing / 2;
+constexpr uint32_t kSnapMax = 1u << 20;  // a draw's range over this is read in place
+constexpr uint32_t kSnapPad = 64;        // bytes past the range: an element that runs past its vertex's stride
 
 struct Cmd {
     Op op;
@@ -174,7 +184,11 @@ public:
 
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override {
         auto t = Clock::now();
-        SendState(s);
+        // (series a26) the hot streams' vertices copied for this draw (SnapStreams): their headers, 0 for a stream read
+        // in place
+        std::array<uint32_t, 16> snap{};
+        const bool snapped = count && !(vsnap_ab_ && app::AbB()) && SnapStreams(s, start, count, indices, snap);
+        SendState(s, snapped ? &snap : nullptr);
         Cmd c{Op::Draw};
         c.a = prim;
         c.b = start;
@@ -187,9 +201,13 @@ public:
         for (uint32_t tex : s.textures) Use(tex);
         for (uint32_t pal : s.palettes) Use(pal);
         bool hot = false;
-        for (const auto& st : s.streams) {
+        for (size_t i = 0; i < s.streams.size(); i++) {
+            const auto& st = s.streams[i];
+            // a stream read from its copy leaves the buffer free for the title's next lock (with test_shadow the lock
+            // waits as before, so SnapCheck can compare the copy with what the buffer holds at the draw)
+            if (snap[i] && !check_marks_) continue;
             Use(st.vb);
-            hot = hot || (st.vb && Hot(st.vb));
+            hot = hot || (st.vb && !snap[i] && Hot(st.vb));
         }
         Use(s.rt.header);
         Use(s.zs.header);
@@ -249,6 +267,13 @@ public:
         ab_marks_ = set.ab_seconds && set.ab_target == "state";
         esub_ab_ = set.ab_seconds && set.ab_target == "esub";
         spin_ab_ = set.ab_seconds && set.ab_target == "wspin";
+        vsnap_ab_ = set.ab_seconds && set.ab_target == "vsnap";
+        if (++snap_presents_ % 600 == 0)
+            LOGI("render thread: vertex copies %.1f a frame (%.1f KB), %.2f read in place for want of room; checked "
+                 "%llu, %llu differ", double(snap_n_) / 600, double(snap_bytes_) / 600 / 1024,
+                 double(snap_fallback_) / 600, (unsigned long long)snap_checked_.load(),
+                 (unsigned long long)snap_diff_.load());
+        if (snap_presents_ % 600 == 0) snap_n_ = snap_bytes_ = snap_fallback_ = 0;
         if (game::Opt().test_shadow && !check_marks_)
             LOGI("render thread: the state's marks are checked against the whole state at every send");
         check_marks_ = game::Opt().test_shadow;
@@ -445,7 +470,8 @@ private:
     }
 
     // what changed since the last command, in 64 byte pieces
-    void SendState(const State& s) {
+    // snap: (series a26) the headers of the streams read from their copies this draw, 0 for the others
+    void SendState(const State& s, const std::array<uint32_t, 16>* snap = nullptr) {
         const uint8_t* now = reinterpret_cast<const uint8_t*>(&s);
         Cmd c{Op::State};
         size_t first = cur_->bytes.size();
@@ -499,7 +525,8 @@ private:
         for (size_t i = 0; i < 4; i++) palettes[i] = Header(s.palettes[i]);
         Delta(&sent_.palettes, &palettes, sizeof(palettes));
         auto streams = s.streams;
-        for (auto& st : streams) st.vb = Header(st.vb);
+        for (size_t i = 0; i < streams.size(); i++)
+            streams[i].vb = snap && (*snap)[i] ? (*snap)[i] : Header(streams[i].vb);
         Delta(&sent_.streams, &streams, sizeof(streams));
         Surface rt = s.rt;
         Surface zs = s.zs;
@@ -521,6 +548,89 @@ private:
         c.data = uint32_t(first);
         c.size = uint32_t(cur_->bytes.size() - first);
         cur_->cmds.push_back(c);
+    }
+
+    // (series a26) n bytes of the snapshot ring for the batch being recorded, 0 when the half it reaches is still read
+    // by a batch the render thread has not finished (the draw then reads its buffer in place)
+    uint32_t SnapAlloc(uint32_t n) {
+        if (!snap_ring_) {
+            snap_ring_ = mem::AllocContiguous(kSnapRing, 0, 0xFFFFFFFF, 0x1000, true);  // host: the Xbox has none
+            if (!snap_ring_) return 0;
+        }
+        n = (n + 63) & ~63u;
+        if (n > kSnapHalf) return 0;
+        uint32_t pos = snap_at_;
+        if (pos + n > kSnapRing) pos = 0;
+        const uint64_t done = done_.load(std::memory_order_acquire);
+        const uint32_t h0 = pos / kSnapHalf, h1 = (pos + n - 1) / kSnapHalf;
+        for (uint32_t h = h0; h <= h1; h++)
+            if (int(h) != snap_half_ && snap_half_id_[h] > done) return 0;
+        for (uint32_t h = h0; h <= h1; h++) snap_half_id_[h] = cur_->id;
+        snap_half_ = int(h1);
+        snap_at_ = pos + n;
+        return snap_ring_ + pos;
+    }
+
+    // (series a26) each hot vertex buffer the draw reads: the vertex range it reads (the input assembler's, gpu/vertex.cpp
+    // Assemble: the start and count, or the indices' lowest to highest plus base_vertex) times the stream's stride, and
+    // kSnapPad bytes more, copied into the ring; snap[i] a header like the buffer's whose data address is the copy's
+    // less the range's offset, so every address the assembler forms falls in the copy. False when none was copied.
+    // A stream without its own stride, a buffer outside contiguous memory or a range over kSnapMax is read in place
+    bool SnapStreams(const State& s, uint32_t start, uint32_t count, const uint8_t* indices,
+                     std::array<uint32_t, 16>& snap) {
+        bool any_hot = false;
+        for (const auto& st : s.streams) any_hot = any_hot || (st.vb && Hot(st.vb));
+        if (!any_hot) return false;
+        uint32_t first = start, span = count;
+        if (indices) {
+            uint16_t lo = 0xFFFF, hi = 0;
+            for (uint32_t i = 0; i < count; i++) {
+                uint16_t v;
+                std::memcpy(&v, indices + size_t(i) * 2, 2);
+                lo = std::min(lo, v);
+                hi = std::max(hi, v);
+            }
+            first = uint32_t(lo) + s.base_vertex;
+            span = uint32_t(hi) - lo + 1;
+        }
+        std::vector<uint32_t> checks;
+        bool any = false;
+        for (size_t i = 0; i < s.streams.size(); i++) {
+            const auto& st = s.streams[i];
+            if (!st.vb || !st.stride || !Hot(st.vb) || (kernel::R32(st.vb) & 0x70000) != 0) continue;
+            const uint32_t data = kernel::R32(st.vb + 4);
+            const uint64_t off = uint64_t(first) * st.stride, len = uint64_t(span) * st.stride;
+            if (data >= mem::kPhysicalSize || data + off + len > mem::kPhysicalSize || len > kSnapMax) {
+                snap_fallback_++;
+                continue;
+            }
+            const uint32_t pad = uint32_t(std::min<uint64_t>(kSnapPad, mem::kPhysicalSize - (data + off + len)));
+            const uint32_t bytes = uint32_t(len) + pad;
+            const uint32_t at = SnapAlloc(bytes);
+            const uint32_t at_pa = at ? mem::PhysicalFromVirtual(at) : 0;
+            if (!at || at_pa < off) {
+                snap_fallback_++;
+                continue;
+            }
+            const uint32_t live = mem::VirtualFromPhysical(uint32_t(data + off));
+            std::memcpy(kernel::HostPtr(at), kernel::HostPtr(live), bytes);
+            uint8_t h[kHeaderBytes] = {};
+            std::memcpy(h, kernel::HostPtr(st.vb), 12);
+            const uint32_t dw = at_pa - uint32_t(off);
+            std::memcpy(h + 4, &dw, 4);
+            snap[i] = Scratch(h, kHeaderBytes);
+            any = true;
+            snap_n_++;
+            snap_bytes_ += bytes;
+            if (check_marks_) checks.insert(checks.end(), {live, at, uint32_t(len)});
+        }
+        if (!checks.empty()) {
+            Cmd c{Op::SnapCheck};
+            c.a = uint32_t(checks.size() / 3);
+            c.data = Put(checks.data(), checks.size() * 4);
+            cur_->cmds.push_back(c);
+        }
+        return any;
     }
 
     // the hot vertex buffers (WaitResource, Draw): a handful at most, the newest replacing the oldest
@@ -634,6 +744,20 @@ private:
                 break;
             }
             case Op::Draw: inner_->Draw(state_, c.a, c.b, c.c, c.d ? data : nullptr); break;
+            case Op::SnapCheck:
+                // test_shadow: the title's lock waited for this draw as before, so the buffer holds now what the draw
+                // read before series a26; the copy the draw reads must be the same bytes
+                for (uint32_t k = 0; k < c.a; k++) {
+                    uint32_t rec[3];  // the buffer's range, the copy, the bytes
+                    std::memcpy(rec, data + size_t(k) * 12, 12);
+                    snap_checked_.fetch_add(1, std::memory_order_relaxed);
+                    if (std::memcmp(kernel::HostPtr(rec[0]), kernel::HostPtr(rec[1]), rec[2]) != 0) {
+                        snap_diff_.fetch_add(1, std::memory_order_relaxed);
+                        LOG_FIRST(16, "render thread: a vertex copy differs from its buffer at the draw (buffer %08X, "
+                                  "copy %08X, %u bytes)", rec[0], rec[1], rec[2]);
+                    }
+                }
+                break;
             case Op::Clear: inner_->Clear(state_, c.a, c.size ? data : nullptr, c.b, c.c, c.f, c.d); break;
             case Op::Copy: inner_->Copy(c.s1, c.s2, c.a, c.b, c.c); break;
             case Op::Present: inner_->Present(c.s1); break;
@@ -690,6 +814,14 @@ private:
     std::array<uint32_t, 8> hot_{};  // vertex buffers a lock waited on in the unsent batch (Draw sends after them)
     uint32_t hot_next_ = 0;
     bool esub_ab_ = false, spin_ab_ = false;  // in-run A/Bs "esub" and "wspin": their B halves as before
+    // (series a26) the vertex snapshots (SnapStreams): the ring, where the next copy goes, the half written last and the
+    // last batch that reads each half; the in-run A/B "vsnap" (B halves read in place); counts for the log
+    uint32_t snap_ring_ = 0, snap_at_ = 0;
+    int snap_half_ = -1;
+    uint64_t snap_half_id_[2] = {0, 0};
+    bool vsnap_ab_ = false;
+    uint64_t snap_n_ = 0, snap_bytes_ = 0, snap_fallback_ = 0, snap_presents_ = 0;
+    std::atomic<uint64_t> snap_checked_{0}, snap_diff_{0};
     Clock::time_point res_waits_t0_ = Clock::now();
     std::unordered_set<uint32_t> written_;  // surfaces drawn since their last read-back, by data address
     std::unordered_set<uint64_t> logged_;   // perf diagnostic: read-backs named once, by address and kind

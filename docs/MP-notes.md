@@ -2646,3 +2646,43 @@ write them down, and keep going")
   shipped form. The 17 % on the instruction after the exponent tests was most likely the sampling's skid from the
   long-latency work before it (the half-float decode and its conversions), not a mispredicted branch. (The whole run
   at 18.53 against 0.1.35's 18.70 in a24 is the session's drift, which is why only the run's own A/B halves count.)
+
+## The render thread's resource waits: vertex copies at the draw (series a26; 2026-11-30 from 03:25)
+
+- **The profile of 0.1.35** (P5, `prof_261.bin`, BF_skin2's ELF): flat; 0x23BFC6 2.96 %, the skinning loop 2.91 %
+  (3.69 % before LoopV2), the particle set-up 2.46 %, 0x1B3C70 2.43 %, 0x235A60 1.76 %, 0x2E9960 1.62 %, `N220230`
+  1.58 %, `PartStep` 1.54 %, 0x10CCE0 1.44 % (1.84 % before the find native). The renderer's own log of Docks B-1: the
+  title's thread still **waits 0.38 ms a frame for resources (7 named waits)**: series a4 found them all to be locks
+  of three dynamic vertex buffers that a draw still in the queue reads (`esub` sends that draw at once, but the lock
+  still waits for the render thread to take it).
+- **Why the lock waits:** the render thread reads a draw's vertices from the title's memory when it runs the draw
+  (dk_backend.cpp `Put(stream_, b.src, b.bytes)`, gpu/vertex.cpp `AddRawBuffer` / `AssembleConverted`: the range
+  `first_vertex * stride` for `span * stride` bytes, through the header captured at the draw by `Header()`), so the
+  title must not refill the buffer before then.
+- **The change (`render_thread.cpp`, my decision):** at the draw, each *hot* buffer's range (the same `first_vertex`
+  and `span` the assembler uses: the start and count, or the indices' lowest to highest plus base_vertex) and 64 bytes
+  more are copied into a 4 MB ring of guest contiguous memory (`mem::AllocContiguous(..., host)`, as the UP ring),
+  and the draw's stream reads them through a header like the buffer's whose data address is the copy's less the
+  range's offset. The buffer is not marked as used by that draw, so the lock does not wait. A half of the ring is
+  written again only once the batches that read it are done; when one is not (or a stream has no stride of its own,
+  or the range is over 1 MB) the draw reads the buffer in place as before, never waiting for room. The bytes drawn are
+  the bytes at the draw, which is what the lock's wait guaranteed before, so the picture is the same.
+- **The check (test_shadow):** the copy is made and drawn from, but the buffer is still marked as used, so the lock
+  waits as before; a `SnapCheck` command just before the draw compares the copy with the buffer's range on the render
+  thread, i.e. with exactly what the draw read before this change. ab_target "vsnap" reads in place in B halves. A
+  log line every 600 frames: copies a frame, KB, ranges read in place for want of room, checked, differ.
+- **PC, five levels with the check on (test_shadow, vsync off):** Docks B-1 12.0 copies a frame (97.8 KB), **57,696
+  copies compared with the buffer at the draw, 0 differ**; p1_l4-3 15.0 a frame (115.6 KB), 34,616, 0 differ;
+  p3_l5-3 9,750 and p3_l2-1 1,086 compared, 0 differ; p1_l1b-3 had no hot buffer; no range ever read in place for
+  want of room; 0 errors, 0 crashes, every native's shadow 0 differ.
+- **Console (BH_vsnap b3f2ebe4):** VS1, the check in Docks B-1: 12.0 copies a frame (97.8 KB), **14,439 compared, 0
+  differ**, 0 errors. VA1, the in-run A/B (vsnap.toml): **A (the copies) 18.35-18.36, B (in place) 18.76-18.77 ms in
+  every half: 0.41 ms**; the renderer's line: the title's resource waits 0.00 ms a frame in A halves, 0.39 in B.
+  More than the waits themselves: without them the hot draws no longer go out early in batches of their own (esub),
+  and the title's thread no longer stalls the render thread's queue behind it.
+- **Release ABBA (a27, against 0.1.35 3766e8c6):** Y38 0.1.35 18.751, Y39 BH 18.379, Y40 BH 18.246, Y41 0.1.35 18.713
+  ms, 0 errors: **18.313 against 18.732 ms, 0.42 ms less (2.2 %)**, both BH runs under both controls.
+- **Checks of BH_vsnap (b3f2ebe4):** Hotel II-1 (X10) 40 of 40 frame windows at 60.0 fps, 0 errors, the usual load
+  stalls (no hot buffer there in steady play: 0 copies a frame, the path unchanged); Resume Game without developer
+  mode (V12) loaded the Hotel autosave X10 wrote, 0 errors. **Shipped as 0.1.36** (my decision: the copy compared
+  equal on both machines, the in-run A/B and the release ABBA agree at 0.41-0.42 ms).
