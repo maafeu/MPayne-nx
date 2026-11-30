@@ -2560,3 +2560,13 @@ write them down, and keep going")
   its debug information, where x86_ops.h's new macro moved line numbers); the code is the same. Checks on fa131167:
   Subway Station B-3 (X7) 40 of 40 windows at 60.0 fps, 0 errors; Resume Game without developer mode (V9) loaded the
   latest autosave, 0 errors. The card restored, then 0.1.33 put on it.
+
+## 0.1.33 in the PC sweep's heaviest level (series a20; 2026-11-29 23:20)
+
+- **The Military Bunker-1** (`p3_l3-1`, the PC sweep's heaviest level, 4.2 ms of game work there; LV1, 0.1.33,
+  none.toml, handheld at stock, no input after the opening pages): the in-run halves of steady play after the level
+  settled (11-14) all **16.67 ms, held at 60 by vsync** (longest frame 23.7 ms), 0 errors. Slow windows (game 36-60
+  ms a frame, 250-298 s) were the opening in-engine cutscene's end, the checkpoint's autosave (263 s), Max shot
+  while standing idle, his death camera and a reload (a 1.9 s frame): the screenshots show the letterboxed cutscene at
+  60 s and Max dead at the end. Not steady play, and not comparable across builds; a scripted survey that plays
+  (moves, fires) would be needed to measure fights. The card restored (0.1.33, developer file `.off`).
