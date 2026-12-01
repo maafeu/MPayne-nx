@@ -3309,3 +3309,47 @@ at the first Reset; no drop in play.
   time stops at 16.67. The in-run A/B's half lines now log it as `cpu X.XXX ms` a frame (`app::ThreadCpuMs`: the
   Switch's thread tick count; GetThreadTimes on the PC; d3d8.cpp `AbHalves`, sampled at the game's Swap, which runs
   on the title thread). `cg_halves.py` prints the cpu means beside the frame means.
+
+## The autosave's card requests; the console asleep (series a43; 2026-12-01 from 10:35)
+
+- **The console:** asleep from about 07:50. Its bot answered for about a minute at 10:35 and again at 10:50, then
+  slept again (ping: host unreachable). A HOME press in the 10:50 window did not wake it. These are the console's own
+  network wakes in sleep; nothing on the network can wake it fully, so the series waits for the user. A watcher
+  (`w_wake2.sh`, scratchpad) asks the bot every 30 s, presses nothing, and notes each window in `times.txt`.
+- **P9's `svcSendSyncRequest` on the game thread (1.07 %)** was the card's file system, not the clock: `fsFileRead`
+  under `fread` 0.48 %, file opens and their probes 0.2 %, a few writes. 0.1.42's `files_in_memory` already took the
+  streamed reads. (The 1 ms clock thread's `Now100ns` runs on its own thread.)
+- **x87 precision:** each x87 operation carries `x87f ? r : (double)(float)r`. GCC tests the control word once per block
+  (`tst w0, #0x300`) and keeps two copies of the block, so the double path has no conversions on its chain. Not a
+  target.
+- **Rooftops-1's opening on the PC** (mp_310, `MP_PC_PROF=1`, 0 errors): the game at 3.9-4.0 ms a frame from 62 to
+  72 s, against 2.7-2.8 in steady play. The PC profiler's samples are too coarse to rank this (1 ms samples, about 60
+  busy samples a second). The opening needs a console profile (`prof.toml`'s `profile_after 150` covers it, since the
+  console's opening started at 151.8 s).
+- **The checkpoint autosave's long frame** (170 ms in D3, 289 ms in D2, on the game thread):
+  - D3's log shows the steps: `LastSave.txt`, `SaveMeta.xbx`, `SaveImage.xbx`, a SHA, then `SaveData.Mps` (273 KB
+    written in 20.6 ms). Each open came 15-30 ms after the step before it, and a 4-byte write took 9.6 ms.
+  - **The opens.** P9's chains under `fsdev_stat` show what one `stat()` of a file costs on the card: the entry type,
+    an open, its size, a close, its time stamp, and a time-service call to convert the stamp. That is about six
+    requests. An open of a save file asked three or four of those: MatchCase's `exists` for each part, then `exists`
+    and `is_directory`.
+  - **The writes.** The PC trace (`MP_FILE_TRACE=Save`, mp_311) shows `SaveImage.xbx` written in eight sequential
+    writes (12, 4, 4, 4, 8, 4, 2,012 and 2,048 bytes). Each write seeked first, and a seek flushes the stream, so each
+    write before the last went to the card as its own request. The 9.6 ms "slow write" was such a flush.
+- **The change** (runtime `kernel/files.cpp`, my decision; the same bytes read and written):
+  - `HostKindOf` asks whether a host path exists and whether it is a folder in one request on the Switch
+    (`fsdevTranslatePath`, then `fsFsGetEntryType`). Error 0x202 means no such path. Any other error, or a path with
+    a `.` part or a dot name, goes through `fs::status` as before. MatchCase, NtCreateFile (the file and its parent
+    folder), NtOpenFile, NtQueryFullAttributesFile and the D: cache's probe use it. `FillNetworkInfo` takes its
+    folder bit, time and size from one `stat()` instead of three.
+  - `File::write_at`: a write that continues where the last write ended no longer seeks, as reads already did
+    (`read_at`). A read and a write always seek between them, as C requires.
+  - Writable files get the 32 KB stream buffer as well (newlib gives them 1 KB). Size queries, cuts, renames,
+    `NtFlushBuffersFile` and the close all flush first, as before.
+- **PC checks (the new PC build):** mp_312, Rooftops-1 with its autosave: 0 errors, and the same writes in the
+  trace. `SaveData.Mps` is 253,474 bytes, as written. mp_313, Resume Game from that save: the game checked the save's
+  signature and loaded Rooftops-1, 0 errors.
+- **Emulator check of the Switch build** (BZ_files 5b1d3ff4, 28,243,874 bytes; emu_bz, Ryujinx, Rooftops-1 held 150
+  s): the level loaded, and the autosave wrote `SaveData.Mps` at 254,681 bytes, as written. 0 errors. The 200
+  "missing" lines are the same set as an earlier emulator run's (the new probe reports no false misses). The console
+  check (the autosave's frame, and Resume Game) waits for the console.

@@ -14,6 +14,9 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
 
 #include "app/app.h"
 #include "kernel/crypto.h"
@@ -55,6 +58,33 @@ std::string Normalize(std::string p) {
     return out;
 }
 
+// MPayne-nx (2026-12-01): whether a host path exists and whether it is a folder, asked once. On the Switch stat()
+// (behind fs::exists, fs::is_directory and fs::status) costs the card's file system about six requests for a file: its
+// entry type, an open, its size, a close, its time stamp, and the time service's conversion of it (P9's chains under
+// fsdev_stat). An open of a save file asked that three or four times (MatchCase's exists, then exists and
+// is_directory): the checkpoint autosave's 170-290 ms frame was mostly such requests. The entry type alone is one
+// request (fsFsGetEntryType) and answers both questions. A path it cannot answer (another error, a "." part or a name
+// starting with a dot) goes through fs::status, as everywhere else.
+enum class HostKind { None, File, Dir };
+HostKind HostKindOf(const fs::path& p) {
+#ifdef __SWITCH__
+    const std::string s = p.string();
+    if (s.find("/.") == std::string::npos && s.find("\\") == std::string::npos) {
+        FsFileSystem* dev = nullptr;
+        char path[FS_MAX_PATH] = {};
+        if (fsdevTranslatePath(s.c_str(), &dev, path) != -1 && dev) {
+            FsDirEntryType t;
+            const Result rc = fsFsGetEntryType(dev, path, &t);
+            if (R_SUCCEEDED(rc)) return t == FsDirEntryType_Dir ? HostKind::Dir : HostKind::File;
+            if (R_VALUE(rc) == 0x202) return HostKind::None;  // fs (module 2), description 1: no such path (ENOENT)
+        }
+    }
+#endif
+    std::error_code ec;
+    const fs::file_status st = fs::status(p, ec);
+    return fs::is_directory(st) ? HostKind::Dir : fs::exists(st) ? HostKind::File : HostKind::None;
+}
+
 // host lookup that ignores case on file systems that do not
 fs::path MatchCase(const fs::path& dir, const std::vector<std::string>& parts) {
     fs::path cur = dir;
@@ -66,7 +96,7 @@ fs::path MatchCase(const fs::path& dir, const std::vector<std::string>& parts) {
         }
         fs::path direct = cur / part;
         std::error_code ec;
-        if (fs::exists(direct, ec)) {
+        if (HostKindOf(direct) != HostKind::None) {
             cur = direct;
             continue;
         }
@@ -92,6 +122,12 @@ struct File : Object {
     // and keeps the stream's buffer; UINT64_MAX after a write or when not known (a seek always comes between a write
     // and a read on the same stream)
     uint64_t read_at = UINT64_MAX;
+    // MPayne-nx (2026-12-01): the same for writes: where fp stands after a write, so a write that goes on from there
+    // needs no seek. A seek flushes the stream, so each of the autosave's small writes in a row (SaveImage.xbx: eight
+    // writes from 4 to 2,048 bytes) went to the card as a request of its own; now they gather in the stream's buffer
+    // until it fills, a seek elsewhere, a size query, a cut, a flush or the close. UINT64_MAX after a read or when not
+    // known
+    uint64_t write_at = UINT64_MAX;
     const Disc::Entry* entry = nullptr;  // on the disc image instead of a host path
     bool dir = false;
     uint64_t pos = 0;
@@ -172,6 +208,15 @@ void FillNetworkInfo(uint32_t out, uint64_t t, uint64_t size, bool dir) {
 }
 
 void FillNetworkInfo(uint32_t out, const fs::path& p) {
+#ifdef __SWITCH__
+    // MPayne-nx (2026-12-01): one stat for the three answers below (each stat is about six requests to the card)
+    struct stat st;
+    if (::stat(p.c_str(), &st) == 0) {
+        const bool d = S_ISDIR(st.st_mode);
+        FillNetworkInfo(out, uint64_t(st.st_mtime) * 10000000ull + 116444736000000000ull, d ? 0 : uint64_t(st.st_size), d);
+        return;
+    }
+#endif
     std::error_code ec;
     bool dir = fs::is_directory(p, ec);
     FillNetworkInfo(out, HostTime(p), dir ? 0 : HostSize(p, ec), dir);
@@ -209,9 +254,10 @@ bool UnderCd(const std::string& host) {
 HostInfo Probe(const fs::path& p) {
     HostInfo i;
     std::error_code ec;
-    i.exists = fs::exists(p, ec);
+    const HostKind k = HostKindOf(p);  // MPayne-nx (2026-12-01)
+    i.exists = k != HostKind::None;
     if (!i.exists) return i;
-    i.dir = fs::is_directory(p, ec);
+    i.dir = k == HostKind::Dir;
     i.time = HostTime(p);
     i.size = HostSize(p, ec);
     return i;
@@ -275,6 +321,8 @@ void Seek(FILE* fp, uint64_t pos) {
 // ambience (docks_loading_area.wav) is read 9,216 bytes at a time, about three times a second, and each read was
 // filled from the card one stream buffer at a time (the size is logged at the first reads, Transfer). Reads that go on
 // where the last ended no longer seek either, so the buffer serves them. The bytes read are the same.
+// (2026-12-01) Writable files too (newlib gives them 1 KB): with writes in a row no longer seeking (File::write_at),
+// a save's small writes gather into one request. The bytes written are the same.
 static void ReadBuffer(FILE* fp) {
 #ifdef __SWITCH__
     std::setvbuf(fp, nullptr, _IOFBF, 32 * 1024);
@@ -331,6 +379,7 @@ void LoadInMemory(File& f) {
     Seek(f.fp, 0);
     const size_t got = size ? std::fread(buf->data(), 1, size_t(size), f.fp) : 0;
     f.read_at = UINT64_MAX;  // the stream has moved: a read through it seeks first
+    f.write_at = UINT64_MAX;
     if (got != size) {
         std::clearerr(f.fp);
         LOG_FIRST(8, "files: %s not kept in memory: %zu of %llu bytes read", f.xbox.c_str(), got,
@@ -584,8 +633,9 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         is_dir = i.exists && i.dir;
     } else {
         if (disposition != 1) ForgetCd(host);
-        exists = fs::exists(host, ec);
-        is_dir = exists && fs::is_directory(host, ec);
+        const HostKind k = HostKindOf(host);  // MPayne-nx (2026-12-01): one request on the Switch
+        exists = k != HostKind::None;
+        is_dir = k == HostKind::Dir;
     }
     bool want_dir = options & 1;
     uint32_t info = 1;  // FILE_OPENED
@@ -652,7 +702,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
             return kInvalidParameter;
     }
     // a file in a missing folder fails as on the console: XAPI probes saves with OPEN_ALWAYS
-    if (!exists && !fs::is_directory(fs::path(host).parent_path(), ec)) {
+    if (!exists && HostKindOf(fs::path(host).parent_path()) != HostKind::Dir) {
         IoStatus(iosb, kObjectPathNotFound, 0);
         return kObjectPathNotFound;
     }
@@ -661,7 +711,6 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     // (GENERIC_WRITE, GENERIC_ALL, MAXIMUM_ALLOWED, WRITE_DAC/OWNER, DELETE, FILE_WRITE_DATA/APPEND/EA/ATTRIBUTES)
     if (std::string(mode) == "r+b" && !(access & 0x520D0116u)) mode = "rb";
 #endif
-    bool read_only = std::string(mode) == "rb";
     // MPayne-nx (2026-11-30): an existing file opened without truncation by a handle that asks no write access (the
     // mask above) may be kept in memory (SetInMemoryFilter); any other open may change it. By the access asked, so the
     // PC (which opens such files "r+b") takes the same path as the Switch
@@ -674,16 +723,13 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
                       disposition, mode);
     }
     FILE* fp = std::fopen(host.c_str(), mode);
-    if (!fp && std::string(mode) == "r+b") {  // read only media
-        fp = std::fopen(host.c_str(), "rb");
-        read_only = true;
-    }
+    if (!fp && std::string(mode) == "r+b") fp = std::fopen(host.c_str(), "rb");  // read only media
     if (!fp) {
         LOGW("NtCreateFile: cannot open %s", host.c_str());
         IoStatus(iosb, kAccessDenied, 0);
         return kAccessDenied;
     }
-    if (read_only) ReadBuffer(fp);
+    ReadBuffer(fp);  // MPayne-nx (2026-12-01): writable files as well
     auto f = std::make_shared<File>();
     f->host = host;
     f->xbox = Normalize(name);
@@ -707,11 +753,16 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     Target t = Resolve(name, root);
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
     const std::string& host = t.host;
-    std::error_code ec;
     // MPayne-nx: below D:, the kept attributes (Info)
     const bool kept = !host.empty() && UnderCd(host) && CdCacheOn();
-    const HostInfo i = kept ? Info(host) : HostInfo{};
-    if (host.empty() || !(kept ? i.exists : fs::exists(host, ec))) {
+    // MPayne-nx (2026-12-01): one probe for both questions (HostKindOf)
+    HostInfo i = kept ? Info(host) : HostInfo{};
+    if (!kept && !host.empty()) {
+        const HostKind k = HostKindOf(host);
+        i.exists = k != HostKind::None;
+        i.dir = k == HostKind::Dir;
+    }
+    if (host.empty() || !i.exists) {
         LogMissing(name);
         IoStatus(iosb, kObjectNameNotFound, 5);
         return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
@@ -719,7 +770,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     auto f = std::make_shared<File>();
     f->host = host;
     f->xbox = Normalize(name);
-    f->dir = kept ? i.dir : fs::is_directory(host, ec);
+    f->dir = i.dir;
     if (!f->dir) {
 #ifdef __SWITCH__
         // as in NtCreateFile: only a handle that writes may lock the file on the card
@@ -727,10 +778,8 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
 #else
         f->fp = std::fopen(host.c_str(), "r+b");
 #endif
-        if (!f->fp) {
-            f->fp = std::fopen(host.c_str(), "rb");
-            if (f->fp) ReadBuffer(f->fp);
-        }
+        if (!f->fp) f->fp = std::fopen(host.c_str(), "rb");
+        if (f->fp) ReadBuffer(f->fp);  // MPayne-nx (2026-12-01): writable files as well
         if (!f->fp) return kAccessDenied;
         // MPayne-nx (2026-11-30): by the access asked, as in NtCreateFile (SetInMemoryFilter)
         if (a[1] & 0x520D0116u) {
@@ -807,6 +856,7 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
             Seek(f->fp, pos);
             const size_t got = std::fread(disk.data(), 1, n, f->fp);
             f->read_at = UINT64_MAX;
+            f->write_at = UINT64_MAX;
             bool same = got == n;
             for (uint32_t k = 0; same && k < n;) {
                 const uint32_t at = pages ? R32(pages + k / 0x1000 * 8) + k % 0x1000 : buf + k;
@@ -833,8 +883,10 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         if (len && !n) return Finish(*f, kEndOfFile, 0, event, apc, apc_ctx, iosb);
         return Finish(*f, kSuccess, n, event, apc, apc_ctx, iosb);
     }
-    // a read that goes on where the last read ended keeps the stream and its buffer (no seek; ReadBuffer)
-    if (f->fp && (write || f->read_at != pos)) Seek(f->fp, pos);
+    // a read that goes on where the last read ended keeps the stream and its buffer (no seek; ReadBuffer), and so does
+    // a write that goes on where the last write ended (MPayne-nx, 2026-12-01: File::write_at). Between a read and a
+    // write the stream always seeks, as C asks
+    if (f->fp && (write ? f->write_at != pos : f->read_at != pos)) Seek(f->fp, pos);
     uint32_t n = 0;
     while (n < len) {
         uint32_t at = pages ? R32(pages + n / 0x1000 * 8) + n % 0x1000 : buf + n;
@@ -862,7 +914,10 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         n += uint32_t(done);
         if (done < chunk) break;
     }
-    if (f->fp) f->read_at = !write && n == len ? pos + n : UINT64_MAX;
+    if (f->fp) {
+        f->read_at = !write && n == len ? pos + n : UINT64_MAX;
+        f->write_at = write && n == len ? pos + n : UINT64_MAX;
+    }
 #ifdef __SWITCH__
     // the stream buffers newlib gives (writable files) and ReadBuffer's (read-only ones), for the record
     if (f->fp && !write) LOG_FIRST(6, "files: %s read through a %d-byte stream buffer", f->xbox.c_str(), f->fp->_bf._size);
@@ -1108,7 +1163,7 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
         FillNetworkInfo(a[1], i);
         return kSuccess;
     }
-    if (t.disc ? !t.entry : t.host.empty() || !fs::exists(t.host, ec)) {
+    if (t.disc ? !t.entry : t.host.empty() || HostKindOf(t.host) == HostKind::None) {  // MPayne-nx (2026-12-01)
         LogMissing(name);
         return kObjectNameNotFound;
     }
