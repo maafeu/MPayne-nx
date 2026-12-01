@@ -1,6 +1,7 @@
 // Max Payne 2: what src/common needs from the game. No hooks on the game's functions yet: each one goes here (or in
 // its own file in this folder) with the address, what the function does and how that was found (docs/MP2-notes.md).
 #include <atomic>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -8,6 +9,7 @@
 #include "app/app.h"
 #include "common/options.h"
 #include "core/log.h"
+#include "kernel/kernel.h"
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -57,6 +59,28 @@ void FormatUtilityDrive() {
         removed += uint32_t(std::filesystem::remove_all(e.path(), rec));
     }
     LOGI("mp: utility drive Z: formatted as the XBE asks (init flag 2), %u entries removed", removed);
+}
+
+// MPayne-nx (2026-11-30), files_in_memory (options.h): the files the game streams from during play, read whole into
+// memory when it opens them for reading (runtime/kernel/files.cpp, SetInMemoryFilter): the music tracks, all opened at
+// boot (30 files, 154 MB) and read 9,216 bytes at a time while one plays, and the sounds it copies from the disc to Z:
+// at each level's load (about 290 files, 5-6 MB, none over 210 KB). A read from the card on the title's thread waited
+// for the card: in the console's runs of 2026-11-30, 15 reads of 50 ms to 1.3 s during play, all from these files
+void FilesInMemory() {
+    if (!Opt().files_in_memory) {
+        LOGI("mp: files_in_memory false: the music and Z:'s sounds are read from the card");
+        return;
+    }
+    kernel::SetInMemoryFilter([](const std::string& xbox) {
+        auto starts = [&xbox](const char* p) {
+            const size_t n = std::strlen(p);
+            if (xbox.size() < n) return false;
+            for (size_t i = 0; i < n; i++)
+                if (std::toupper(static_cast<unsigned char>(xbox[i])) != p[i]) return false;
+            return true;
+        };
+        return starts("D:\\DATA\\DATABASE\\MUSIC\\") || starts("Z:\\DATA\\DATABASE\\SOUNDS\\");
+    });
 }
 
 }  // namespace game

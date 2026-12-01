@@ -12,6 +12,7 @@
 namespace game {
 
 void FormatUtilityDrive();  // src/game/mp.cpp
+void FilesInMemory();       // src/game/mp.cpp
 
 namespace {
 
@@ -61,11 +62,13 @@ void Load(const void* table) {
     o.test_native = t["test_native"].value_or(o.test_native);
     o.test_shadow = t["test_shadow"].value_or(o.test_shadow);
     o.game_profiler = t["game_profiler"].value_or(o.game_profiler);
+    o.files_in_memory = t["files_in_memory"].value_or(o.files_in_memory);
 }
 
 // after the settings load, before boot
 void Init() {
     FormatUtilityDrive();  // MPayne-nx: the XBE's init flag 2 (src/game/mp.cpp)
+    FilesInMemory();       // MPayne-nx (2026-11-30): the music and Z:'s sounds read whole into memory (src/game/mp.cpp)
     BootLanguage();  // latched before the options can change the setting
     input::LoadBindings();
     audio::SetOutputMode(Opt().audio_output);

@@ -3122,3 +3122,56 @@ write them down, and keep going")
 - **Where 60 stands, handheld at stock, on 0.1.41:** every level tried holds it in steady play but Docks B-2
   (17.35 ms, about 57.6 fps) and Rooftops-1's opening stretch. The other thing a player sees is the card stalls on
   sound files read on the game thread.
+
+## The card stalls: the streamed files read whole into memory (series a38; 2026-11-30 from 20:55, the user's request)
+
+- **What the logs show** (45 console runs on 2026-11-30, about 5 minutes of play each; `files: slow read` lines, the
+  runtime's log of any transfer over 8 ms):
+  - Reads during play of 50 ms or more: 18. Of those, 4 took 0.8-1.3 s (in 3 runs), 7 took 100-160 ms, 7 took 50-100 ms.
+  - 14 of the 18 were `D:\data\database\music\noise\Docks_loading_area.wav`, the Docks' 3 MB ambience, read 9,216
+    bytes at a time while it plays. The other 4 were sounds the game copied to Z: and streams back (Tenements A-1's
+    fire and electric hum, Manor-1's dripping water).
+  - In steady play (after 200 s) the reads of 20 ms or more were 11 on D: (music) and 4 on Z:; the writes, one
+    autosave on U:. The game's copies to Z: happen at the level's load (up to 180 ms each, while it loads).
+  - Each such read stops the title's thread, so the picture stops with it. The 32 KB stream buffer (series a29) cut
+    the number of card reads but not the card's own pauses.
+- **What the game opens:** all 30 music tracks (154 MB) at boot, about 52 s in, kept open all session; then, at each
+  level's load, about 290 sounds copied from the disc to Z: and opened from there (5-6 MB, none over 210 KB).
+- **The change** (my decision; `files_in_memory = true` in the settings, false reads from the card as before):
+  - The runtime (`kernel/files.cpp`, `SetInMemoryFilter`) reads a file whole into memory when the title opens it
+    with no write access (by the access it asks for, so the PC takes the same path as the Switch), if the game's
+    filter takes its path and it is at most 32 MB. Reads on that handle are served from memory.
+  - The filter (`src/game/mp.cpp`, `FilesInMemory`): `D:\data\database\music\` and `Z:\data\database\sounds\`.
+  - Handles open on the same file share one copy (`std::weak_ptr` by host path). Opening the file to write, cutting,
+    renaming or deleting it drops the kept copy, so a later open reads it again.
+  - The file's handle stays open for its size and the rest. Nothing is read on another thread: the work moves to
+    the open (boot and the level loads), where the title already waits on the card.
+  - The cost: about 154 MB of the console's 2.5 GB headroom (the heap reaches about 680 MB of 3,189), and a longer
+    boot by the time the card takes to read 154 MB.
+  - `XBE_MEM_VERIFY=1` (a test aid) reads every served block from the file again and compares it with what the
+    title got.
+- **PC checks:**
+  - The five levels with poison and `XBE_MEM_VERIFY=1`: 0 reports, 0 errors, 0 crashes, no read over 8 ms during
+    play, no block that differed.
+  - With `MP_FILE_TRACE` on the Aesir level (`p3_l5-3`): every one of the 198 sound and music reads after the level
+    loaded came from memory (music on D:, copied sounds on Z:). The 503 reads from the file were all at boot and in
+    the load: the menu sounds, and the disc's sounds being copied to Z:. 485 served blocks compared, 0 differ.
+  - A first diagnostic showed which Z: opens are refused: the game's copies, which create the file write-only (access
+    40100000, overwrite-if). Their read-back opens are kept.
+- **Console (BS_mem e2ed5313, handheld, 0 errors in every run):**
+  - **Docks B-2 (FM1, mp_335): no read over 8 ms during play and no frame over 40 ms**, over 1,000 reads served from
+    memory. The Docks track stalled in nearly every Docks B-2 run of the day before this. 17.19 ms a frame in every
+    half (0.1.41 measured 17.35 the same evening; one run, not an ABBA). The music read into memory at boot: 127 MB in
+    3.1 s; the main menu at 88 s (82-85 before).
+  - **Tenements A-1 (FM3, mp_336): the card-read freezes are gone** (0.1.41's run of the level, LM13, had 964 and
+    900 ms). Two small reads of about 10 ms at the level start; over 3,000 reads served from memory. 16.67 ms a frame
+    after the first half (17.04), 52 of 55 windows at 60. Two long frames remain, both in 0.1.41's run too, neither a
+    card read:
+    - a 315 ms frame on the render thread as the renderer's shader programs went from 28 to 35 (an effect seen for
+      the first time; LM13: 360 and 200 ms);
+    - a 265 ms frame on the title's thread at the checkpoint autosave (the save's signature and writes).
+  - Resume Game without developer mode (V18, mp_337, the shipped settings): the Tenements A-1 autosave in play, no
+    line at the right edge, 0 errors.
+- **Shipped as 0.1.42** (my decision, at the user's request to fix the freezes): the package from build/mp-rc-lto.
+- **Left, each a separate item:** the first-use shader builds (about 0.3 s, once per effect per session) and the
+  autosave's 0.25 s.

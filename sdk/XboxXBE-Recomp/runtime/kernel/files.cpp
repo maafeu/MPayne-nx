@@ -103,6 +103,9 @@ struct File : Object {
     size_t next = 0;
     bool listed = false;
     bool delete_on_close = false;
+    // MPayne-nx (2026-11-30): the whole file, read at open for a read-only handle the title streams from
+    // (SetInMemoryFilter, kernel.h); its reads are served from here. fp stays open for the size and the rest
+    std::shared_ptr<const std::vector<uint8_t>> mem;
     std::mutex io;  // threads sharing a handle: seek and transfer stay together
     File() : Object(ObjType::File) {}
     ~File() override {
@@ -278,6 +281,73 @@ static void ReadBuffer(FILE* fp) {
 #else
     (void)fp;
 #endif
+}
+
+// MPayne-nx (2026-11-30), SetInMemoryFilter (kernel.h): the files kept whole in memory, by host path, shared by the
+// handles that have them open (a copy lives as long as one of them)
+std::function<bool(const std::string&)> g_mem_filter;
+std::mutex g_mem_lock;
+std::unordered_map<std::string, std::weak_ptr<const std::vector<uint8_t>>> g_mem_files;
+uint64_t g_mem_loaded = 0, g_mem_bytes = 0, g_mem_shared = 0;  // under g_mem_lock
+double g_mem_ms = 0;
+std::atomic<uint64_t> g_mem_reads{0}, g_mem_checked{0}, g_mem_differ{0};
+
+bool MemVerify() {
+    static const bool on = [] {
+        const char* e = std::getenv("XBE_MEM_VERIFY");
+        return e && std::string(e) != "0";
+    }();
+    return on;
+}
+
+// the file is about to change (opened to write, deleted, renamed, cut): a later open reads it again
+void ForgetInMemory(const std::string& host) {
+    if (!g_mem_filter || host.empty()) return;
+    std::lock_guard<std::mutex> lock(g_mem_lock);
+    g_mem_files.erase(host);
+}
+
+// a read-only handle just opened on a host file: the whole file read into memory when the filter takes its Xbox path
+// (or the copy another handle holds shared); anything that fails leaves the handle reading the card as before
+void LoadInMemory(File& f) {
+    if (!g_mem_filter || !f.fp || f.dir || !g_mem_filter(f.xbox)) return;
+    const std::string key = f.host.string();
+    std::lock_guard<std::mutex> lock(g_mem_lock);
+    if (auto it = g_mem_files.find(key); it != g_mem_files.end())
+        if (auto m = it->second.lock()) {
+            f.mem = std::move(m);
+            g_mem_shared++;
+            return;
+        }
+    const auto t0 = std::chrono::steady_clock::now();
+    std::error_code ec;
+#ifdef __SWITCH__
+    const uint64_t size = OpenSize(f.fp, ec);
+#else
+    const uint64_t size = HostSize(f.host, ec);
+#endif
+    if (ec || size > (32u << 20)) return;
+    auto buf = std::make_shared<std::vector<uint8_t>>(size_t(size));
+    Seek(f.fp, 0);
+    const size_t got = size ? std::fread(buf->data(), 1, size_t(size), f.fp) : 0;
+    f.read_at = UINT64_MAX;  // the stream has moved: a read through it seeks first
+    if (got != size) {
+        std::clearerr(f.fp);
+        LOG_FIRST(8, "files: %s not kept in memory: %zu of %llu bytes read", f.xbox.c_str(), got,
+                  (unsigned long long)size);
+        return;
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    g_mem_files[key] = buf;
+    f.mem = std::move(buf);
+    g_mem_loaded++;
+    g_mem_bytes += size;
+    g_mem_ms += ms;
+    LOG_FIRST(12, "files: %s kept in memory (%llu KB, %.1f ms)", f.xbox.c_str(), (unsigned long long)(size >> 10), ms);
+    if (g_mem_loaded % 25 == 0)
+        LOGI("files: %llu files read into memory so far, %.1f MB in %.0f ms (%llu opens shared a kept copy)",
+             (unsigned long long)g_mem_loaded, double(g_mem_bytes) / 1048576.0, g_mem_ms,
+             (unsigned long long)g_mem_shared);
 }
 
 void IoStatus(uint32_t iosb, uint32_t status, uint32_t info) {
@@ -469,6 +539,14 @@ uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t hand
 
 std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle) { return Resolve(xbox_path, root_handle).host; }
 
+// MPayne-nx (2026-11-30), kernel.h: set once, before the boot
+void SetInMemoryFilter(std::function<bool(const std::string& xbox_path)> filter) {
+    std::lock_guard<std::mutex> lock(g_mem_lock);
+    g_mem_filter = std::move(filter);
+    LOGI("files: the title's streamed files are read whole into memory at open%s",
+         MemVerify() ? " (XBE_MEM_VERIFY: every read compared with the file)" : "");
+}
+
 bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out) {
     Target t = Resolve(xbox_path, 0);
     if (t.disc) {
@@ -584,6 +662,17 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     if (std::string(mode) == "r+b" && !(access & 0x520D0116u)) mode = "rb";
 #endif
     bool read_only = std::string(mode) == "rb";
+    // MPayne-nx (2026-11-30): an existing file opened without truncation by a handle that asks no write access (the
+    // mask above) may be kept in memory (SetInMemoryFilter); any other open may change it. By the access asked, so the
+    // PC (which opens such files "r+b") takes the same path as the Switch
+    const bool keepable = (std::string(mode) == "rb" || std::string(mode) == "r+b") && !(access & 0x520D0116u);
+    if (!keepable) {
+        ForgetInMemory(host);
+        // a diagnostic: an open that only opens (not the game's copies to Z:, which create the file write-only)
+        if (g_mem_filter && (disposition == 1 || disposition == 3) && g_mem_filter(Normalize(name)))
+            LOG_FIRST(16, "files: %s not kept in memory: access %08X, disposition %u, mode %s", name.c_str(), access,
+                      disposition, mode);
+    }
     FILE* fp = std::fopen(host.c_str(), mode);
     if (!fp && std::string(mode) == "r+b") {  // read only media
         fp = std::fopen(host.c_str(), "rb");
@@ -601,6 +690,9 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     f->fp = fp;
     f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
     f->sync_io = options & 0x30;
+    // MPayne-nx (2026-11-30): a file the title streams from, whole into memory (SetInMemoryFilter)
+    if (f->delete_on_close) ForgetInMemory(host);
+    else if (keepable) LoadInMemory(*f);
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, info);
     LOG_FIRST(400, "open %s", name.c_str());
@@ -640,6 +732,14 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
             if (f->fp) ReadBuffer(f->fp);
         }
         if (!f->fp) return kAccessDenied;
+        // MPayne-nx (2026-11-30): by the access asked, as in NtCreateFile (SetInMemoryFilter)
+        if (a[1] & 0x520D0116u) {
+            ForgetInMemory(host);
+            if (g_mem_filter && g_mem_filter(f->xbox))
+                LOG_FIRST(16, "files: %s not kept in memory (NtOpenFile): access %08X", f->xbox.c_str(), a[1]);
+        } else {
+            LoadInMemory(*f);
+        }
     }
     f->sync_io = options & 0x30;
     W32(handle_out, NewHandle(f));
@@ -687,6 +787,52 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         }
     } slow{*f, len, write};
     uint64_t pos = Offset(*f, off);
+    // MPayne-nx (2026-11-30): a file kept in memory (LoadInMemory) is read from there, chunk by chunk as below
+    if (!write && f->mem) {
+        const std::vector<uint8_t>& m = *f->mem;
+        uint32_t n = 0;
+        while (n < len) {
+            const uint32_t at = pages ? R32(pages + n / 0x1000 * 8) + n % 0x1000 : buf + n;
+            const uint32_t chunk = pages ? std::min(len - n, 0x1000 - n % 0x1000) : len - n;
+            const uint64_t p = pos + n;
+            if (p >= m.size()) break;
+            const uint32_t c = uint32_t(std::min<uint64_t>(chunk, m.size() - p));
+            std::memcpy(HostPtr(at), m.data() + p, c);
+            n += c;
+            if (c < chunk) break;
+        }
+        // XBE_MEM_VERIFY=1 (a test aid): the same bytes read from the file and compared with what was handed over
+        if (MemVerify() && f->fp && n) {
+            std::vector<uint8_t> disk(n);
+            Seek(f->fp, pos);
+            const size_t got = std::fread(disk.data(), 1, n, f->fp);
+            f->read_at = UINT64_MAX;
+            bool same = got == n;
+            for (uint32_t k = 0; same && k < n;) {
+                const uint32_t at = pages ? R32(pages + k / 0x1000 * 8) + k % 0x1000 : buf + k;
+                const uint32_t c = pages ? std::min(n - k, 0x1000 - k % 0x1000) : n - k;
+                same = std::memcmp(HostPtr(at), disk.data() + k, c) == 0;
+                k += c;
+            }
+            g_mem_checked++;
+            if (!same && g_mem_differ++ < 8) LOGW("files: %s read from memory at %llu differs from the file", f->xbox.c_str(),
+                                                  (unsigned long long)pos);
+        }
+        // MP_FILE_TRACE (below) for reads served here too
+        static const std::string mem_trace = [] {
+            const char* t = std::getenv("MP_FILE_TRACE");
+            return std::string(t ? t : "");
+        }();
+        if (!mem_trace.empty() && f->xbox.find(mem_trace) != std::string::npos)
+            LOGI("files: read %s at %llu %u bytes -> %u (from memory)", f->xbox.c_str(), (unsigned long long)pos, len, n);
+        const uint64_t reads = ++g_mem_reads;
+        if (reads % 500 == 0)
+            LOGI("files: %llu reads served from memory; verify: %llu compared, %llu differ", (unsigned long long)reads,
+                 (unsigned long long)g_mem_checked.load(), (unsigned long long)g_mem_differ.load());
+        if (f->sync_io || !off || int64_t(R64(off)) < 0) f->pos = pos + n;
+        if (len && !n) return Finish(*f, kEndOfFile, 0, event, apc, apc_ctx, iosb);
+        return Finish(*f, kSuccess, n, event, apc, apc_ctx, iosb);
+    }
     // a read that goes on where the last read ended keeps the stream and its buffer (no seek; ReadBuffer)
     if (f->fp && (write || f->read_at != pos)) Seek(f->fp, pos);
     uint32_t n = 0;
@@ -807,6 +953,7 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             break;
         case 19:  // allocation: only a size below the end of file cuts it
         case 20:  // end of file
+            ForgetInMemory(f->host.string());  // MPayne-nx (2026-11-30): SetInMemoryFilter
             if (f->fp) {
                 std::lock_guard<std::mutex> lock(f->io);
                 std::fflush(f->fp);
@@ -835,6 +982,7 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             break;
         case 13:  // disposition
             f->delete_on_close = G<uint8_t>(in) != 0;
+            if (f->delete_on_close) ForgetInMemory(f->host.string());  // MPayne-nx (2026-11-30)
             break;
         case 10: {  // rename: ReplaceIfExists, RootDirectory, FileName (ANSI_STRING inline)
             uint32_t root = R32(in + 4);
@@ -844,6 +992,8 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             if (f->fp) std::fflush(f->fp);
             ForgetCd(f->host.string());
             ForgetCd(host);
+            ForgetInMemory(f->host.string());  // MPayne-nx (2026-11-30)
+            ForgetInMemory(host);
             fs::rename(f->host, host, ec);
             if (ec) return kAccessDenied;
             f->host = host;
@@ -971,6 +1121,7 @@ KERNEL_EXPORT(195, NtDeleteFile, 1) {
     std::string host = ResolvePath(ReadAnsiString(R32(a[0] + 4)), R32(a[0]));
     std::error_code ec;
     ForgetCd(host);
+    ForgetInMemory(host);  // MPayne-nx (2026-11-30)
     if (host.empty() || !fs::remove(host, ec)) return kObjectNameNotFound;
     return kSuccess;
 }

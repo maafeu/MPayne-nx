@@ -48,6 +48,12 @@ struct Options {
     // compares everything each one writes and keeps the original's result (logs "native: ... mismatch")
     bool test_native = true;
     bool test_shadow = false;
+    // MPayne-nx (2026-11-30): the music tracks (D:\data\database\music, all opened at boot and streamed 9 KB at a time)
+    // and the sounds the game copies to the utility drive (Z:\data\database\sounds, opened at each level's load) are
+    // read whole into memory when the game opens them for reading, and its reads are served from there: a read from
+    // the card on the title's thread was the console's in-play freezes (up to 1.3 s when the card was slow). The bytes
+    // are the same. false reads them from the card as before
+    bool files_in_memory = true;
     // MPayne-nx (2026-11-29): the game's own scope profiler ("Remedy Library", 0xE7760 / 0xE6C70 at 298 call sites; its
     // enable byte 0x46FF0C is 1 in the XBE's data and nothing writes it). Its records are read only by the profiler
     // itself and the picture does not use them; it took 2.5-3 % of the title's thread. Off by default from 0.1.28

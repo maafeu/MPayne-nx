@@ -194,6 +194,11 @@ bool DeleteSymbolicLink(const std::string& link);
 std::string QuerySymbolicLink(const std::string& link);
 std::string ResolvePath(const std::string& xbox_path, uint32_t root_handle);  // host path or empty
 bool ReadGameFile(const std::string& xbox_path, std::vector<uint8_t>& out);  // from a host folder or the disc image
+// MPayne-nx (2026-11-30): the files a title streams from, read whole into memory when it opens them for reading (a
+// read-only handle on a host file whose Xbox path the filter accepts, up to 32 MB); its reads on that handle are then
+// served from there. Handles that share a file share the copy; opening the file to write, deleting or renaming it drops
+// the kept copy. XBE_MEM_VERIFY=1 (a test aid) also reads each from the file and compares
+void SetInMemoryFilter(std::function<bool(const std::string& xbox_path)> filter);
 
 // boot
 bool Boot(std::vector<uint8_t> xbe, const std::string& xbe_name, const std::string& game_dir, const std::string& data_dir);
