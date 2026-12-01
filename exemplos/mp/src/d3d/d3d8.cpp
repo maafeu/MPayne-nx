@@ -573,6 +573,9 @@ HLE_STDCALL(D3DDevice_Reset, 1) {
     PresentParams p = ReadPresentParams(a[0]);
     LOGI("d3d: Reset %ux%u format %X buffers %u depth %u format %X interval %X", p.width, p.height, p.format, p.count,
          p.auto_depth, p.depth_format, p.interval);
+    // MPayne-nx (2026-12-01): the game resets the device as each level begins, right after its loading screen, whose
+    // card reads made the adaptive cap drop to 30 for the level's first 5 s (run X22, Docks B-2)
+    app::ResetAdaptive();
     uint32_t w = 0, h = 0;
     gpu::SurfaceSize(SurfaceOf(g_buffers[1]), w, h);
     bool same = w == p.width && h == p.height && g_buffer_count == std::min<uint32_t>(p.count + 1, 3) &&

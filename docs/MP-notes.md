@@ -3248,3 +3248,24 @@ write them down, and keep going")
   the ABBA is unfinished and save_skip stays off.
 - **Release 0.1.43 = ret_skip** (BT_rs, measured 0.49 ms less in a40). `game.toml` now has `ret_skip = true`;
   regenerated from the config alone, it gives the same stats as BT (5,964 functions, 36,133 sites, no save_skip line).
+- **Why save_skip could not be measured:** both builds run at 60 in Docks B-2 now, and the game paces itself at 60. Y72
+  (`free.toml`: vsync false, fps_cap 0, swap interval 0, nothing in the port pacing) still ran 16.703 ms a frame. Its
+  d3d Swap lines read game 16.7, present 0.0, gpu wait 0.0, pace 0.0. In Y71b the title thread's own CPU time was
+  16.6-16.7 ms a frame, so the game waits for its next frame in a busy loop of its own. No setting therefore gives ms
+  under 16.67, and the headroom work needs that limiter found first. save_skip waits for it.
+- **Release checks with the shipped settings** (`ship.toml` 9cf9921e = `package/MPayne-nx.toml` plus the halves log;
+  BV_rel e828bf6c is the release NRO, BT_rs but for the 20-byte build ID):
+  - **X20, Docks B-1:** 16.670 (eight halves at 16.67), 0 errors. The adaptive cap dropped to 30 only in the main
+    menu, where the game runs its own 30 (30.8 ms), and came back at the level list. Play stayed at 60. The 1224 MHz
+    asked at the load was reset by Horizon-OC four times, then left at 1020.
+  - **X22, Docks B-2:** 16.670, 0 errors, and the 1224 MHz held this time. But the cap dropped to 30 at the end of the
+    loading screen: its sound reads gave frames of 20-170 ms, average 21.7. The level's first 5.4 s then ran at 30.
+- **The adaptive cap's fix** (host-switch `Pace`, my decision; the user's intent was "a scene that clearly cannot hold
+  60"):
+  - Frames over 34 ms are left out of the average. They are hitches (a card read, a shader build, an autosave), or a
+    scene that 30 cannot hold either; the 30 cap only helps frames between 16.7 and 33.3 ms. Before, one 50-199 ms
+    frame kept the 0.9-decaying average over 18 for more than 30 frames, and that alone dropped play to 30 for 3 s
+    or more.
+  - The cap starts over at 60 with an empty average at each D3D Reset, which the game does as each level begins
+    (`app::ResetAdaptive`, called by exemplos/mp `D3DDevice_Reset`).
+  - Play at 60 is unchanged by this; the generated game code is the same. BW_rel is the release NRO with the fix.

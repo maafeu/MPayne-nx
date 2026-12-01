@@ -279,6 +279,10 @@ void HoldFrameRate(uint32_t fps) {
     g_hold_until = (std::chrono::steady_clock::now() + std::chrono::milliseconds(250)).time_since_epoch().count();
 }
 
+// MPayne-nx (2026-12-01): set by ResetAdaptive (the game's D3D Reset, as a level begins), taken by the next Pace
+std::atomic<bool> g_adaptive_reset{false};
+void ResetAdaptive() { g_adaptive_reset.store(true, std::memory_order_relaxed); }
+
 // MP2-nx (2026-11-23): when the last frame was paced (system ticks), for the clock keeper's stall report
 // (host-switch/clocks.cpp): a level change hung twice on the console with the title's thread busy and no frame
 std::atomic<uint64_t> g_last_frame_tick{0};
@@ -315,7 +319,18 @@ void Pace() {
         double work = title;
         if (work < 0) work = std::chrono::duration<double, std::milli>(now - last_end).count();
         else work = std::max(work, render = ThreadWorkMs(Handle(g_render_thread.load()), last_render_ticks));
-        if (work > 0 && work < 200) avg = avg ? avg * 0.9 + work * 0.1 : work;  // a load or a pause is not a frame
+        // MPayne-nx (2026-12-01): a new level starts the cap over at 60 with an empty average
+        if (g_adaptive_reset.exchange(false, std::memory_order_relaxed)) {
+            if (at30) LOGI("app: a level begins: back to 60 fps (the adaptive cap starts over)");
+            at30 = false;
+            avg = 0;
+            over = under = 0;
+        }
+        // MPayne-nx (2026-12-01): a frame over 34 ms is left out too. It is a hitch (a card read, a shader build, an
+        // autosave) or a scene that 30 cannot hold either, and the 30 cap is for frames between 16.7 and 33.3 ms. One
+        // such frame of 50-199 ms kept the decaying average over the line for more than 30 frames and dropped play to
+        // 30 for 3 s or more (the loading screen's sound reads did so in run X22)
+        if (work > 0 && work < 34.0) avg = avg ? avg * 0.9 + work * 0.1 : work;  // a load or a pause is not a frame
         // MPayne-nx (2026-11-25, a test aid, only in an in-run A/B: ab_seconds): every 300 frames, what the cap weighed,
         // split between the title's thread and the render thread (the first console run stayed at 30 in play: run c2
         // showed the title's thread at 23.7 ms a frame there, the render thread 3.0)

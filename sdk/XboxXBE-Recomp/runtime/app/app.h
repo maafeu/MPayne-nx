@@ -144,6 +144,9 @@ uint32_t FrameCapNow();
 // MPayne-nx (2026-11-26): the CPU at mhz for the level now loading, 0 back to the run's own rate (cpu_clock, else the
 // system's). The Switch host only (nothing elsewhere); a clock manager's profile for the tile may hold it
 void LevelCpuClock(uint32_t mhz);
+// MPayne-nx (2026-12-01): the adaptive cap (fps_adaptive) starts over at 60 with an empty average: a level begins
+// (the game's D3D Reset), and its loading screen's frames say nothing about its play. The Switch host only
+void ResetAdaptive();
 // MP2-nx, the Switch host: the render thread's handle (render_thread), whose CPU time Pace's adaptive cap weighs too
 void SetRenderThread(uint32_t handle);
 

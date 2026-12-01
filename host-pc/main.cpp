@@ -264,6 +264,7 @@ void HoldFrameRate(uint32_t fps) {
 }
 
 void LevelCpuClock(uint32_t) {}  // the PC's clocks are its own
+void ResetAdaptive() {}           // no adaptive cap here (the Switch host's)
 
 void Pace() {
     using clock = std::chrono::steady_clock;

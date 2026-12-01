@@ -209,6 +209,7 @@ void HoldFrameRate(uint32_t fps) {
 }
 
 void LevelCpuClock(uint32_t) {}  // MPayne-nx: clocks are the Switch host's
+void ResetAdaptive() {}           // MPayne-nx: the adaptive cap is the Switch host's
 
 void Pace() {
     using clock = std::chrono::steady_clock;
