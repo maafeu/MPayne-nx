@@ -3175,3 +3175,76 @@ write them down, and keep going")
 - **Shipped as 0.1.42** (my decision, at the user's request to fix the freezes): the package from build/mp-rc-lto.
 - **Left, each a separate item:** the first-use shader builds (about 0.3 s, once per effect per session) and the
   autosave's 0.25 s.
+
+## Handheld at 60 with 1224 MHz; Horizon-OC holds 1020 (series a39; 2026-11-30 from 22:30)
+
+- **The user's decision** ("Yes, lift handheld to 60 and use 1224"): the shipped settings (`package/MPayne-nx.toml`
+  and `_play.toml`) now cap handheld at 60 (was 30). Docks B-1, Docks B-2 and Rooftops and Alleys-1 run at 1224 MHz
+  while loaded (`cpu_clock_levels`, `cpu_clock_level_mhz`). 1224 is the next official step above the system's 1020 in
+  Nintendo's own table, which ends at 1785: not an overclock. Docked is unchanged (60, CPU 1785 as a floor), and
+  `fps_adaptive` still drops a scene that cannot hold 60 to a steady 30.
+- **CK1** (0.1.42 in Docks B-2, `clk1224.toml`, `mp_338`): the CPU was set to 1224 MHz at the level's load and
+  measured there, then reset to 1020 every second. The keeper gave up after four resets in a minute (by design, so
+  as not to fight a clock manager). The halves ran at 1017-1022 MHz, 17.22 ms a frame: no change. Horizon-OC on the
+  developer console holds this title at 1020, as it held the docked 1785 on 2026-11-26. The user chose to leave it
+  ("Leave it, keep optimizing"), so on this console both raises are void and the target stays 60 at 1020. On a
+  console without such a profile the settings work as written.
+
+## The return address not written (series a40; 2026-11-30 from 23:00)
+
+- **Why:** P9 (Docks B-2 on 0.1.40) by x86 instruction: the stores under call lines were 2.8 % of the mapped samples.
+  Most of that is the return address each direct call writes to the guest stack. A recompiled `ret` returns on the
+  host and never reads it. Only a few functions read their own return address: the C runtime's EH prolog,
+  `setjmp`, a `pop eax; jmp eax` return.
+- **`[xbe] ret_skip`** (recompiler, my decision; `XBE_RET_SKIP=0/1`): EspRet's stack-height walk (series a19) now
+  also notes any instruction that may reach the entry slot of the return address, offsets [0, 4). That means:
+  - a visible memory operand on esp or ebp overlapping it;
+  - one on esp or ebp whose base height is unknown, or that is indexed;
+  - a lea or a copy of esp pointing into it;
+  - a pop, popad or popfd reading at or above it.
+  A regular function (EspRet proven: no tail transfer, no unknown esp at a ret) with none of these, no hook, and
+  not bound by name by the host (HLE functions log their caller from that slot) is `ret_free_`. A direct call
+  through its register entry then moves the local esp past the slot (`X86_LSKIP32`) without writing it. The PC
+  test build with `XBE_LCS_POISON=1` writes 0xB0B0DEAD there instead. Indirect calls, tail transfers and calls
+  through the context keep the store.
+  - 5,964 of 6,515 regular functions qualify; 36,133 of 110,442 direct call sites skip the store.
+  - An independent scan (`retslot_check.py`: each function's first 12 instructions, counting pushes, pops and
+    sub/add esp) finds 161 functions that read their return address early; none is the target of a skipping call
+    site.
+  - The esp_known call-site markers (`/*ESP+n*/`) now need `esp_known` itself, as before; ret_skip only uses the
+    heights.
+- **PC checks (BT_rs):** the five levels with poison (0xB0B0DEAD in every skipped slot): 0 reports, 0 errors, 0
+  crashes. Docks B-2 with test_shadow: every native's shadow 0 differ, 0 errors, 60 fps. The NRO is 28,239,778
+  bytes, 520 KB less than 0.1.42 (a store fewer at 36,133 sites).
+- **The release ABBA of BT_rs** (abfde094 against 0.1.42 e2ed5313, Docks B-2, order T S S T, 0 errors in every log):
+
+  | run | build | ms a frame |
+  |---|---|---|
+  | Y67 | BT | 16.685 |
+  | Y68 | 0.1.42 | 17.174 |
+  | Y69 | 0.1.42 | 17.160 |
+  | Y70 | BT | 16.674 |
+
+  **BT 16.680 against 17.167 ms: 0.49 ms less (2.8 %),** about twice my estimate. Docks B-2 is at the 60 line: Y70
+  had five of eight halves at 16.67 and 44 of 55 frame windows at 60.0, so there is no headroom yet.
+
+## The csr saves not written; release 0.1.43 (series a41; 2026-12-01 from 00:00)
+
+- **`[xbe] save_skip`** (recompiler, my decision; `XBE_SAVE_SKIP=0/1`, off in `game.toml` until the console shows a
+  gain): in a function that keeps ebx/esi/edi/ebp in host locals (csr_locals), the prologue's push of such a register
+  and the epilogue's pop of it touch only the guest stack. The host local already holds the value and the restore
+  gives back the entry value. CodeGen::SaveSlots finds the pushes and matching pops by EspRet's heights. A save is
+  skipped only if nothing else in the function can reach its slot (the same reach test ret_skip uses). The push
+  becomes `X86_SAVE_SKIP` (esp moves, nothing stored) and the pop becomes `X86_RESTORE_SKIP` (the register gets its
+  entry value). The PC test build stores the value (0xB0B05AFE with poison) and checks it at the restore
+  (`x86_save_report`).
+  - 1,792 functions, 2,801 saves, 3,528 restores. BU_ss is 28,178,338 bytes, 61 KB less than BT_rs.
+  - PC checks: the five levels with poison gave 0 lcs reports, 0 save reports, 0 errors and 0 crashes. Docks B-2
+    with test_shadow gave 0 differ.
+- **ABBA a41** (BU_ss 388bb757 against BT_rs abfde094, Docks B-2, order U T T U): Y71 (BU, `none.toml`) ran
+  16.678 ms, 42 of 56 windows at 60.0. Both builds now sit at the 60 cap, so ms a frame can no longer tell them apart.
+  The ABBA was restarted with `work.toml` (5ebc3fcd: `fps_adaptive 1` at 33 ms, which never drops here but logs
+  the title thread's own work a frame). The console runs were then refused by the session's permission check, so
+  the ABBA is unfinished and save_skip stays off.
+- **Release 0.1.43 = ret_skip** (BT_rs, measured 0.49 ms less in a40). `game.toml` now has `ret_skip = true`;
+  regenerated from the config alone, it gives the same stats as BT (5,964 functions, 36,133 sites, no save_skip line).

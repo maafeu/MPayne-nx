@@ -204,6 +204,19 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     fuse_next_ = false;
     fuse_used_ = false;
     if (body.empty()) Line(F("\tx86_trap(ctx, 0x%X, \"function was not decoded\");", entry));
+    // (2026-11-30) [xbe] save_skip: the prologue saves this function need not store (SaveSlots), with their restores
+    save_push_.clear();
+    save_pop_.clear();
+    if (an_.cfg.save_skip && an_.cfg.vol_locals) {
+        auto cl = an_.csr_locals.find(entry);
+        if (cl != an_.csr_locals.end() && cl->second) SaveSlots(entry, cl->second, save_push_, save_pop_);
+        if (!save_push_.empty()) {
+            save_funcs_++;
+            save_pushes_ += save_push_.size();
+            save_pops_ += save_pop_.size();
+        }
+    }
+    static const char* const kSaveReg[4] = {"ebx", "esi", "edi", "ebp"};
     for (size_t i = 0; i < body.size(); i++) {
         uint32_t va = body[i];
         if ((targets.count(va) && va != entry) || (va == entry && body.front() != entry)) {
@@ -228,7 +241,16 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
         if (info->flow != Flow::Normal) XcFlush();
         Line("\t// " + F("%08X ", va) + Text(va, in, ops));
         uint32_t next_body = i + 1 < body.size() ? body[i + 1] : 0;
-        EmitInsn(va, in, ops, next_body);
+        // [xbe] save_skip: a save not stored, a restore that gives the entry value (neither touches the flags)
+        if (auto sp = save_push_.find(va); sp != save_push_.end()) {
+            Line(F("\tX86_SAVE_SKIP(ctx.%s);", kSaveReg[sp->second]));
+            insn_count_++;
+        } else if (auto pp = save_pop_.find(va); pp != save_pop_.end()) {
+            Line(F("\tX86_RESTORE_SKIP(ctx.%s, e_%s, 0x%Xu);", kSaveReg[pp->second], kSaveReg[pp->second], va));
+            insn_count_++;
+        } else {
+            EmitInsn(va, in, ops, next_body);
+        }
         if (!an_.cfg.hooks.empty() && an_.cfg.hooks.count(va)) XcFlush();
         if (!an_.cfg.hooks.empty()) EmitHooks(va, true);
         bool falls = info->flow == Flow::Normal || info->flow == Flow::Call || info->flow == Flow::CallIndirect ||
@@ -369,7 +391,7 @@ int CodeGen::RetBytes(const std::vector<uint32_t>& body) const {
 // (CodeGen::Run) until nothing more is proven. The SEH prolog and epilog, the EH prolog and alloca's probe fail by
 // themselves (series a19's first rule, which counted only how esp was written, passed the SEH epilog's leave on its
 // caller's frame: the PC check caught it). The PC build checks every call site this covers (X86_ESP_POST)
-int CodeGen::EspRet(uint32_t entry) const {
+int CodeGen::EspRet(uint32_t entry, bool* touches, std::unordered_map<uint32_t, std::array<int32_t, 4>>* heights) const {
     const std::vector<uint32_t> body = an_.Body(entry);
     if (body.empty()) return -1;
     std::vector<uint32_t> sorted(body);
@@ -420,6 +442,39 @@ int CodeGen::EspRet(uint32_t entry) const {
         auto reg0 = [&](ZydisRegister r) { return vis >= 1 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && ops[0].reg.value == r; };
         auto imm1 = [&]() { return vis >= 2 && ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE; };
         const uint32_t fall = va + in.length;
+        // (2026-11-30) [xbe] save_skip: the heights before this instruction, the last state the walk reached it in
+        if (heights) (*heights)[va] = {h.d, h.dk ? 1 : 0, h.e, h.ek ? 1 : 0};
+        // (2026-11-30) [xbe] ret_skip: does this instruction reach the return address's slot, entry offsets [0, 4)? With
+        // the heights before it: a visible memory operand on esp or ebp that overlaps the slot, or one whose base height
+        // is unknown or that is indexed (it could reach anywhere in the frame); a lea or a copy of esp that points into
+        // the slot (an escape of its address); a pop, popad or popfd that reads at it. Implicit operands (a push's store,
+        // a call's, a ret's read, which the recompiled ret never makes) are left out: the heights account for them
+        if (touches && !*touches) {
+            auto slot = [](int32_t a, int32_t size) { return a < 4 && a + size > 0; };
+            for (uint8_t k = 0; k < vis && !*touches; k++) {
+                const ZydisDecodedOperand& o = ops[k];
+                if (o.type != ZYDIS_OPERAND_TYPE_MEMORY || o.mem.segment == ZYDIS_REGISTER_FS) continue;
+                const bool on_esp = o.mem.base == ZYDIS_REGISTER_ESP, on_ebp = o.mem.base == ZYDIS_REGISTER_EBP;
+                if (!on_esp && !on_ebp) continue;
+                const bool known = on_esp ? h.dk : h.ek;
+                if (!known || o.mem.index != ZYDIS_REGISTER_NONE) {
+                    *touches = true;
+                    break;
+                }
+                const int32_t a = (on_esp ? h.d : h.e) + int32_t(o.mem.disp.value);
+                if (m == ZYDIS_MNEMONIC_LEA) {
+                    if (a >= 0 && a < 4) *touches = true;  // a pointer to the slot
+                } else if (slot(a, int32_t(o.size ? o.size / 8 : 4))) {
+                    *touches = true;
+                }
+            }
+            if (m == ZYDIS_MNEMONIC_MOV && vis >= 2 && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                ops[1].reg.value == ZYDIS_REGISTER_ESP && !(h.dk && (h.d < 0 || h.d >= 4)))
+                *touches = true;  // esp copied while it points at the slot (or unknown)
+            if ((m == ZYDIS_MNEMONIC_POP || m == ZYDIS_MNEMONIC_POPAD || m == ZYDIS_MNEMONIC_POPFD) &&
+                !(h.dk && h.d + (m == ZYDIS_MNEMONIC_POPAD ? 32 : 4) <= 0))
+                *touches = true;  // a pop that reads at or above the slot
+        }
         // the instruction's effect on the heights
         switch (m) {
             case ZYDIS_MNEMONIC_PUSH: h.d -= in.operand_width == 16 ? 2 : 4; break;
@@ -530,6 +585,146 @@ int CodeGen::EspRet(uint32_t entry) const {
     return n;
 }
 
+// (2026-11-30) [xbe] save_skip: in a function that keeps registers in host locals (mask, as CsrApply), the prologue's
+// pushes of those registers' entry values (in the straight run from the entry, before any write of the register, the
+// first of each) whose slots nothing reads but pops of the same register at that height, nothing else writes, and
+// nothing points into. The function must be regular (EspRet), have no SEH frame (its handler's continuation pops these
+// slots itself) and not be a branch target at its entry. A visible memory operand on esp or ebp of unknown height or
+// with an index, or a leave whose pop reaches a slot, drops the candidates it may reach. pushes and pops: instruction
+// address -> register (0 ebx, 1 esi, 2 edi, 3 ebp)
+void CodeGen::SaveSlots(uint32_t entry, uint8_t mask, std::map<uint32_t, int>& pushes, std::map<uint32_t, int>& pops) const {
+    pushes.clear();
+    pops.clear();
+    if (!mask || !esp_ret_.count(entry)) return;
+    const std::vector<uint32_t> body = an_.Body(entry);
+    std::set<uint32_t> in_body(body.begin(), body.end());
+    std::set<uint32_t> targets;
+    for (uint32_t va : body) {
+        const Insn* i = an_.InsnAt(va);
+        if (!i) return;
+        if (i->flow == Flow::Jcc || i->flow == Flow::Jmp) targets.insert(i->target);
+        if (i->flow == Flow::JmpIndirect)
+            if (auto jt = an_.jump_tables.find(va); jt != an_.jump_tables.end())
+                targets.insert(jt->second.targets.begin(), jt->second.targets.end());
+        ZydisDecodedInstruction in;
+        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+        if (!an_.Decode(va, in, ops)) return;
+        if (in.mnemonic == ZYDIS_MNEMONIC_MOV && ops[0].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+            ops[0].mem.segment == ZYDIS_REGISTER_FS)
+            return;  // an SEH frame
+    }
+    if (targets.count(entry)) return;
+    std::unordered_map<uint32_t, std::array<int32_t, 4>> hts;
+    if (EspRet(entry, nullptr, &hts) < 0) return;
+    auto reg_k = [](ZydisRegister r) -> int {
+        switch (r) {
+            case ZYDIS_REGISTER_EBX: case ZYDIS_REGISTER_BX: case ZYDIS_REGISTER_BL: case ZYDIS_REGISTER_BH: return 0;
+            case ZYDIS_REGISTER_ESI: case ZYDIS_REGISTER_SI: return 1;
+            case ZYDIS_REGISTER_EDI: case ZYDIS_REGISTER_DI: return 2;
+            case ZYDIS_REGISTER_EBP: case ZYDIS_REGISTER_BP: return 3;
+            default: return -1;
+        }
+    };
+    auto full32 = [](ZydisRegister r) {
+        return r == ZYDIS_REGISTER_EBX || r == ZYDIS_REGISTER_ESI || r == ZYDIS_REGISTER_EDI || r == ZYDIS_REGISTER_EBP;
+    };
+    struct Cand {
+        int k;
+        uint32_t push;
+        int32_t slot;
+        bool ok;
+        std::vector<uint32_t> pop_vas;
+    };
+    std::vector<Cand> cands;
+    // the prologue: from the entry along the fall-through, to the first transfer, branch target or unknown height
+    uint8_t written = 0;
+    for (uint32_t va = entry; in_body.count(va);) {
+        if (va != entry && targets.count(va)) break;
+        const Insn* i = an_.InsnAt(va);
+        ZydisDecodedInstruction in;
+        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+        if (!i || !an_.Decode(va, in, ops)) break;
+        auto it = hts.find(va);
+        if (it == hts.end() || !it->second[1]) break;
+        if (in.mnemonic == ZYDIS_MNEMONIC_PUSH && in.operand_count_visible == 1 && in.operand_width == 32 &&
+            ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER && full32(ops[0].reg.value)) {
+            const int k = reg_k(ops[0].reg.value);
+            bool dup = false;
+            for (auto& c : cands) dup |= c.k == k;
+            if (k >= 0 && ((mask >> k) & 1) && !((written >> k) & 1) && !dup)
+                cands.push_back({k, va, it->second[0] - 4, true, {}});
+        }
+        for (uint8_t o = 0; o < in.operand_count; o++)
+            if (ops[o].type == ZYDIS_OPERAND_TYPE_REGISTER && (ops[o].actions & ZYDIS_OPERAND_ACTION_MASK_WRITE))
+                if (const int k = reg_k(ops[o].reg.value); k >= 0) written |= uint8_t(1u << k);
+        if (i->flow != Flow::Normal || in.mnemonic == ZYDIS_MNEMONIC_PUSHAD || in.mnemonic == ZYDIS_MNEMONIC_POPAD) break;
+        va += in.length;
+    }
+    if (cands.empty()) return;
+    // every reached instruction: nothing but the candidate's own push and its register's pops reaches its slot
+    auto overlap = [](int32_t a, int32_t n, int32_t s) { return a < s + 4 && a + n > s; };
+    for (uint32_t va : body) {
+        auto it = hts.find(va);
+        if (it == hts.end()) continue;  // not reached
+        const int32_t d = it->second[0], e = it->second[2];
+        const bool dk = it->second[1] != 0, ek = it->second[3] != 0;
+        ZydisDecodedInstruction in;
+        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+        if (!an_.Decode(va, in, ops)) return;
+        const ZydisMnemonic m = in.mnemonic;
+        const uint8_t vis = in.operand_count_visible;
+        for (auto& c : cands) {
+            if (!c.ok || va == c.push) continue;
+            const int32_t s = c.slot;
+            for (uint8_t k = 0; k < vis && c.ok; k++) {
+                const ZydisDecodedOperand& o = ops[k];
+                if (o.type != ZYDIS_OPERAND_TYPE_MEMORY || o.mem.segment == ZYDIS_REGISTER_FS) continue;
+                const bool on_esp = o.mem.base == ZYDIS_REGISTER_ESP, on_ebp = o.mem.base == ZYDIS_REGISTER_EBP;
+                if (!on_esp && !on_ebp) continue;
+                if (!(on_esp ? dk : ek) || o.mem.index != ZYDIS_REGISTER_NONE) {
+                    c.ok = false;
+                    break;
+                }
+                const int32_t a = (on_esp ? d : e) + int32_t(o.mem.disp.value);
+                if (m == ZYDIS_MNEMONIC_LEA ? (a >= s && a < s + 4) : overlap(a, int32_t(o.size ? o.size / 8 : 4), s))
+                    c.ok = false;
+            }
+            if (!c.ok) continue;
+            if (m == ZYDIS_MNEMONIC_MOV && vis >= 2 && ops[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                ops[1].reg.value == ZYDIS_REGISTER_ESP && !(dk && (d < s || d >= s + 4)))
+                c.ok = false;  // esp copied while it points into the slot
+            // the implicit stores below esp: a push, a call's return address, pushad, pushfd, enter
+            if (m == ZYDIS_MNEMONIC_PUSH || m == ZYDIS_MNEMONIC_PUSHFD || m == ZYDIS_MNEMONIC_CALL ||
+                m == ZYDIS_MNEMONIC_PUSHAD || m == ZYDIS_MNEMONIC_ENTER) {
+                const int32_t n = m == ZYDIS_MNEMONIC_PUSHAD ? 32 : in.operand_width == 16 ? 2 : 4;
+                if (!dk || overlap(d - n, n, s) || m == ZYDIS_MNEMONIC_ENTER) c.ok = false;
+            }
+            // the reads at esp: a pop of the same register at the slot is its restore; any other read of it is not
+            if (m == ZYDIS_MNEMONIC_POP) {
+                const int32_t n = in.operand_width == 16 ? 2 : 4;
+                if (!dk) {
+                    c.ok = false;
+                } else if (overlap(d, n, s)) {
+                    if (d == s && n == 4 && vis == 1 && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                        full32(ops[0].reg.value) && reg_k(ops[0].reg.value) == c.k)
+                        c.pop_vas.push_back(va);
+                    else
+                        c.ok = false;
+                }
+            }
+            if ((m == ZYDIS_MNEMONIC_POPAD || m == ZYDIS_MNEMONIC_POPFD) &&
+                (!dk || overlap(d, m == ZYDIS_MNEMONIC_POPAD ? 32 : 4, s)))
+                c.ok = false;
+            if (m == ZYDIS_MNEMONIC_LEAVE && (!ek || overlap(e, 4, s))) c.ok = false;  // its pop reads at ebp's height
+        }
+    }
+    for (auto& c : cands) {
+        if (!c.ok) continue;
+        pushes[c.push] = c.k;
+        for (uint32_t p : c.pop_vas) pops[p] = c.k;
+    }
+}
+
 bool CodeGen::CheckHooks(const std::vector<uint32_t>& funcs) const {
     bool ok = true;
     auto fail = [&](const Hook& h, uint32_t f, const char* why) {
@@ -609,7 +804,8 @@ bool CodeGen::Run() {
     if (!an_.cfg.hooks.empty() && !CheckHooks(funcs)) return false;
     // (series a19) [xbe] esp_known: the functions with a regular stack and what their rets pop
     // (a function is proven once its callees are: repeated until a pass proves nothing more)
-    if (an_.cfg.esp_known && an_.cfg.vol_locals) {
+    // (2026-11-30) also for [xbe] ret_skip, which needs the same heights (the call sites use them only under esp_known)
+    if ((an_.cfg.esp_known || (an_.cfg.ret_skip && an_.cfg.reg_calls) || an_.cfg.save_skip) && an_.cfg.vol_locals) {
         int rounds = 0;
         for (bool more = true; more && rounds < 40; rounds++) {
             more = false;
@@ -622,6 +818,25 @@ bool CodeGen::Run() {
             }
         }
         std::printf("esp_known: %zu functions proven in %d passes\n", esp_ret_.size(), rounds);
+    }
+    // (2026-11-30) [xbe] ret_skip: the regular functions that never reach their return address's slot, have no hook and
+    // are not bound by name by the host (an HLE function's logs name their caller from that slot)
+    if (an_.cfg.ret_skip && an_.cfg.reg_calls && an_.cfg.vol_locals) {
+        std::set<uint32_t> named;
+        for (auto& [name, va] : an_.cfg.symbols)
+            if (va) named.insert(va);
+        for (uint32_t f : funcs) {
+            if (!esp_ret_.count(f) || named.count(f) || !RegCall(f)) continue;
+            bool hooked = false;
+            if (!an_.cfg.hooks.empty())
+                for (uint32_t va : an_.Body(f))
+                    if (an_.cfg.hooks.count(va)) hooked = true;
+            if (hooked) continue;
+            bool touches = false;
+            if (EspRet(f, &touches) >= 0 && !touches) ret_free_.insert(f);
+        }
+        std::printf("ret_skip: %zu of %zu regular functions never reach their return address's slot\n", ret_free_.size(),
+                    esp_ret_.size());
     }
 
     // symbols the host binds to by name; one missing from this image gets a placeholder address whose
@@ -738,6 +953,12 @@ bool CodeGen::Run() {
         stats += F("functions with registers in host locals (csr_locals) %zu of %zu eligible\n", csr_count_,
                    an_.csr_locals.size());
     if (reg_count_) stats += F("functions with a register entry (reg_calls) %zu, direct call sites using it %zu\n", reg_count_, reg_sites_);
+    if (!ret_free_.empty())
+        stats += F("functions that never reach their return address (ret_skip) %zu, direct call sites skipping its store %zu\n",
+                   ret_free_.size(), ret_skip_sites_);
+    if (save_funcs_)
+        stats += F("functions with prologue saves not stored (save_skip) %zu: %zu saves, %zu restores\n", save_funcs_,
+                   save_pushes_, save_pops_);
     if (reg_isites_ || reg_tails_)
         stats += F("indirect call sites through x86_icall_reg (reg_icalls) %zu, tail transfers between register entries %zu\n",
                    reg_isites_, reg_tails_);

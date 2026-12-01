@@ -272,6 +272,41 @@ extern "C" bool x86_inline_on;
         X86_MEM32(l_esp) = _v;   \
     } while (0)
 
+// (2026-11-30) [xbe] ret_skip: a direct call's return address not written, its slot only passed over (the callee
+// provably never reaches it: CodeGen::EspRet). The PC test build with XBE_LCS_POISON=1 writes a poison value there
+// instead, so a callee that read it after all would compute with garbage; otherwise the PC writes the address as before
+#if defined(__SWITCH__)
+#define X86_LSKIP32(v) (l_esp -= 4)
+#else
+#define X86_LSKIP32(v)                                                                  \
+    do {                                                                                \
+        l_esp -= 4;                                                                     \
+        X86_MEM32(l_esp) = __builtin_expect(x86_lcs_poison, 0) ? 0xB0B0DEADu : (uint32_t)(v); \
+    } while (0)
+#endif
+// (2026-11-30) [xbe] save_skip: a prologue save of a register kept in a host local, not stored (the slot only passed
+// over), and a restore of it that gives the register its entry value e (CodeGen::SaveSlots: nothing else reaches the
+// slot). The PC test build stores the value as before (with XBE_LCS_POISON=1 a poison value instead) and checks at each
+// restore that the slot still holds what was stored there, reporting a difference (x86_save_report)
+#if defined(__SWITCH__)
+#define X86_SAVE_SKIP(v) (l_esp -= 4)
+#define X86_RESTORE_SKIP(r, e, site) ((r) = (e), l_esp += 4)
+#else
+extern "C" void x86_save_report(uint32_t site, uint32_t got, uint32_t want);
+#define X86_SAVE_SKIP(v)                                                                        \
+    do {                                                                                        \
+        l_esp -= 4;                                                                             \
+        X86_MEM32(l_esp) = __builtin_expect(x86_lcs_poison, 0) ? 0xB0B05AFEu : (uint32_t)(v);   \
+    } while (0)
+#define X86_RESTORE_SKIP(r, e, site)                                                            \
+    do {                                                                                        \
+        const uint32_t x86_w = __builtin_expect(x86_lcs_poison, 0) ? 0xB0B05AFEu : (uint32_t)(e); \
+        const uint32_t x86_g = X86_MEM32(l_esp);                                                \
+        if (__builtin_expect(x86_g != x86_w, 0)) x86_save_report((site), x86_g, x86_w);         \
+        (r) = (e);                                                                              \
+        l_esp += 4;                                                                             \
+    } while (0)
+#endif
 #define X86_SAVE_FLAGS() (ctx.cf = cf, ctx.zf = zf, ctx.sf = sf, ctx.of = of, ctx.pf = pf)
 // [xbe] reg_icalls: the recompiler's mark for a tail transfer to a register entry (CsrApply makes it X86_SAVE_FLAGS();
 // and the callee-saved write-back); as X86_SAVE_FLAGS if one is ever left

@@ -45,6 +45,10 @@ reg_calls = true
 # (2026-11-30, series a34) the [icall] sites' usual targets called through their register entries, other indirect calls
 # through x86_icall_reg, and tail transfers between register entries: 0.105 ms a frame in Docks B-2
 reg_icalls = true
+# (2026-12-01, series a40) a direct call through a register entry to a function that never reads or writes its return
+# address's slot moves esp past the slot without storing it (codegen_emit.cpp EspRet's walk, ret_free_): 5,964
+# functions, 36,133 sites, 0.49 ms a frame in Docks B-2 (ABBA 16.680 against 17.167). docs/MP-notes.md, "ret_skip"
+ret_skip = true
 code_sections = [".text", "D3D", "D3DX", "XGRPH", "DSOUND", "BINK", "BINK32", "BINK32A", "BINK16", "BINK4444", "BINK5551", "BINK16MX", "BINK16X2", "BINK16M", "BINK32MX", "BINK32X2", "BINK32M", "XPP"]
 
 # extra entry points

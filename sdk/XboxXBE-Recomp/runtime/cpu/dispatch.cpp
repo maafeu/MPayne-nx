@@ -50,6 +50,12 @@ void x86_esp_report(uint32_t site, uint32_t got, uint32_t want) {
     if (n.fetch_add(1, std::memory_order_relaxed) < 64)
         LOGW("esp: the call returning to %08X left esp at %08X, computed %08X", site, got, want);
 }
+// (2026-11-30) [xbe] save_skip: a restore whose slot no longer held what its save stored (X86_RESTORE_SKIP)
+void x86_save_report(uint32_t site, uint32_t got, uint32_t want) {
+    static std::atomic<uint64_t> n{0};
+    if (n.fetch_add(1, std::memory_order_relaxed) < 64)
+        LOGW("save: the restore at %08X found %08X in its slot, the save stored %08X", site, got, want);
+}
 }
 #endif
 

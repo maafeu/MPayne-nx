@@ -1,8 +1,10 @@
 #pragma once
+#include <array>
 #include <filesystem>
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_set>
 
 #include "analysis.h"
 
@@ -103,6 +105,19 @@ private:
     // (series a19) [xbe] esp_known: the bytes past the return address each regular function's rets pop (EspRet)
     std::unordered_map<uint32_t, int> esp_ret_;
     size_t esp_sites_ = 0;  // direct call sites that compute esp after the call
-    int EspRet(uint32_t entry) const;
+    // touches (2026-11-30, [xbe] ret_skip): set when the function may read or write its own return address's slot,
+    // or point at it (EspRet's walk also checks each instruction's visible memory operands)
+    // heights (2026-11-30, [xbe] save_skip): each reached instruction's heights before it, {d, dk, e, ek}, as the walk
+    // last left them
+    int EspRet(uint32_t entry, bool* touches = nullptr,
+               std::unordered_map<uint32_t, std::array<int32_t, 4>>* heights = nullptr) const;
+    // (2026-11-30) [xbe] save_skip: in a function that keeps registers in host locals (mask), the prologue pushes of
+    // their entry values whose slots only the matching pops read (pushes, pops: instruction address -> register 0-3)
+    void SaveSlots(uint32_t entry, uint8_t mask, std::map<uint32_t, int>& pushes, std::map<uint32_t, int>& pops) const;
+    std::map<uint32_t, int> save_push_, save_pop_;  // this function's (EmitFunction)
+    size_t save_funcs_ = 0, save_pushes_ = 0, save_pops_ = 0;
+    // (2026-11-30) [xbe] ret_skip: the functions a direct call need not write the return address for (RetFree)
+    std::unordered_set<uint32_t> ret_free_;
+    size_t ret_skip_sites_ = 0;
     std::string FusedCond(ZydisMnemonic m) const;  // empty when the jump is not one it handles
 };

@@ -316,15 +316,20 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                     Line(Fmt("\tX86_PUSH32(0x%Xu);", next));
                 } else if (an_.functions.count(t) && RegCall(t)) {
                     // (2026-11-30) [xbe] reg_calls: the callee's register entry; /*RCL<*/ /*RCL>site*/ are the call's
-                    // two ends for CsrApply (the csr check's markers only: nothing goes through the context)
-                    Line(Fmt("\t/*RCL<*/X86_PUSH32(0x%Xu); X86_RCALL(%s);/*RCL>%08X*/", next, FuncName(t).c_str(), next));
+                    // two ends for CsrApply (the csr check's markers only: nothing goes through the context).
+                    // [xbe] ret_skip: esp moved past the return address's slot without writing it (X86_LSKIP32) when
+                    // the callee never reaches that slot (ret_free_)
+                    const bool skip = ret_free_.count(t) != 0;
+                    Line(Fmt("\t/*RCL<*/%s(0x%Xu); X86_RCALL(%s);/*RCL>%08X*/", skip ? "X86_LSKIP32" : "X86_PUSH32", next,
+                             FuncName(t).c_str(), next));
                     reg_sites_++;
+                    if (skip) ret_skip_sites_++;
                 } else if (an_.functions.count(t)) {
                     // /*LCS<*/ /*LCS>site*/: a call's two ends, for [xbe] csr_locals (codegen_emit.cpp, CsrApply);
                     // /*ESP+n*/ after them (series a19, [xbe] esp_known): the callee's rets pop n bytes past the
                     // return address and its stack is regular (EspRet), so the caller computes its esp after the call
                     std::string esp;
-                    if (auto er = esp_ret_.find(t); er != esp_ret_.end()) {
+                    if (auto er = esp_ret_.find(t); an_.cfg.esp_known && er != esp_ret_.end()) {
                         esp = Fmt("/*ESP+%d*/", er->second);
                         esp_sites_++;
                     }

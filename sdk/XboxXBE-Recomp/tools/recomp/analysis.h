@@ -68,6 +68,15 @@ struct Config {
     // entry when it has one) and tail transfers between two register entries pass the four in host registers too.
     // XBE_REG_ICALLS=0/1 overrides it for a trial build
     bool reg_icalls = false;
+    // (2026-11-30) [xbe] ret_skip = true (with reg_calls): a direct call through a register entry moves esp past the
+    // return address's slot without writing it when the callee provably never reads, writes or points at that slot
+    // (CodeGen::EspRet's walk; no hook in it, not a function the host binds by name). XBE_RET_SKIP=0/1 for a trial
+    bool ret_skip = false;
+    // (2026-11-30) [xbe] save_skip = true (with csr_locals and vol_locals): in a function that keeps ebx/esi/edi/ebp in
+    // host locals, a prologue push of such a register's untouched entry value moves esp without the store, and each pop
+    // that reads that slot gives the register its entry value without the load, when nothing else reaches the slot
+    // (CodeGen::SaveSlots). XBE_SAVE_SKIP=0/1 for a trial
+    bool save_skip = false;
     bool pointer_seeds = true;
     std::multimap<uint32_t, Hook> hooks;
     std::map<uint32_t, uint32_t> function_ends;          // declared entries, exclusive decode limit or 0
