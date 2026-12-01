@@ -3029,3 +3029,40 @@ write them down, and keep going")
   - Resume Game without developer mode (V16, mp_321, the shipped settings): the Subway B-3 autosave in play, no line
     at the right edge, 0 errors.
 - **Shipped as 0.1.40** (my decision): the package from build/mp-rc-lto (the measured NRO).
+
+## The level map at stock on 0.1.39 and 0.1.40 (series a35; 2026-11-30 from 16:15)
+
+- Handheld, 1020 MHz, none.toml (the frame rate free up to 60), steady play after the opening pages with no input;
+  the same levels as 0.1.36's map (series a28), so that the register calls' change of every function's calls was run
+  through each part of the game. The runs began on 0.1.39 and went on with 0.1.40 once it shipped. 0 errors in every
+  run:
+
+| Level | Run | Build | ms a frame | 60 fps |
+| --- | --- | --- | --- | --- |
+| The Docks B-2 (`p2_l2b-2`) | Y59/Y62 | 0.1.40 | **17.55** | no |
+| The Docks B-1 (`p2_l2b-1`) | X16 | 0.1.40 | **16.82** (59.4-59.5 fps) | 0.15 ms short |
+| The Docks A-1 (`p2_l2a-1`) | X15 | 0.1.39 | 16.67, 53 of 53 windows at 60 | yes |
+| Rooftops and Alleys-1 (`p1_l4-1`) | LM10 | 0.1.39 | 16.67 after two heavy opening halves (19.04, 17.24) | yes, after the opening |
+| The Asgard Building B-2 (`p3_l5b-2`) | LM11 | 0.1.39 | 16.67 | yes |
+| The Aesir Corp HQ-1 (`p3_l6-1`) | LM12 | 0.1.39 | 16.67 | yes |
+| The Tenements A-1 (`p1_l3-1`) | LM13 | 0.1.39 | 16.67 (one half 17.49: a 0.9 s card read) | yes |
+| The Manor-1 (`p2_l4-1`) | LM14 | 0.1.40 | 16.67 (the first half 16.71) | yes |
+| The Hotel A-1 (`p1_l2-1`) | LM15 | 0.1.40 | 16.67 (one half 16.89) | yes |
+| Nicole Horne's Penthouse-1 (`p3_l7-1`) | LM16 | 0.1.40 | 16.67 | yes |
+| The Military Bunker-1 (`p3_l3-1`) | LM17 | 0.1.40 | 16.67 | yes |
+| Subway Station B-3 (`p1_l1b-3`) | X17 | 0.1.40 | 16.67, 53 of 53 windows at 60 | yes |
+| The Hotel II-1 (`p2_l1-1`) | LM19 | 0.1.40 | 16.67 | yes |
+
+- **Rooftops-1's opening:** two halves at 19.04 and 17.24 ms with many slow frames (the worst 348 ms), not one stall.
+  0.1.36 had one early half at 18.14 there: the level's opening stretch is the second heaviest place found, after the
+  Docks B section.
+- **The two card stalls** (Tenements A-1, 891 ms on `fire_large.wav`; Docks B-2 in Y58, 1,303 ms on
+  `docks_loading_area.wav`): the game's sound files read on its main thread waiting on the card. Not the test
+  tooling: Y58's mid-run screenshot was some 40 s before its stall.
+- **Where 60 stands, handheld at stock:** every level tried holds it in steady play but the Docks B section (B-1
+  0.15 ms short, B-2 0.88 ms) and Rooftops-1's opening.
+- **Profile P9, Docks B-2 on 0.1.40** (`prof_327.bin`, BQ_natb2's ELF, 0 errors), the game thread, still flat:
+  - The skinning loop 2.57 %, `SendState` (the hand-over to the render thread) 2.03 %, 0x138CA0 2.01 %, 0xCD040 1.88 %.
+  - Then the ray test native 1.86 %, 0x2F0270 1.81 %, 0xCD340 1.80 %, the bounds native 1.78 %, 0xCC280's tree walk
+    1.72 %, 0x1B3C70 1.61 %, 0x23BFC6 1.59 %, 0x13AB90 1.57 %.
+  - The next targets for the Docks B section come from this profile.
