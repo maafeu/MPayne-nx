@@ -3269,3 +3269,10 @@ write them down, and keep going")
   - The cap starts over at 60 with an empty average at each D3D Reset, which the game does as each level begins
     (`app::ResetAdaptive`, called by exemplos/mp `D3DDevice_Reset`).
   - Play at 60 is unchanged by this; the generated game code is the same. BW_rel is the release NRO with the fix.
+- **LR1, Rooftops and Alleys-1 on 0.1.43** (`none.toml`, 1020 MHz, no fallback; 0 errors): better, but the opening
+  still misses 60. After the opening sequence starts (151.8 s), the 5 s blocks ran 58.4, 53.2, 42.1, 57.8, 60.0,
+  48.2, 58.5 and 59.7 fps, then a steady 60 from about 192 s. The worst block had the game thread at 23.7 ms a frame;
+  48.2 includes one 165 ms frame. The opening's halves were 17.58 and 16.98 ms, then 16.67 (LM10 on 0.1.39: 19.04,
+  17.24). The GPU took 4.6-7 ms a frame, every shader came from the cache, and the title thread was 82-99 % busy: it is
+  the game thread's own CPU work during the opening, about 40 s of it. Next: a profile of that stretch (headroom work).
+  With the shipped settings the fallback holds 30 through the worst of it instead of showing uneven frames.
