@@ -3066,3 +3066,59 @@ write them down, and keep going")
   - Then the ray test native 1.86 %, 0x2F0270 1.81 %, 0xCD340 1.80 %, the bounds native 1.78 %, 0xCC280's tree walk
     1.72 %, 0x1B3C70 1.61 %, 0x23BFC6 1.59 %, 0x13AB90 1.57 %.
   - The next targets for the Docks B section come from this profile.
+
+## Natives C: register entries for the ten busiest natives (series a37; 2026-11-30 from 18:30)
+
+- **Why:** the half-float load's register entry gave most of 0.1.40's 0.41 ms. The PC run's shadow counts rank the
+  natives by calls in 150 s of Docks B-2: 0x11860 134 M, 0xE3300 113 M, 0x11891 109 M, 0x11630 98 M, 0x118C0 89 M,
+  0x11770 66 M, 0x117E0 58 M, 0x11990 54 M, 0x11A80 23 M, 0x12190 21 M (0xE3390 147 M, done).
+- **The change** (my decision; ab_target "natb" runs the context entries in B halves, with 0xE3390's):
+  - Those ten natives are templates over the context type (`template <class C> ... N11860(C& ctx, ...)`), so the
+    same code runs on the real context or on `RegCtx`.
+  - `RegCtx` holds eax/ecx/edx/esp as plain values, and refers to the real context for what else they touch: the
+    callee-saved four, the flags, the direction flag, the FPU control word.
+  - Their fallbacks to the original (the copies, when the matrices overlap the stack) go through `CallOrig`, which
+    syncs the four with the context around the call.
+  - `NATIVE_REG` writes each one's `__reg__` entry: `RegRun` runs the `RegCtx` instantiation in place. Otherwise it
+    calls `RegRunSlow` out of line, which goes through the context entry, or under the shadow check compares the
+    `RegCtx` instantiation itself with the original (`RegViaCtx`: it run on the context's four).
+- **PC checks:**
+  - Docks B-2 with test_shadow (mp_282, 0 errors, 60 fps): every one compared through its `RegCtx` instantiation,
+    0 differ:
+
+    | native | calls compared |
+    |---|---|
+    | 0x11860 | 150.1 M |
+    | 0xE3300 | 125.8 M |
+    | 0x11891 | 122.2 M |
+    | 0x11630 | 109.7 M |
+    | 0x118C0 | 99.2 M |
+    | 0x11770 | 74.0 M |
+    | 0x117E0 | 64.6 M |
+    | 0x11990 | 60.5 M |
+    | 0x11A80 | 26.0 M |
+    | 0x12190 | 24.0 M |
+
+  - The five levels with poison: 0 reports, 0 errors, 0 crashes.
+- **The release ABBA of BR_natc** (c823e33e, 28,755,874 bytes, against 0.1.40 7f1f5005; Docks B-2, order R Q Q R, 0
+  errors in every log):
+
+  | run | build | ms a frame |
+  |---|---|---|
+  | Y63 | BR | 17.335 |
+  | Y64 | 0.1.40 | 17.544 |
+  | Y65 | 0.1.40 | 17.524 |
+  | Y66 | BR | 17.370 |
+
+  **BR 17.353 against 17.534 ms: 0.18 ms less (1.0 %).**
+- **Checks of BR_natc** (the user: ship if Docks B-1 reads above 59 fps):
+  - **Docks B-1 (X18, mp_332): 60 fps.** 16.67 in 7 of 8 halves (one 16.72); 53 of 54 frame windows at 60.0-60.1.
+    The one window at 58.8 held a single 128 ms frame: the card took 111 ms to read 9 KB of `docks_loading_area.wav`
+    (the file of Y58's 1.3 s stall). 0 errors.
+  - Subway Station B-3 (X19, mp_333): 16.67 in every half, 53 of 53 windows at 60.0, 0 errors.
+  - Resume Game without developer mode (V17, mp_334, the shipped settings): the Subway B-3 autosave in play, no line
+    at the right edge, 0 errors.
+- **Shipped as 0.1.41** (the user's condition met, my decision): the package from build/mp-rc-lto (the measured NRO).
+- **Where 60 stands, handheld at stock, on 0.1.41:** every level tried holds it in steady play but Docks B-2
+  (17.35 ms, about 57.6 fps) and Rooftops-1's opening stretch. The other thing a player sees is the card stalls on
+  sound files read on the game thread.
