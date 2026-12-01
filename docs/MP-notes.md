@@ -2977,3 +2977,55 @@ write them down, and keep going")
 - **Noted for later:** the music and sound files are read on the game thread, so a slow card read is a hitch the
   player sees (1.3 s here; 125 ms in Hotel II-1 under 0.1.30). It does not touch the frame-time target, but a
   locked 60 needs those reads off the frame's path.
+
+## Natives B: the half-float load's register entry, the copies' dead stack (series a36; 2026-11-30 from 16:00)
+
+- **Where P8's native time goes** (`prof_lines.py`: samples by their innermost source line; Docks B-1 on 0.1.38):
+  - 0xE3390, the half-float load: the 16-bit load itself 0.94 % of the thread (a cache miss on particle data); its
+    entry's dispatch 0.86 %; its writes of eax/edx and the x87 slot about 0.8 %.
+  - The matrix copies 0x11990/0x12190: the 48-byte copies 1.2 %, their overlap checks (`Apart`, `Clear`) 0.9 %. On
+    top of that, 10 to 12 stores of the dead stack each.
+- **The changes** (my decision; ab_target "natb" runs the old paths in B halves):
+  - **`__reg__sub_000E3390`**, a register entry written next to the native (`X86_FUNC_OWNREG`: a host definition
+    that brings its own, so `X86_FUNC` adds no forwarder). It does NE3390h's work with eax/ecx/edx/esp returned in
+    registers; the pushed float still goes to the x87 slot, where the caller reads it. Exponent 31, the natives' slow
+    dispatch and the B halves go through `RegH16Slow`, out of line. With that path inlined at every call site
+    (BP_natb) the NRO grew 455 KB.
+    - Under the shadow check the slow path compares the values the register entry would return with what the
+      context entry leaves (`g_regh_calls`/`g_regh_diffs`).
+  - **The copies' dead stack:** N11990, N11A80 and N12190 leave every slot below the esp they return with
+    unwritten, as the 2026-11-27 decision allows. Not under the shadow check (it compares that window), so its exact
+    comparison stays valid.
+  - **25 more hot functions:** the ones P8 found running that the list lacked (now 1,502).
+- **PC checks of BQ_natb2 (7f1f5005, the slow path out of line):**
+  - Docks B-2 with test_shadow: the register entry 147.4 million calls compared, 0 differ; every native's shadow 0
+    differ; 0 errors; 60 fps.
+  - The earlier form, the same logic: the five levels with poison 0 reports, 0 errors, 0 crashes.
+  - The NRO is 28,727,202 bytes (0.1.39: 28,747,682).
+- **In-run A/B NB1, Docks B-1** (mp_314, 0 errors): A 16.69 / 16.69 / 16.71 / 16.72, B 17.68 / 17.68 / 17.67 / 17.67:
+  **A 16.703, B 17.675 ms**.
+  - The B halves run slower than 0.1.39 (X14: 17.17): the out-of-line context path costs more than 0.1.39's inlined
+    one. So the in-run difference overstates the gain over 0.1.39.
+  - The A halves sit at the 60 cap (a level that holds 60 reads 16.67).
+  - Against X14 (another session) the gain is about 0.47 ms: Docks B-1 at 60. The release ABBA runs in Docks B-2,
+    which stays above the cap.
+- **The release ABBA of BQ_natb2** (7f1f5005 against 0.1.39 1a504dce, Docks B-2, order Q O O Q, 0 errors in every
+  log):
+
+  | run | build | ms a frame |
+  |---|---|---|
+  | Y59 | BQ | 17.561 |
+  | Y60 | 0.1.39 | 17.987 |
+  | Y61 | 0.1.39 | 17.919 |
+  | Y62 | BQ | 17.532 |
+
+  **BQ 17.547 against 17.953 ms: 0.41 ms less (2.3 %).** About four times my estimate: the half-float load runs
+  roughly a million times a second here (the PC's shadow counts), so the context traffic its entry dropped was on the
+  path of every call.
+- **Checks of BQ_natb2:**
+  - Docks B-1 (X16, mp_319): **16.82 ms** in every half (59.4-59.5 fps; 0.1.39: 17.17), 0 errors. It is 0.15 ms
+    from 60; NB1's A halves (16.70) ran a little faster than this whole run.
+  - Subway Station B-3 (X17, mp_320): 16.67 in every half, 53 of 53 frame windows at 60.0 fps, 0 errors.
+  - Resume Game without developer mode (V16, mp_321, the shipped settings): the Subway B-3 autosave in play, no line
+    at the right edge, 0 errors.
+- **Shipped as 0.1.40** (my decision): the package from build/mp-rc-lto (the measured NRO).

@@ -69,6 +69,10 @@ std::atomic<bool> g_native{true};
 std::atomic<bool> g_native_skin{true};  // native_skin.cpp's and native_bounds.cpp's loops; ab_target "skin" turns them alone off in B halves
 std::atomic<bool> g_native_shadow{false};
 std::atomic<bool> g_native_copy{true};  // the 4x3 matrix copies (2026-11-27); ab_target "copy" turns them alone off in B halves
+// (2026-11-30, series a36) 0xE3390's register entry and the matrix copies' dead stack left unwritten; ab_target "natb"
+// runs the context entry and the dead-stack writes in B halves
+std::atomic<bool> g_native_natb{true};
+std::atomic<uint64_t> g_regh_calls{0}, g_regh_diffs{0};
 std::atomic<bool> g_native_m2{true};    // the 3x3 product and the sort comparison (2026-11-27); ab_target "m2"
 std::atomic<bool> g_native_h16{true};   // 0xE3390's integer-register version (2026-11-27); ab_target "h16" runs the earlier one
 std::atomic<bool> g_native_hcvt{true};  // 0xE3390 by the CPU's half-precision conversion (2026-11-27); ab_target "hcvt" runs NE3390i
@@ -407,13 +411,24 @@ inline bool Clear(uint32_t dst, uint32_t src, uint32_t n, uint32_t lo, uint32_t 
     return Apart(dst, n, src, n) && Apart(dst, n, lo, sp + 8 - lo) && Apart(src, n, lo, sp + 8 - lo);
 }
 
+// (2026-11-30, series a36) the matrix copies leave the dead stack (every slot they write below the esp they return
+// with) unwritten, as the 2026-11-27 decision allows: not under the shadow check (it compares that window) nor in
+// ab_target "natb"'s B halves
+inline bool DeadStackTrim() {
+    return game::g_native_natb.load(std::memory_order_relaxed) &&
+           !game::g_native_shadow.load(std::memory_order_relaxed);
+}
+
 // 0x11990: *this = *src for the 4x3 matrix (thiscall, src on the stack, ret 4); returns this. It calls 0x11630 for
 // the 3x3, then copies the translation, the rows, the translation again, the rows again
 NATIVE_BODY void N11990(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
     if (!Clear(dst, src, 48, sp - 44, sp)) return __imp__sub_00011990(ctx, base);
-    const uint32_t ebx = ctx.ebx, ebp = ctx.ebp, esi = ctx.esi, edi = ctx.edi;
     std::memcpy(base + dst, base + src, 48);
+    // (2026-11-30, series a36) every slot below lies below the returned esp (sp + 8): the dead stack, left unwritten
+    // (the 2026-11-27 decision) unless the shadow check compares it or ab_target "natb"'s B half asks for it
+    if (!DeadStackTrim()) {
+    const uint32_t ebx = ctx.ebx, ebp = ctx.ebp, esi = ctx.esi, edi = ctx.edi;
     X86_MEM32(sp + 4) = src + 0xC;   // mov [esp+0x18], edx: the argument's slot reused for row 1's address
     X86_MEM32(sp - 4) = src + 0x18;  // mov [esp+0x10], edx: the pushed ecx's slot reused for row 2's, popped into ecx
     X86_MEM32(sp - 8) = ebx;         // push ebx, ebp, esi, edi
@@ -426,6 +441,7 @@ NATIVE_BODY void N11990(X86Context& ctx, uint8_t* base) {
     X86_MEM32(sp - 36) = ebx;
     X86_MEM32(sp - 40) = dst;
     X86_MEM32(sp - 44) = src;
+    }
     ctx.eax = dst;
     ctx.ecx = src + 0x18;
     ctx.edx = X86_MEM32(src + 0x28);  // the translation's y, the last word moved through edx
@@ -439,13 +455,15 @@ NATIVE_BODY void N11A80(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
     if (!Clear(dst, src, 36, sp - 28, sp)) return __imp__sub_00011A80(ctx, base);
     std::memcpy(base + dst, base + src, 36);
-    X86_MEM32(sp - 4) = ctx.esi;    // push esi
-    X86_MEM32(sp - 8) = src;        // 0x11630's argument
-    X86_MEM32(sp - 12) = 0x11AC1u;  // its return address
-    X86_MEM32(sp - 16) = dst;       // 0x11630's pushes: ecx (this), ebx, esi (this), edi
-    X86_MEM32(sp - 20) = ctx.ebx;
-    X86_MEM32(sp - 24) = dst;
-    X86_MEM32(sp - 28) = ctx.edi;
+    if (!DeadStackTrim()) {  // (2026-11-30) all below the returned esp (sp + 8): the dead stack
+        X86_MEM32(sp - 4) = ctx.esi;    // push esi
+        X86_MEM32(sp - 8) = src;        // 0x11630's argument
+        X86_MEM32(sp - 12) = 0x11AC1u;  // its return address
+        X86_MEM32(sp - 16) = dst;       // 0x11630's pushes: ecx (this), ebx, esi (this), edi
+        X86_MEM32(sp - 20) = ctx.ebx;
+        X86_MEM32(sp - 24) = dst;
+        X86_MEM32(sp - 28) = ctx.edi;
+    }
     ctx.eax = dst;
     ctx.ecx = dst;
     ctx.edx = X86_MEM32(src + 0x1C);  // 0x11630's last word moved through edx
@@ -458,8 +476,9 @@ NATIVE_BODY void N11A80(X86Context& ctx, uint8_t* base) {
 NATIVE_BODY void N12190(X86Context& ctx, uint8_t* base) {
     const uint32_t sp = ctx.esp, dst = ctx.ecx, src = X86_MEM32(sp + 4);
     if (ctx.df || !Clear(dst, src, 48, sp - 52, sp)) return __imp__sub_00012190(ctx, base);
-    const uint32_t ebx = ctx.ebx, ebp = ctx.ebp, esi = ctx.esi, edi = ctx.edi;
     std::memcpy(base + dst, base + src, 48);
+    if (!DeadStackTrim()) {  // (2026-11-30) all below the returned esp (sp + 8): the dead stack
+    const uint32_t ebx = ctx.ebx, ebp = ctx.ebp, esi = ctx.esi, edi = ctx.edi;
     X86_MEM32(sp - 4) = ebx;        // push ebx, ebp, esi, edi
     X86_MEM32(sp - 8) = ebp;
     X86_MEM32(sp - 12) = esi;
@@ -473,6 +492,7 @@ NATIVE_BODY void N12190(X86Context& ctx, uint8_t* base) {
     X86_MEM32(sp - 44) = dst;
     X86_MEM32(sp - 48) = dst;
     X86_MEM32(sp - 52) = edi;
+    }
     ctx.eax = dst;
     ctx.ecx = 0;                      // rep movsd's count, run down
     ctx.edx = X86_MEM32(src + 0x28);  // the translation's y, the last word moved through edx
@@ -2307,6 +2327,7 @@ void UpdateNative() {
     g_native_skinv2.store(!(s.ab_seconds && s.ab_target == "skinv2" && app::AbB()), std::memory_order_relaxed);
     g_native_h16.store(!(s.ab_seconds && s.ab_target == "h16" && app::AbB()), std::memory_order_relaxed);
     g_native_hcvt.store(!(s.ab_seconds && s.ab_target == "hcvt" && app::AbB()), std::memory_order_relaxed);
+    g_native_natb.store(!(s.ab_seconds && s.ab_target == "natb" && app::AbB()), std::memory_order_relaxed);
     const bool shadow = Opt().test_shadow;
     g_native_shadow.store(shadow, std::memory_order_relaxed);
     // the natives in place unless the earlier dispatch has something to decide (natives off, the shadow check, an A/B
@@ -2367,6 +2388,8 @@ void UpdateNative() {
     LOGI("native: casts (2C7140): %llu ran the original, %llu results kept, %llu of types not kept",
          (unsigned long long)g_cast_misses.load(), (unsigned long long)g_cast_fills.load(),
          (unsigned long long)g_cast_skips.load());
+    LOGI("native: shadow E3390's register entry: %llu calls compared, %llu differ",
+         (unsigned long long)g_regh_calls.load(), (unsigned long long)g_regh_diffs.load());
     LOGI("native: shadow 1F6210 (std::map find): %llu calls compared, %llu differ; %llu lookups took a kept walk",
          (unsigned long long)g_find_calls.load(), (unsigned long long)g_find_diffs.load(),
          (unsigned long long)g_find_kept);
@@ -2408,9 +2431,68 @@ X86_FUNC(sub_00011860) { Run<N11860>(ctx, base, __imp__sub_00011860, 3, 5, 12); 
 X86_FUNC(sub_00011891) { Run<N11891>(ctx, base, __imp__sub_00011891, 4, 5, 12); }
 X86_FUNC(sub_000118C0) { Run<N118C0>(ctx, base, __imp__sub_000118C0, 5, 5, 12); }
 // the 16-bit float conversions (2026-11-25, the next two down the console profile: 2.8 % and 1.4 % of the thread)
-X86_FUNC(sub_000E3390) {
+X86_FUNC_OWNREG(sub_000E3390) {
     if (__builtin_expect(game::g_native_fast_h16.load(std::memory_order_relaxed), 1)) return NE3390h(ctx, base);
     H16Slow(ctx, base);
+}
+// (2026-11-30, series a36) its register entry ([xbe] reg_calls: what direct calls from the recompiled code use). NE3390h's
+// work with eax, ecx, edx and esp handed back in registers instead of through the context; the pushed float goes to
+// the x87 slot as before (the caller reads it there). What NE3390h would not take (exponent 31), the natives' slow
+// dispatch (natives off, the shadow check, an A/B half) and ab_target "natb"'s B halves go through the context entry.
+// Under the shadow check the values it would have returned are compared with what the context entry leaves
+// everything but the fast path, out of line: an inlined copy of it at each call site grew the NRO 455 KB (BP_natb)
+[[gnu::noinline]] X86Regs RegH16Slow(X86Context& ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                                     uint32_t a_esp);
+extern "C" [[gnu::always_inline]] X86_BODY_SIG(__reg__sub_000E3390) {
+#if defined(__aarch64__)
+    if (__builtin_expect(game::g_native_fast_h16.load(std::memory_order_relaxed) &&
+                             game::g_native_natb.load(std::memory_order_relaxed),
+                         1)) {
+        const uint16_t h = X86_MEM16(a_ecx);
+        if (__builtin_expect((h & 0x7C00u) != 0x7C00u, 1)) {
+            __fp16 hv;
+            std::memcpy(&hv, &h, 2);
+            const float f = hv;
+            uint32_t bits;
+            std::memcpy(&bits, &f, 4);
+            const bool zero = !(h & 0x7FFFu);
+            const uint32_t t = (ctx.top + 7) & 7;
+            ctx.st[t] = double(f);
+            ctx.top = t;
+            return X86Regs{zero ? 0xFFFFFFF1u : (bits & 0x7FFFFFFFu), bits, zero ? 0u : ((bits >> 13) & 0x3FFu),
+                           a_esp + 4};
+        }
+    }
+#endif
+    return RegH16Slow(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+}
+[[gnu::noinline]] X86Regs RegH16Slow(X86Context& ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                                     uint32_t a_esp) {
+    ctx.eax = a_eax;
+    ctx.ecx = a_ecx;
+    ctx.edx = a_edx;
+    ctx.esp = a_esp;
+    if (__builtin_expect(game::g_native_shadow.load(std::memory_order_relaxed), 0)) {
+        const uint16_t h = X86_MEM16(a_ecx);
+        const uint32_t top0 = ctx.top;
+        sub_000E3390(ctx, base);
+        if ((h & 0x7C00u) != 0x7C00u) {
+            const uint32_t bits = Half16ToFloatBits(h);
+            float f;
+            std::memcpy(&f, &bits, 4);
+            const double fd = double(f);
+            const bool zero = !(h & 0x7FFFu);
+            const uint32_t t = (top0 + 7) & 7;
+            const bool same = ctx.eax == (zero ? 0xFFFFFFF1u : (bits & 0x7FFFFFFFu)) && ctx.ecx == bits &&
+                              ctx.edx == (zero ? 0u : ((bits >> 13) & 0x3FFu)) && ctx.esp == a_esp + 4 &&
+                              ctx.top == t && std::memcmp(&ctx.st[t], &fd, 8) == 0;
+            game::g_regh_calls.fetch_add(1, std::memory_order_relaxed);
+            if (!same) game::g_regh_diffs.fetch_add(1, std::memory_order_relaxed);
+        }
+        return X86Regs{ctx.eax, ctx.ecx, ctx.edx, ctx.esp};
+    }
+    sub_000E3390(ctx, base);
+    return X86Regs{ctx.eax, ctx.ecx, ctx.edx, ctx.esp};
 }
 X86_FUNC(sub_000E3300) { Run<NE3300>(ctx, base, __imp__sub_000E3300, 7, 8, 2); }
 // the 4x3 matrix copy and the constructors (2026-11-27): no x87, the matrix's bytes

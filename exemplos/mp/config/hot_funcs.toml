@@ -1,6 +1,7 @@
 # [hot] funcs: the recompiled functions with 1 or more self samples in prof_198.bin (487419 samples), prof_215.bin (514708 samples), prof_229.bin (516580 samples), prof_261.bin (513925 samples), prof_270.bin (496458 samples), prof_280.bin (551046 samples), hottest first. Made by
 # tools/hot_funcs.py; the recompiler places them together in .text.hot (docs/MP-notes.md, "Hot code
-# together"). Included by game.toml.
+# together"). Included by game.toml. (2026-11-30) The 25 functions profile P8 (prof_302.bin, Docks B-1 on
+# 0.1.38, BM_rc's ELF) found running that were not listed are added at the end.
 [hot]
 funcs = [
     0x23BFC6, 0x1B3C70, 0x10CCE0, 0x235A60, 0x2E9960, 0x220810, 0xCC280, 0x1130B0,
@@ -187,5 +188,8 @@ funcs = [
     0x1513E0, 0x2D5A0E, 0x5A3D0, 0xBE519, 0x1E5090, 0x1A79B0, 0x2C6E50, 0xFBAC0,
     0xE3100, 0x24C520, 0x24C0C0, 0x142CD0, 0x1EA5D0, 0x1E63C0, 0x24B4E0, 0x24BF70,
     0x149C80, 0x1E0E50, 0x1AEBC0, 0x13EDA0, 0x1B79B0, 0x1EA530, 0x3760C7, 0x24B0F0,
-    0x13C510, 0x24B150, 0x24D960, 0x24E190, 0x24C760,
+    0x13C510, 0x24B150, 0x24D960, 0x24E190, 0x24C760, 0x14200, 0x10BE80, 0x2EFE90,
+    0x2EFEB0, 0xF5770, 0x2557A0, 0x1978C0, 0x13C180, 0x2DA20, 0x290800, 0xC2EB0,
+    0x2DA40, 0xE5D10, 0x149590, 0x10B960, 0x4CA20, 0x244A70, 0xE4D95, 0x158030,
+    0x4CA30, 0x292BD0, 0x1978E0, 0x31B50, 0x124550, 0x3FD20,
 ]

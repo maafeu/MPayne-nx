@@ -49,7 +49,9 @@ def main():
             i = bisect.bisect_right(addrs, pc) - 1
             if i < 0:
                 continue
-            m = re.fullmatch(r'(?:__imp__)?sub_([0-9A-Fa-f]{8})(?:_ool)?', names[i])
+            # (2026-11-30, [xbe] reg_calls) the register entries' bodies and forwarders too, and GCC's clones of
+            # them (.isra.0, .part.0, .constprop.0, .lto_priv.0)
+            m = re.fullmatch(r'(?:__imp__|__body__|__reg__)?sub_([0-9A-Fa-f]{8})(?:_ool)?(?:\.[a-z_]+\.\d+)*', names[i])
             if m:
                 counts[int(m.group(1), 16)] += 1
         sources.append('%s (%d samples)' % (prof.replace('\\', '/').split('/')[-1], n))

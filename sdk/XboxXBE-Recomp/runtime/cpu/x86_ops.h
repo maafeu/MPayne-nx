@@ -80,6 +80,8 @@ inline uint64_t x86_goff(A a) {
         return X86Regs{ctx.eax, ctx.ecx, ctx.edx, ctx.esp};                                       \
     }                                                                                             \
     extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
+// (2026-11-30) a host definition that brings its own __reg__ entry (written next to it): no forwarder
+#define X86_FUNC_OWNREG(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
 #define X86_EXTERN_FUNC(name) extern "C" void name(X86Context& __restrict ctx, uint8_t* base)
 // noinline keeps every call going through the weak symbol, so a hand-written definition elsewhere takes it over at
 // link time. MPayne-nx (2026-11-25): with link-time optimisation (X86_LTO_INLINE, set by PORT_LTO) the linker tells the
