@@ -3295,3 +3295,17 @@ at the first Reset; no drop in play.
 - **D4 (not a test):** docked, the boot is faster. The menu was up at 51 s, and at 102 s the idle menu started its
   attract film (`Attract00.bik`). The Resume script's A at about 105 s (timed for the handheld boot) only skipped
   the film. D4b pressed A at about 83 s. A docked Resume check must press A between about 72 s and 100 s.
+
+## No limiter in the game: the title thread's own CPU time a frame (series a42; 2026-12-01 from 07:50)
+
+- **A correction to a41:** there is no busy wait in the game. Docked at 1785 MHz, with the frame at 16.67 ms, the
+  title thread's own CPU time a frame (the adaptive cap's work log) was 11.2 ms in Docks B-2 (D1), 10.4 in Docks B-1
+  (D2) and 3.6 in Hotel II-1 (D3). The thread sleeps out the rest of the frame, and waits are not counted. So the
+  16.6-16.7 ms that Y71b logged in handheld at 1020 MHz is Docks B-2's real work there, right at the line. Y72's
+  free-running 16.70 ms is the same work with nothing pacing it.
+- The PC agrees: Docks B-1 on the PC build (vsync off, fps_cap 60; mp_309) had the game at 3.0 ms a frame and the
+  port's own pacing at 13 ms. Nothing in the game waits for the next frame.
+- **What this gives:** the title thread's CPU time is a measure under the 60 line. It goes on falling when the frame
+  time stops at 16.67. The in-run A/B's half lines now log it as `cpu X.XXX ms` a frame (`app::ThreadCpuMs`: the
+  Switch's thread tick count; GetThreadTimes on the PC; d3d8.cpp `AbHalves`, sampled at the game's Swap, which runs
+  on the title thread). `cg_halves.py` prints the cpu means beside the frame means.

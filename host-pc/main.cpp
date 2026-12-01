@@ -265,6 +265,12 @@ void HoldFrameRate(uint32_t fps) {
 
 void LevelCpuClock(uint32_t) {}  // the PC's clocks are its own
 void ResetAdaptive() {}           // no adaptive cap here (the Switch host's)
+double ThreadCpuMs() {
+    FILETIME created, exited, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return -1.0;
+    auto ticks = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+    return double(ticks(kernel) + ticks(user)) / 10000.0;  // 100 ns units
+}
 
 void Pace() {
     using clock = std::chrono::steady_clock;

@@ -953,12 +953,16 @@ struct AbHalves {
     Clock::time_point start{}, last{};
     uint32_t half = 0, frames = 0;
     double frame_ms = 0, game_ms = 0, longest = 0;
+    // MPayne-nx (2026-12-01): the title's thread's own CPU time at the half's start (app::ThreadCpuMs; Swap runs on
+    // it), for the half's "cpu" a frame: the work without the waits, which still parts two builds when both hold 60
+    double cpu0 = -1;
     std::atomic<bool> b{false};
     void Frame(Clock::time_point now, double game) {
         uint32_t secs = app::Get().ab_seconds;
         if (!secs) return;
         if (start == Clock::time_point{}) {
             start = last = now;
+            cpu0 = app::ThreadCpuMs();
             LOGI("ab: on, %u s halves of target %s (A first)", secs, app::Get().ab_target.c_str());
             return;
         }
@@ -970,9 +974,12 @@ struct AbHalves {
         longest = std::max(longest, ms);
         double in = std::chrono::duration<double>(now - start).count();
         if (in < secs) return;
-        LOGI("ab: half %u %c target %s: %.2f fps, frame %.2f ms, game %.2f ms, longest %.1f ms, %u frames", half,
-             b ? 'B' : 'A', app::Get().ab_target.c_str(), frames * 1000.0 / std::max(frame_ms, 1.0),
-             frame_ms / std::max(frames, 1u), game_ms / std::max(frames, 1u), longest, frames);
+        const double cpu1 = app::ThreadCpuMs();
+        const double cpu = cpu0 >= 0 && cpu1 >= cpu0 ? (cpu1 - cpu0) / std::max(frames, 1u) : -1.0;
+        LOGI("ab: half %u %c target %s: %.2f fps, frame %.2f ms, game %.2f ms, cpu %.3f ms, longest %.1f ms, %u frames",
+             half, b ? 'B' : 'A', app::Get().ab_target.c_str(), frames * 1000.0 / std::max(frame_ms, 1.0),
+             frame_ms / std::max(frames, 1u), game_ms / std::max(frames, 1u), cpu, longest, frames);
+        cpu0 = cpu1;
         half++;
         b = !b;
         start = now;

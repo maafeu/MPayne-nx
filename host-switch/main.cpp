@@ -283,6 +283,13 @@ void HoldFrameRate(uint32_t fps) {
 std::atomic<bool> g_adaptive_reset{false};
 void ResetAdaptive() { g_adaptive_reset.store(true, std::memory_order_relaxed); }
 
+// MPayne-nx (2026-12-01): the kernel's tick count for the calling thread (13.0.0+), as ThreadWorkMs reads it
+double ThreadCpuMs() {
+    u64 ticks = 0;
+    if (R_FAILED(svcGetInfo(&ticks, InfoType_ThreadTickCount, threadGetCurHandle(), UINT64_MAX))) return -1.0;
+    return double(ticks) * 1000.0 / double(armGetSystemTickFreq());
+}
+
 // MP2-nx (2026-11-23): when the last frame was paced (system ticks), for the clock keeper's stall report
 // (host-switch/clocks.cpp): a level change hung twice on the console with the title's thread busy and no frame
 std::atomic<uint64_t> g_last_frame_tick{0};
