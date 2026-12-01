@@ -3276,3 +3276,22 @@ write them down, and keep going")
   17.24). The GPU took 4.6-7 ms a frame, every shader came from the cache, and the title thread was 82-99 % busy: it is
   the game thread's own CPU work during the opening, about 40 s of it. Next: a profile of that stretch (headroom work).
   With the shipped settings the fallback holds 30 through the worst of it instead of showing uneven frames.
+
+## Docked tests of 0.1.43 (2026-12-01 from 07:00; the user: "Console is docked, Lets complete the docked tests")
+
+The release NRO BW_rel ee76c256 with `ship.toml` (the shipped settings plus the halves log). Docked: frame cap 60,
+CPU 1785 MHz asked as a floor and held (1779-1789) in every run.
+
+| run | level | result |
+|---|---|---|
+| D1 | Docks B-2 | seven halves at 16.67, 0 errors, GPU 2.9 ms a frame |
+| D2 | Docks B-1 | seven halves at 16.67, 0 errors, GPU 2.55 ms; one 289 ms frame = the level's checkpoint autosave |
+| D3 | Hotel II-1 | eight halves at 16.67, 0 errors, GPU 2.1 ms; 202 ms in the level's first seconds (texture uploads) and 172 ms at the checkpoint autosave |
+| D4b | Resume Game | developer mode off, the package's own settings: the save loads, play at 60.0, 0 errors, no right-edge line |
+
+In every run the adaptive cap dropped to 30 only in the main menu (the game's own 30 there) and started over at 60
+at the first Reset; no drop in play.
+
+- **D4 (not a test):** docked, the boot is faster. The menu was up at 51 s, and at 102 s the idle menu started its
+  attract film (`Attract00.bik`). The Resume script's A at about 105 s (timed for the handheld boot) only skipped
+  the film. D4b pressed A at about 83 s. A docked Resume check must press A between about 72 s and 100 s.
