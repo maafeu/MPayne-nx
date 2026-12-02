@@ -313,6 +313,8 @@ public:
         // the title records one frame while the one before it draws
         Wait(last_present_, WaitFor::Frame, nullptr);
         last_present_ = id;
+        // (series a45) the 10 s wait report also when nothing waited (it checks the clock only)
+        LogResWaits();
     }
 
     void Sync(uint32_t data, uint32_t) override { ReadBack(data, false); }
@@ -398,8 +400,9 @@ public:
         std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.ns > b.second.ns; });
         uint64_t all = 0, n = 0;
         for (const auto& e : v) all += e.second.ns, n += e.second.n;
-        LOGI("render thread: resource waits in 10 s: %llu, %.2f ms in all, %zu resources", (unsigned long long)n,
-             all / 1e6, v.size());
+        LOGI("render thread: resource waits in 10 s: %llu, %.2f ms in all, %zu resources; vertex buffers made hot %u, "
+             "%u of them pushing out an older one", (unsigned long long)n, all / 1e6, v.size(), hot_made_, hot_pushed_);
+        hot_made_ = hot_pushed_ = 0;
         for (size_t i = 0; i < v.size() && i < 8; i++) {
             const uint32_t r = v[i].first;
             const ResWait& w = v[i].second;
@@ -705,15 +708,29 @@ private:
         return any;
     }
 
-    // the hot vertex buffers (WaitResource, Draw): a handful at most, the newest replacing the oldest
+    // the hot vertex buffers (WaitResource, Draw): up to 64, the newest replacing the oldest
+    static uint32_t HotBit(uint32_t header) { return (header >> 4) & 1023; }
     bool Hot(uint32_t header) const {
+        const uint32_t b = HotBit(header);
+        if (!(hot_bits_[b >> 6] >> (b & 63) & 1)) return false;
         for (uint32_t h : hot_)
             if (h == header) return true;
         return false;
     }
     void MakeHot(uint32_t header) {
-        if (Hot(header)) return;
-        hot_[hot_next_++ % hot_.size()] = header;
+        if (!header || Hot(header)) return;
+        uint32_t& slot = hot_[hot_next_++ % hot_.size()];
+        const bool pushed = slot != 0;
+        slot = header;
+        hot_made_++;
+        if (pushed) {
+            hot_pushed_++;
+            hot_bits_ = {};
+            for (uint32_t h : hot_)
+                if (h) hot_bits_[HotBit(h) >> 6] |= 1ull << (HotBit(h) & 63);
+        } else {
+            hot_bits_[HotBit(header) >> 6] |= 1ull << (HotBit(header) & 63);
+        }
         LOG_FIRST(16, "render thread: vertex buffer %08X is hot (a lock waited for a batch not yet drawn)", header);
     }
 
@@ -918,8 +935,14 @@ private:
         uint64_t ns = 0, behind = 0;
     };
     std::unordered_map<uint32_t, ResWait> res_waits_;
-    std::array<uint32_t, 8> hot_{};  // vertex buffers a lock waited on in the unsent batch (Draw sends after them)
+    // vertex buffers a lock waited on (Draw sends after them, SnapStreams copies what they read). MPayne-nx (2026-12-02,
+    // series a45): 64, not 8. Docks B-2 has 11 such buffers; with 8 the newest pushed out the oldest, which waited again
+    // at its next lock (490 waits in 10 s at 30, 17 ms a frame; 100 at 60, 0.24 ms a frame). hot_bits_: one bit per
+    // (header >> 4) & 1023, set for every listed buffer, so a buffer that is not hot is turned away with one test
+    std::array<uint32_t, 64> hot_{};
+    std::array<uint64_t, 16> hot_bits_{};
     uint32_t hot_next_ = 0;
+    uint32_t hot_made_ = 0, hot_pushed_ = 0;  // in the 10 s LogResWaits reports
     bool esub_ab_ = false, spin_ab_ = false;  // in-run A/Bs "esub" and "wspin": their B halves as before
     // (series a26) the vertex snapshots (SnapStreams): the ring, where the next copy goes, the half written last and the
     // last batch that reads each half; the in-run A/B "vsnap" (B halves read in place); counts for the log

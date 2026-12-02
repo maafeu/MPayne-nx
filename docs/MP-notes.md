@@ -3584,3 +3584,67 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   (f293abf). The card is restored (0.1.44).
 - **Next:** make the layout steadier before chasing small gains (for example aligning the hot game functions, so a
   change elsewhere does not move them), and look for larger single items in the game's own hot code.
+
+## Series a45: the hot vertex buffers (2026-12-02 from 06:50; the user: "Layout work next")
+
+- **What moved between CE and CF/CG** (`nm -S` of the three ELFs, scratchpad `layout_cmp.py`):
+  - The `.text.hot` region (the [hot] game functions, below 0x27C000, 2.6 MB) did not move at all: every function at
+    the same address in CE, CF and CG.
+  - Everything after it moved: the port's hot code (the natives `Loop`, `N220230`, `Full2FC3C0`, `PartStep`,
+    `NF281C90`, `NCCE40`; `Threaded::Draw`), the game's cold code and libc (`memcpy`, `memcmp`, `mutexLock`) by
+    +0x460 to +0x480 in CF. That is not a multiple of 64, so every cache line in them changed.
+  - So the a44 reading needs a correction: it was the port's own hot code that moved, not the game's. The port's code
+    above the hot region is 23.3 % of the title thread's samples in P12 (`prof_regions.py`).
+- **`decode_utf8` at 1.91 % of P12 is not decoding.** Its samples' pc is just after a system call, which `nm` puts
+  in the nearest symbol before it. The call chains (`prof_chain.py`) are the title thread blocked in
+  `condvarWaitTimeout` under `Threaded::WaitResource` (1.46 %), and in `Submit`'s mutex (0.25 %).
+- **The resource waits** (the 10 s reports, which a44 made unconditional):
+  - At 60 in Docks B-2 (P12): about 100 waits every 10 s, 160 ms in all, 0.24-0.29 ms a frame of the title's thread.
+  - At 30: 490 waits every 10 s, 17.4 ms a frame. The title blocks in them instead of in the frame cap.
+  - The same 10-11 vertex buffers every time (00598A90, 00554C90, 00592780, 00599960, ...). Each waited 1-5 times a
+    second.
+- **Why:** `hot_`, the buffers a lock once waited on, held 8, the newest replacing the oldest.
+  - A hot buffer's draws read a copy of their vertices (series a26, `SnapStreams`), so its next lock waits for nothing.
+  - Docks B-2 has 11 such buffers. Each one pushed out was read in place again and waited at its next lock, which made
+    it hot and pushed out another.
+  - The log shows it: 01A603C0 made hot at 76.3 s and again at 83.7 s. The hot log stops at 16 lines, so the steady
+    churn never showed.
+- **The change (`render_thread.cpp`):**
+  - 64 slots, and a 1,024-bit filter (`(header >> 4) & 1023`), so a buffer that is not hot is turned away with one
+    test.
+  - The 10 s report adds how many buffers were made hot and how many pushed out an older one. It is printed from
+    `Present` too, so a run without waits says so.
+  - The same copies the a26 path makes: the picture is the same by construction.
+- **Checks:**
+  - PC `test_shadow`, Docks B-2 (mp_333): 58,622 vertex copies compared with the buffers, 0 differ; natives, reference
+    counts and marks 0 different; 0 errors.
+  - Emulator (emu_ch, mp_161, Rooftops-1 with its autosave): 0 errors.
+- **CH_hot64 2700b1dd** (28,342,178 bytes; ELF kept) in `out/console/cg1`. Its hot region is at CE's addresses; the
+  code after it moved by +0x160.
+- **Console, Docks B-2, handheld at 1020 MHz** (ABBA at 60 with `none.toml`, then ABBA at 30 with `none30.toml`;
+  every run 0 errors):
+
+  | run | build | cap | game ms a frame | cpu ms a frame | resource waits a frame | longest frame per 5 s |
+  |---|---|---|---|---|---|---|
+  | Q1 | CE_icall | 60 | 16.651 | (spin) | 0.443 ms | 26-29 ms |
+  | Q2 | CH_hot64 | 60 | 16.331 | (spin) | 0 | 18-19 ms |
+  | Q3 | CH_hot64 | 60 | 16.307 | (spin) | 0 | 18-22 ms |
+  | Q4 | CE_icall | 60 | 16.651 | (spin) | 0.554 ms | 26-30 ms |
+  | Q5 | CH_hot64 | 30 | | 15.814 | 0 | 35-36 ms |
+  | Q6 | CE_icall | 30 | | 16.281 | 17.2 ms | 46-70 ms |
+  | Q7 | CE_icall | 30 | | 16.058 | 17.4 ms | |
+  | Q8 | CH_hot64 | 30 | | 15.949 | 0 | |
+
+  - **At 60:** 0.33 ms less of the title's frame (16.319 against 16.651). The waits are gone. The frame over budget
+    in every 5 s window went from 26-30 ms to 18-22 ms.
+  - **At 30:** 0.29 ms less of the title thread's own CPU work (15.882 against 16.170). The waits cost CPU as well as
+    idle time: system calls, the wake-ups, and the caches they disturb.
+  - Both CH runs measured below both CE runs at each cap.
+  - Vertex copies went from 13.9 to 24.0 a frame (74 to 99 KB), already inside those figures.
+- **Where that leaves the target:** about 15.9 ms of the title thread's work a frame in Docks B-2 at 1020 MHz, against
+  the 15.5 ms aim: about 0.4 ms to go. CH is about 0.9 ms under 0.1.44's work there, and at 60 its frames no longer
+  wait on the render thread.
+- **Decision:** kept (a console-measured gain, the picture the same). The card is restored (0.1.44, developer file
+  .off).
+- **Next:** the layout. Place the port's hot code (natives, then the D3D layer) in a fixed order right after the game's
+  hot region, so a change in the D3D layer no longer moves the natives. Then the remaining 0.4 ms.
