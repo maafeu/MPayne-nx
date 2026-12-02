@@ -3418,3 +3418,23 @@ errors.
   - The file changes go into the next release.
   - Docks B-2 in handheld is at the line: the control's 16.65-16.70 ms of work a frame at 1020 MHz. Headroom there
     is still the target.
+
+### Release 0.1.44 = BZ_files (2026-12-01 from 19:40)
+
+- **The release NRO is BZ_files 5b1d3ff4** (`build/mp-rc-lto`, built from ec2086f; the commits after it touch only
+  docs). It is 0.1.43 with the card request changes above and the A/B halves' cpu figure.
+- **X24, handheld release check** (Docks B-2, `ship.toml`, mp_369): seven halves at 16.67, mean 16.679 ms. One half
+  was at 16.75: it holds a single 163 ms frame that was not the game's (0 frames with the game over 30 ms). The title
+  thread worked 16.645 ms a frame at 1017-1022 MHz (1224 asked, Horizon-OC's hold). The adaptive cap was at 30 only
+  in the main menu.
+- **D6, docked** (Docks B-1, `ship.toml`, mp_370): 1785 MHz held, halves 5-13 at 16.67 (half 4 holds the level's
+  load), title thread 10.21 ms.
+  - The autosave took 184 ms from `LastSave.txt`. 114 ms of it came before `SaveMeta.xbx` opened: that step is the
+    game's own work and ranged from 21 to 122 ms across runs.
+  - From the `SaveMeta.xbx` open to the end of the `SaveData.Mps` write it took 70 ms (D2, 0.1.43 docked: 159).
+  - On that measure, 0.1.43: W1 172, W4 158, D2 159 ms; the file changes: W2 98, W3 102, D6 70 ms.
+- **D7, Resume Game docked** (developer mode off, the package's settings, A at about 83 s, mp_371): it loaded Docks
+  B-1, 60.0 in every 5 s window.
+- Every run had 0 errors. The card is restored (NRO ee76c256, toml fb0e7da3, developer file `.off`) until the package
+  changes.
+- `docs/TESTING.md` has the 0.1.44 entry.
