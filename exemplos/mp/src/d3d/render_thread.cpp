@@ -131,10 +131,44 @@ struct Cmd {
     Surface s2;
 };
 
+// MPayne-nx (2026-12-02, series a49): a batch's bytes. std::vector<uint8_t>'s insert took _M_range_insert and a call of
+// memcpy for each 8- and 16-byte piece Delta appends (0.6 % of the title thread in Docks B-2, console profile P14); here
+// an append is a room test and a copy the compiler makes in place when the size is known. It grows by doubling and
+// keeps its room across clear(), as the vector did
+class ByteBuf {
+public:
+    ByteBuf() = default;
+    ByteBuf(const ByteBuf&) = delete;
+    ByteBuf& operator=(const ByteBuf&) = delete;
+    ~ByteBuf() { std::free(p_); }
+    size_t size() const { return n_; }
+    const uint8_t* data() const { return p_; }
+    void clear() { n_ = 0; }
+    // n more bytes at the end, for the caller to fill
+    uint8_t* Grow(size_t n) {
+        if (__builtin_expect(n > cap_ - n_, 0)) Reserve(n_ + n);
+        uint8_t* r = p_ + n_;
+        n_ += n;
+        return r;
+    }
+
+private:
+    [[gnu::noinline]] void Reserve(size_t need) {
+        size_t cap = cap_ ? cap_ : 4096;
+        while (cap < need) cap *= 2;
+        uint8_t* p = static_cast<uint8_t*>(std::realloc(p_, cap));
+        if (!p) std::abort();
+        p_ = p;
+        cap_ = cap;
+    }
+    uint8_t* p_ = nullptr;
+    size_t n_ = 0, cap_ = 0;
+};
+
 struct Batch {
     uint64_t id = 0;
     std::vector<Cmd> cmds;
-    std::vector<uint8_t> bytes;
+    ByteBuf bytes;
     std::vector<std::shared_ptr<VertexShader>> vs;
     std::vector<std::shared_ptr<PixelShader>> ps;
 };
@@ -493,14 +527,14 @@ private:
         return b;
     }
 
-    // MPayne-nx (series a44): appended with insert, which copies once (resize zero-filled the bytes before the copy)
+    // MPayne-nx (series a44): copied once; (series a49) the alignment's padding zero, as the vector's resize left it
     uint32_t Put(const void* p, size_t n) {
-        std::vector<uint8_t>& v = cur_->bytes;
-        size_t at = (v.size() + 3) & ~size_t(3);
-        v.resize(at);  // the alignment's padding only
-        const uint8_t* b = static_cast<const uint8_t*>(p);
-        v.insert(v.end(), b, b + n);
-        return uint32_t(at);
+        ByteBuf& v = cur_->bytes;
+        const size_t pad = (4 - (v.size() & 3)) & 3;
+        uint8_t* d = v.Grow(pad + n);
+        std::memset(d, 0, pad);
+        std::memcpy(d + pad, p, n);
+        return uint32_t(d + pad - v.data());
     }
 
     void ReadBack(uint32_t data, bool late) {
@@ -573,10 +607,9 @@ private:
         if (Same(sent, static_cast<const uint8_t*>(value), n)) return;
         std::memcpy(sent, value, n);
         uint32_t head[2] = {uint32_t(At(sent_, field)), uint32_t(n)};
-        std::vector<uint8_t>& v = cur_->bytes;  // (series a44) inserted, not zero-filled first
-        const uint8_t* h = reinterpret_cast<const uint8_t*>(head);
-        v.insert(v.end(), h, h + 8);
-        v.insert(v.end(), static_cast<const uint8_t*>(value), static_cast<const uint8_t*>(value) + n);
+        uint8_t* d = cur_->bytes.Grow(8 + n);  // (series a49) one append for the head and the bytes
+        std::memcpy(d, head, 8);
+        std::memcpy(d + 8, value, n);
     }
 
     // the pieces of a range that changed, the last one shorter when the range ends inside it

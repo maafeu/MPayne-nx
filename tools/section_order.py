@@ -70,9 +70,27 @@ def lib_sections():
     return found
 
 
+def symbol_names():
+    """config/game.toml's [symbols]: address (8 hex digits) -> the name the port's HLE code defines it by"""
+    out, section = {}, ''
+    for line in open(os.path.join(ROOT, 'exemplos', 'mp', 'config', 'game.toml'), encoding='utf-8'):
+        s = re.match(r'\s*\[+([^\]]+)\]', line)
+        if s:
+            section = s.group(1).strip()
+            continue
+        m = re.match(r'\s*([A-Za-z_]\w*)\s*=\s*0x([0-9A-Fa-f]+)', line)
+        if section == 'symbols' and m and int(m.group(2), 16):
+            out['%08X' % int(m.group(2), 16)] = m.group(1)
+    return out
+
+
 def source_of(names):
-    """sub_XXXXXXXX defined by the port: the source file under exemplos/mp/src naming the address, else None"""
+    """sub_XXXXXXXX defined by the port: the source file under exemplos/mp/src naming the address, else None.
+    (series a49) An HLE entry point is named in its source by its [symbols] name (HLE_STDCALL(D3DDevice_SetLight, ...)),
+    not by its address: those were taken for the game's own code and placed ahead of the natives, so a change to the D3D
+    layer moved every native"""
     want = {n: re.search(r'sub_([0-9A-F]{8})', n).group(1) for n in names if re.search(r'sub_([0-9A-F]{8})', n)}
+    sym = symbol_names()
     files = {}
     src = os.path.join(ROOT, 'exemplos', 'mp', 'src')
     for d, _, fs in os.walk(src):
@@ -84,8 +102,10 @@ def source_of(names):
     for n, hexa in want.items():
         short = hexa.lstrip('0') or '0'
         pats = [re.compile(r'sub_' + hexa + r'\b'), re.compile(r'\b' + hexa + r'\b'), re.compile(r'0x0*' + short + r'\b', re.I)]
+        if hexa in sym:
+            pats.insert(0, re.compile(r'(HLE_\w+|GUEST)\(\s*' + sym[hexa] + r'\b'))  # HLE_STDCALL(x, ..), X86_FUNC(GUEST(x))
         for p, text in files.items():
-            if any(x.search(text) for x in pats[:2]):
+            if any(x.search(text) for x in pats[:3 if hexa in sym else 2]):
                 out[n] = os.path.relpath(p, ROOT).replace('\\', '/')
                 break
     return out

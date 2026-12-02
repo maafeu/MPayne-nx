@@ -1,5 +1,7 @@
 /* MPayne-nx: made by tools/section_order.py (series a45; docs/MP-notes.md, "Series a45"). Placement only.
    Profiles: prof_384.bin; functions above 0x228950 with 0.01 % or more of a thread's self samples. */
+/* (2026-12-02, series a49) the D3D layer's 13 HLE entry points moved from "game" to "d3d", as the fixed tool places
+   them (it took them for the game's own code): a change to the layer then moves nothing ahead of it */
 /* pad 0xb570 */
 .text : {
   KEEP (*(.crt0))
@@ -7,19 +9,6 @@
   KEEP (*(.text.mp_pad))
   *(.text.hot .text.hot.*)
   /* game */
-  *(.text.sub_003486B0 .text.sub_003486B0.*)  /* 0.24 % */
-  *(.text.sub_00347AE0 .text.sub_00347AE0.*)  /* 0.21 % */
-  *(.text.sub_00354910 .text.sub_00354910.*)  /* 0.11 % */
-  *(.text.sub_0034AF00 .text.sub_0034AF00.*)  /* 0.10 % */
-  *(.text.sub_00348790 .text.sub_00348790.*)  /* 0.10 % */
-  *(.text.sub_003484D0 .text.sub_003484D0.*)  /* 0.07 % */
-  *(.text.sub_003488F0 .text.sub_003488F0.*)  /* 0.06 % */
-  *(.text.sub_00354C20 .text.sub_00354C20.*)  /* 0.04 % */
-  *(.text.sub_00347BF0 .text.sub_00347BF0.*)  /* 0.04 % */
-  *(.text.sub_0034BF80 .text.sub_0034BF80.*)  /* 0.04 % */
-  *(.text.sub_00348370 .text.sub_00348370.*)  /* 0.02 % */
-  *(.text.sub_0034B2C0 .text.sub_0034B2C0.*)  /* 0.02 % */
-  *(.text.sub_00347830 .text.sub_00347830.*)  /* 0.02 % */
   /* natives */
   *(.text._ZN12_GLOBAL__N_1L4LoopEPhjjjiS0_bRNS_6ResultE .text._ZN12_GLOBAL__N_1L4LoopEPhjjjiS0_bRNS_6ResultE.*)  /* 2.66 % */
   *(.text._ZN12_GLOBAL__N_1L7N220230ER10X86ContextPh .text._ZN12_GLOBAL__N_1L7N220230ER10X86ContextPh.*)  /* 2.00 % */
@@ -144,15 +133,28 @@
   *(.text._ZN3gpu12_GLOBAL__N_18Threaded9SendStateERKNS_5StateEPKSt5arrayIjLm16EE .text._ZN3gpu12_GLOBAL__N_18Threaded9SendStateERKNS_5StateEPKSt5arrayIjLm16EE.*)  /* 2.00 % */
   *(.text._ZN3gpu12_GLOBAL__N_18Threaded4DrawERKNS_5StateEjjjPKh .text._ZN3gpu12_GLOBAL__N_18Threaded4DrawERKNS_5StateEjjjPKh.*)  /* 1.16 % */
   *(.text._ZN3gpu12_GLOBAL__N_18Threaded8HeaderInEmj .text._ZN3gpu12_GLOBAL__N_18Threaded8HeaderInEmj.*)  /* 0.58 % */
+  *(.text.sub_003486B0 .text.sub_003486B0.*)  /* 0.24 % */
   *(.text._ZN3gpu12_GLOBAL__N_18Threaded5DeltaEPKvS3_m .text._ZN3gpu12_GLOBAL__N_18Threaded5DeltaEPKvS3_m.*)  /* 0.22 % */
+  *(.text.sub_00347AE0 .text.sub_00347AE0.*)  /* 0.21 % */
   *(.text._ZN3d3d12_GLOBAL__N_1L12SyncDeferredEv .text._ZN3d3d12_GLOBAL__N_1L12SyncDeferredEv.*)  /* 0.16 % */
   *(.text._ZN3d3d12_GLOBAL__N_1L7ReleaseER10X86Contextj .text._ZN3d3d12_GLOBAL__N_1L7ReleaseER10X86Contextj.*)  /* 0.12 % */
   *(.text._ZN3d3d12_GLOBAL__N_1L4WalkEj .text._ZN3d3d12_GLOBAL__N_1L4WalkEj.*)  /* 0.11 % */
+  *(.text.sub_00354910 .text.sub_00354910.*)  /* 0.11 % */
+  *(.text.sub_0034AF00 .text.sub_0034AF00.*)  /* 0.10 % */
+  *(.text.sub_00348790 .text.sub_00348790.*)  /* 0.10 % */
   *(.text._ZN3gpu12_GLOBAL__N_18Threaded4WaitEmNS0_7WaitForEPKc .text._ZN3gpu12_GLOBAL__N_18Threaded4WaitEmNS0_7WaitForEPKc.*)  /* 0.07 % */
+  *(.text.sub_003484D0 .text.sub_003484D0.*)  /* 0.07 % */
+  *(.text.sub_003488F0 .text.sub_003488F0.*)  /* 0.06 % */
   *(.text._ZN3d3d12_GLOBAL__N_1L6AddRefER10X86Contextj .text._ZN3d3d12_GLOBAL__N_1L6AddRefER10X86Contextj.*)  /* 0.05 % */
   *(.text._ZN12_GLOBAL__N_1L10SkipRevSubEv .text._ZN12_GLOBAL__N_1L10SkipRevSubEv.*)  /* 0.04 % */
+  *(.text.sub_00354C20 .text.sub_00354C20.*)  /* 0.04 % */
+  *(.text.sub_00347BF0 .text.sub_00347BF0.*)  /* 0.04 % */
+  *(.text.sub_0034BF80 .text.sub_0034BF80.*)  /* 0.04 % */
   *(.text._ZN3gpu12_GLOBAL__N_18Threaded12WaitResourceEj .text._ZN3gpu12_GLOBAL__N_18Threaded12WaitResourceEj.*)  /* 0.03 % */
   *(.text._Z9TraceDrawPKcjjPKhjj .text._Z9TraceDrawPKcjjPKhjj.*)  /* 0.03 % */
+  *(.text.sub_00348370 .text.sub_00348370.*)  /* 0.02 % */
+  *(.text.sub_0034B2C0 .text.sub_0034B2C0.*)  /* 0.02 % */
+  *(.text.sub_00347830 .text.sub_00347830.*)  /* 0.02 % */
   *(.text._ZN3d3d12_GLOBAL__N_1L10SetComplexEjj .text._ZN3d3d12_GLOBAL__N_1L10SetComplexEjj.*)  /* 0.01 % */
   *(.text._ZN3gpu12_GLOBAL__N_18Threaded5ClearERKNS_5StateEjPKhjjfj .text._ZN3gpu12_GLOBAL__N_18Threaded5ClearERKNS_5StateEjPKhjjfj.*)  /* 0.01 % */
 }

@@ -3819,3 +3819,50 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   ELF kept) is the committed code.
 - **Where Docks B-2 stands at 1020 MHz:** the control T2 read 15.68 ms of title-thread work a frame, T1's native
   halves 15.69 and T3's 15.81. About 15.55-15.7 ms on the runs' usual spread; the aim is 15.5.
+
+## Series a49: the batch bytes and the layer's lock (2026-12-02 from 12:05)
+
+- **What they were:** two pieces of the D3D layer's per-call cost in the console profile P14 (`prof_407`, Docks B-2).
+  - A batch's bytes were a `std::vector<uint8_t>`. `Delta` appends an 8-byte head and an 8- or 16-byte value for each
+    state change, `Put` a 4-aligned block: each `insert` went through `_M_range_insert` and a call of `memcpy` per
+    piece, 0.6 % of the title thread.
+  - The layer's lock was a `std::recursive_mutex`. On the Switch every call into the layer went through
+    `pthread_mutex_lock`, `rmutexLock` and `mutexIsLockedByCurrentThread` before libnx's `Mutex`: 0.4 % of the title
+    thread, besides the `Mutex`'s own lock and unlock.
+- **The changes:**
+  - `src/d3d/render_thread.cpp`, `ByteBuf`: an append is a room test and a copy the compiler makes in place when the size
+    is known. It grows by doubling (from 4 KB, `realloc`) and keeps its room across `clear()`, as the vector did. The
+    bytes written are the same: `Put` pads to 4 with zeros, `Delta` writes the head then the value.
+  - `src/d3d/d3d8.cpp`, `LayerLock`: recursive, the owner test in place (the thread's handle against the owner field);
+    only the outermost lock and unlock reach the `Mutex`. The owner field holds a thread's handle only while that thread
+    holds the `Mutex`, so only the owner can find its own handle there. Elsewhere it is `std::recursive_mutex`. The
+    unused `Lock()` accessor went (declared in the SDK's `xdk/d3d8.h`, no callers). libnx's single headers need an
+    `extern "C"` wrap; only `<switch.h>` makes it itself (the first link failed on C++ names).
+- **The layout fix (`tools/section_order.py`, `config/section_order.ld`):** the ordering file had the D3D layer's 13 HLE
+  entry points (SetTransform, DrawIndexedVertices, SetStreamSource, ...) in the "game" group, before the natives, since
+  the tool's addr2line names them by the guest address. A change to the layer's lock then moved every native and
+  library function. The tool now reads `game.toml`'s [symbols] and finds the `HLE_x(NAME` or `GUEST(NAME` line that
+  defines each; all 13 resolve to `d3d8.cpp` and go in the "d3d" group. Both sides of the A/B were built with the new
+  order: CQ_base dc63d19e (the committed code, 28,395,426 bytes) and CP_buf a62b2426 (the same with the two changes,
+  28,399,522 bytes). Their symbol maps still differ at 45 runtime-group functions after the render thread's
+  `std::thread` lambda, which the tool places in "runtime" (it belongs in "d3d"; a later fix).
+- **Checks:** PC Docks B-2 (mp_337): 0 errors, 0 warnings, the in-place reference-count check 7.4 million, 0 differ.
+  Emulator (mp_166 CO_buf, mp_167 CP_buf, Rooftops-1): 0 errors, 0 resource waits; the one warning is the absent
+  settings file of a run without one.
+- **The A/B:** ABBA on two NROs (the changes have no in-run switch), `none30.toml` b6a61f18, Docks B-2, handheld at
+  1020 MHz, cap 30.
+- **Results (12:05-13:37), the title thread's work a frame over the seven in-level halves:**
+
+  | Run | NRO | ms |
+  | --- | --- | --- |
+  | U1 | CQ_base | 15.832 |
+  | U2 | CP_buf | 15.763 |
+  | U3b | CP_buf | 15.754 |
+  | U4 | CQ_base | 15.887 |
+
+  **0.101 ms less with the changes** (15.759 against 15.860), both CP_buf runs below both CQ_base runs; every run 0
+  errors, 0 resource waits. U3 did not count: its A on Docks B-2 came 27 s after the list was reached, the menu's
+  attract film started instead and the log loaded no level; U3b repeated it at once. U2's close waited about 40
+  minutes at the close dialog for the user's leave (the session's permission check had refused the step); its halves
+  were already logged.
+- **Kept.** CP_buf a62b2426 is the committed code. Docks B-2 at 1020 MHz now about 15.75 ms; the aim is 15.5.
