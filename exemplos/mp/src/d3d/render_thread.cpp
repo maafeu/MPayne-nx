@@ -168,7 +168,13 @@ std::vector<Range> StateRanges() {
         {At(s, &s.transforms[2]), 2 * sizeof(s.transforms[0])},
         {At(s, &s.transforms[16]), 4 * sizeof(s.transforms[0])},
         {At(s, &s.transforms[256]), sizeof(s.transforms[0])},
-        {At(s, &s.material), sizeof(State) - At(s, &s.material)},
+        // MPayne-nx (2026-12-02, series a47): material, lights and the screen fields as three ranges with a group each
+        // (one before, a44's shelved CF_dirty without its other parts). On the PC (mp_325) the viewport's zscale
+        // marked the 920 bytes in 83 % of Docks B-2's sends for 0.3 changed pieces of 12.5. On the console, in-run A/Bs
+        // in Docks B-2 at 30 (one NRO, the B halves as one range): 0.06-0.08 ms less work a frame
+        {At(s, &s.material), sizeof(s.material)},
+        {At(s, &s.lights), At(s, &s.ss_offset_x) - At(s, &s.lights)},
+        {At(s, &s.ss_offset_x), sizeof(State) - At(s, &s.ss_offset_x)},
     };
 }
 
@@ -176,7 +182,7 @@ constexpr size_t kVscRange = 6;  // StateRanges()'s vertex shader constants
 // MPayne-nx: the State::dirty group of each of StateRanges() (gpu/state.h); the constants go by vsc_gen instead
 constexpr uint32_t kRangeDirty[] = {kDirtySimple, kDirtySimple,   kDirtySimple, kDirtyRs,    kDirtyTss,
                                     kDirtyBuffers, 0,             kDirtyPsc,    kDirtyScissors, kDirtyView,
-                                    kDirtyTexXf,  kDirtyWorld,    kDirtyLights};
+                                    kDirtyTexXf,  kDirtyWorld,    kDirtyMaterial, kDirtyLights, kDirtyScreen};
 
 // equal bytes, 16 at a time: most of the state is compared on every draw
 bool Same(const uint8_t* a, const uint8_t* b, size_t n) {

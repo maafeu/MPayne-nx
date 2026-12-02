@@ -426,7 +426,7 @@ constexpr uint32_t kNoReservedConstants = 0x10;
 void UpdateViewportConstants() {
     auto& v = g_state.viewport;
     g_state.zscale = ZScale(g_state.zs);
-    Dirty(gpu::kDirtyLights);  // zscale
+    Dirty(gpu::kDirtyScreen);  // zscale (series a47: its own group)
     if (g_const_mode & kNoReservedConstants) return;
     float hw = v.w * 0.5f;
     float hh = v.h * 0.5f;
@@ -1208,7 +1208,7 @@ HLE_STDCALL(D3DDevice_SetScissors, 3) {
 HLE_STDCALL(D3DDevice_SetScreenSpaceOffset, 2) {
     g_state.ss_offset_x = ArgF(a, 0);
     g_state.ss_offset_y = ArgF(a, 1);
-    Dirty(gpu::kDirtyLights);
+    Dirty(gpu::kDirtyScreen);  // (series a47)
     // the device keeps them with the pixel center's 0.53125 (0xEF8), the title's projection reads them back
     float off[2] = {g_state.ss_offset_x + 0.53125f, g_state.ss_offset_y + 0.53125f};
     if constexpr (XDK_CDevice_ScreenSpaceOffset != xdk::kUnknown) std::memcpy(HostPtr(kDevice + XDK_CDevice_ScreenSpaceOffset), off, 8);
@@ -1352,7 +1352,7 @@ HLE_STDCALL(D3DDevice_SetTransform, 2) {
 
 HLE_STDCALL(D3DDevice_SetMaterial, 1) {
     std::memcpy(g_state.material.data(), HostPtr(a[0]), 17 * 4);
-    Dirty(gpu::kDirtyLights);
+    Dirty(gpu::kDirtyMaterial);  // (series a47)
     return 0;
 }
 

@@ -3739,3 +3739,39 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   only a comment differs.
 - **Where Docks B-2 stands at 1020 MHz:** about 15.70-15.79 ms of title-thread work a frame. The aim is 15.5, so about
   0.2-0.3 ms is still to find.
+
+## Series a47: the last state range as three (2026-12-02 from 10:35)
+
+- **What it is:** the part of a44's CF_dirty that was shelved with it. The last of `SendState`'s ranges ran from the
+  material to the end of the state (920 bytes: material, the eight lights and their enable bits, the screen-space
+  offset, zscale) under one group, `kDirtyLights`. On the PC (mp_325) the viewport's zscale marked it in 83 % of
+  Docks B-2's sends, for 0.3 changed 16-byte pieces of 12.5 compared.
+- **The change:**
+  - `gpu/state.h`: two more groups, `kDirtyMaterial` (material) and `kDirtyScreen` (ss_offset_x, ss_offset_y, zscale);
+    `kDirtyLights` keeps the lights and their enable bits.
+  - `d3d8.cpp`: `SetMaterial` marks `kDirtyMaterial`; `SetScreenSpaceOffset` and `UpdateViewportConstants` (zscale)
+    mark `kDirtyScreen`; `SetLight` and `LightEnable` as before.
+  - `render_thread.cpp`: the range split in three, each with its group. Same bytes sent when they differ: the picture is
+    the same by construction.
+- **Checks:**
+  - PC `test_shadow`, Docks B-2 (mp_335): 1.1 million sends, 0 with a range changed without its mark; natives,
+    reference counts and vertex copies 0 differ; 0 errors.
+  - Emulator (mp_164, Rooftops-1, the in-run switch on, 9 halves): 0 errors, 0 warnings, the autosave written.
+- **The A/B:** in-run on one NRO, CL_dsplit 33e95518 (0444abb plus the split). With `ab_target "dsplit"`
+  (`dsplit30.toml` 97b2f7ef) its B halves compared the three ranges as one, on any of their groups, as before.
+- **Console, Docks B-2, handheld at 1020 MHz, cap 30.** Every run had 0 errors and 0 resource waits.
+
+  | Run | Settings | A (split), cpu ms | B (one range), cpu ms | A less |
+  |---|---|---|---|---|
+  | S1 (mp_408) | dsplit30 | 15.679 / 15.658 // 15.806 / 15.819 | 15.752 / 15.743 / 15.763 // 15.884 / 15.875 | **0.084 / 0.067** |
+  | S2 (mp_409), the control | none30 | 15.799-15.824, all halves | | 0.000 |
+  | S3 (mp_410) | dsplit30 | 15.810 / 15.802 / 15.804 | 15.875 / 15.883 / 15.857 / 15.851 | **0.061** |
+
+  - S1 had one 749 ms frame in half 10 (about 314-323 s) with 17 ms of game work in it: a stall outside the title's
+    work, after which the render thread ran on another core and both sides read about 0.12 ms higher. So S1 is given
+    as two parts (before // after), each compared within itself.
+  - **0.06-0.08 ms less work a frame**, every adjacent pair the same way. The control's halves agree within 0.025 ms.
+- **Kept.** The A/B path (`dsplit_ab_`, the merged branch in `SendState`) was taken out again; the committed code is
+  CL_dsplit's A halves.
+- **Where Docks B-2 stands at 1020 MHz:** about 15.65-15.8 ms of title-thread work a frame (the same build reads
+  0.1-0.15 ms apart between runs). About 0.15-0.25 ms is still to find.

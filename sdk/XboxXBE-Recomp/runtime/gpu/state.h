@@ -168,8 +168,10 @@ enum : uint32_t {
     kDirtyTexXf = 1u << 6,       // transforms 16 to 19 (texture)
     kDirtyWorld = 1u << 7,       // transform 256 (world)
     kDirtyOtherXf = 1u << 8,     // any other transform
-    kDirtyLights = 1u << 9,      // material, lights, light_enable, ss_offset_x, ss_offset_y, zscale
+    kDirtyLights = 1u << 9,      // lights, light_enable (series a47: material and the screen fields have their own)
     kDirtyTss = 1u << 10,        // tss (MPayne-nx, 2026-12-01, series a44: its own group, apart from rs)
+    kDirtyMaterial = 1u << 11,   // material (MPayne-nx, 2026-12-02, series a47)
+    kDirtyScreen = 1u << 12,     // ss_offset_x, ss_offset_y, zscale (series a47)
     kDirtyRsTss = kDirtyRs | kDirtyTss,
     kDirtyAll = 0xFFFFFFFFu,
 };
