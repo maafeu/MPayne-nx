@@ -3535,5 +3535,18 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   - PC `test_shadow`, mp_322-324 (Docks B-2, Rooftops-1, Part III): 14.6 million reference-count changes compared with
     the library's, 0 different; 2.2 million sends, 0 without their mark; natives 0 different; 0 errors.
   - Emulator (emu_ce, mp_159, Rooftops-1 with its autosave): 0 errors.
-- **CE_icall a6183812** (28,338,082 bytes; ELF kept) is staged in `out/console/cg1`. The next console series is an
-  ABBA at 30 (`none30.toml`) in Docks B-2: CD_hot against CE_icall.
+- **CE_icall a6183812** (28,338,082 bytes; ELF kept) is staged in `out/console/cg1`.
+- **The ABBA at 30** (2026-12-02 from 01:33, the console on in handheld; the user: "Yes, when it's on"; Docks B-2,
+  `none30.toml`):
+
+  | run | build | cpu ms a frame |
+  |---|---|---|
+  | M1 | CD_hot afd63e09 | 16.666 |
+  | M2 | CE_icall a6183812 | 16.174 |
+  | M3 | CE_icall | 16.260 |
+  | M4 | CD_hot | 16.565 |
+
+  **0.399 ms less (2.4 %):** 16.217 against 16.616. Both CE runs measured below both CD runs. Added to a44's 0.230,
+  CE_icall is about 0.63 ms under 0.1.44 in Docks B-2. Every run had 0 errors; the card is restored (0.1.44).
+- **Where that leaves the target:** about 16.1 ms of the title thread's work a frame in Docks B-2 at 1020 MHz (the 30
+  cap's figure, which includes up to 0.1 ms of the frame wait's spin), against the 15.5 ms aim: about 0.6 ms to go.
