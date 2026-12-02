@@ -3353,3 +3353,68 @@ at the first Reset; no drop in play.
   s): the level loaded, and the autosave wrote `SaveData.Mps` at 254,681 bytes, as written. 0 errors. The 200
   "missing" lines are the same set as an earlier emulator run's (the new probe reports no false misses). The console
   check (the autosave's frame, and Resume Game) waits for the console.
+
+## The a43 console series: docked Rooftops-1, two profiles, save_skip, the autosave (2026-12-01 from 17:35)
+
+The user woke the console ("I'll be home in a bit and I'll make sure the console is awake. At that point we can finish
+the docked tests and then everything else in handheld."). One docked run, then the rest in handheld. Every run had 0
+errors.
+
+- **D5, Rooftops-1 docked on 0.1.43** (BW_rel ee76c256, `ship.toml`, mp_357): the CPU held at 1785 MHz (1781-1788),
+  and seven halves were at 16.67.
+  - The opening holds 60 apart from single frames where textures are first used: 137 ms, then 242 ms (the
+    renderer's long frame, 231 ms for 1,722 KB in 149 textures), then 156 ms (1,378 KB), and 255 ms 40 s later.
+  - In handheld (LR1) the same opening fell to 42 fps.
+  - The title thread worked 10-14.8 ms a frame in the opening at 1785 MHz.
+  - The docked tests of 0.1.43 are done (D1-D5).
+- **P10, Docks B-2 profiled in handheld** (BZ_files 5b1d3ff4, `prof.toml`, prof_358.bin): still flat.
+  - `svcSendSyncRequest` has left the game thread's list (P9: 1.07 %).
+  - Top: the skinning loop 2.60 %, 0x138CA0 2.09 % (a recursive walk under 0x13B580), the ray test native
+    2.04 %, 0xCD040 2.00 %, 0xCD340 1.93 %, `SendState` 1.93 %, the bounds native 1.88 %, 0xCC280 1.72 %.
+  - The hand-over to the render thread (`SendState`, `Header`, `Draw`, `Same`, `SyncDeferred`) is about 5.7 %
+    together. `SendState` already compares only what was written since the last send (`State::dirty`, `vsc_gen`).
+  - The guest functions at the top were studied in a36-a38 (spread thin, no target).
+- **P11, Rooftops-1 profiled in handheld** (prof_359.bin):
+  - The opening (145-205 s) ran at 50.0, 45.2, 48.0, 59.9, 51.1, 54.3, 59.6, 60.4, 54.9 and 56.8 fps, then 60.
+  - The title thread worked 16.4 ms a frame over the opening's half, and 14.4 in steady play (profiler on).
+  - What grows in the opening, against steady play (inclusive, % of the game thread):
+    - the scene's draw traversal (0x23B9A0-0x23ED90): up 1.4 to 4.3 points;
+    - 0x246A40 > 0x22C560 > 0x2226F0: 7.9 % against 2.5 %. 0x2226F0 decodes three 16-bit floats (0xE3390, already
+      a native) and tests them as a plane (dot product, `fabs`, compare);
+    - the hand-over's `Draw`: 4.3 % against 0.75 %;
+    - the card's reads of the opening's sound streams (`svcSendSyncRequest`): 1.0 % against 0.04 %.
+  - The opening shows more of the city. The extra work is the game's own, not a port cost.
+- **The save_skip ABBA** (handheld, Docks B-2, `none.toml`; the title thread's CPU time a frame):
+
+  | run | build | cpu ms a frame |
+  |---|---|---|
+  | Z1 | BX_cpu fe8c9ac9 (0.1.43 + the cpu figure) | 16.703 |
+  | Z2 | BY_cpuss a47c04dc (+ save_skip) | 16.778 |
+  | Z3 | BY_cpuss | 16.803 |
+  | Z4 | BX_cpu | 16.646 |
+
+  **save_skip is 0.116 ms (0.7 %) slower** (16.791 against 16.675). Both BY runs measured above both BX runs, which
+  bracket them, so this is not drift. Rejected: `save_skip` stays off.
+- **The autosave ABBA** (handheld, Docks B-1, `ship.toml`; time from the save's `LastSave.txt` open to the end of
+  its `SaveData.Mps` write):
+
+  | run | build | save steps | the SaveImage.xbx writes |
+  |---|---|---|---|
+  | W1 | 0.1.43 (BW_rel) | 294 ms | two slow writes: 4 bytes 8.1 ms, 4 bytes 40.3 ms |
+  | W2 | BZ_files | 188 ms | none slow |
+  | W3 | BZ_files | 126 ms | none slow |
+  | W4 | 0.1.43 | 189 ms | two slow writes: 4 bytes 9.9 ms, 2,012 bytes 8.0 ms |
+
+  **0.1.43 averaged 242 ms, the file changes 157 ms: 85 ms less (35 %).** With the file changes, the small writes
+  no longer go to the card one by one. The 5 s frame windows also hold the level's first frames, so the save's own
+  frame is read from its steps.
+- **The clock:** every run asked for 1224 MHz at the level's load (`cpu_clock_levels`). W1 held 1221-1226. W2-W4
+  ran at 1016-1021 (Horizon-OC's hold on this console, a39). Even at 1020, BZ_files held 16.67 in every half in
+  Docks B-1 (the title thread at 16.18 ms).
+- **V20, Resume Game on BZ_files** (developer mode off, the package's settings, mp_368): it read the save and loaded
+  Docks B-1. Every 5 s window was at 60.0, and there was no right-edge line.
+- The card is restored (`r_card.sh`): NRO ee76c256, toml fb0e7da3, developer file `.off`.
+- **What follows:**
+  - The file changes go into the next release.
+  - Docks B-2 in handheld is at the line: the control's 16.65-16.70 ms of work a frame at 1020 MHz. Headroom there
+    is still the target.
