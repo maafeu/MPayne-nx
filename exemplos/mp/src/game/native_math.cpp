@@ -35,6 +35,7 @@ X86_EXTERN_FUNC(__imp__sub_00011770);
 X86_EXTERN_FUNC(__imp__sub_000117E0);
 X86_EXTERN_FUNC(__imp__sub_00011860);
 X86_EXTERN_FUNC(__imp__sub_00011891);
+X86_EXTERN_FUNC(__imp__sub_00011890);
 X86_EXTERN_FUNC(__imp__sub_000118C0);
 X86_EXTERN_FUNC(__imp__sub_000E3390);
 X86_EXTERN_FUNC(__imp__sub_000E3300);
@@ -252,6 +253,16 @@ NATIVE_BODY void N11891(C& ctx, uint8_t* base) {
     ctx.edx = w;
     ctx.ecx = v;  // pop ecx: the value just stored there
     ctx.esp = sp + 12;
+}
+
+// 0x11890: push ecx, then 0x11891's body. MPayne-nx (2026-12-01, series a44): a template too, for a register entry of
+// its own (NATIVE_REG below): direct calls ran it through the context, its four stored and read back around a call
+// for three adds (0.93 % of the game's thread in Docks B-2, prof_358)
+template <class C>
+NATIVE_BODY void N11890(C& ctx, uint8_t* base) {
+    ctx.esp -= 4;
+    X86_MEM32(ctx.esp) = ctx.ecx;
+    N11891(ctx, base);
 }
 
 // 0x118C0: v -= w (thiscall, w on the stack, ret 4); returns this
@@ -1684,11 +1695,11 @@ void NF281C90(X86Context& ctx, uint8_t* base) {
 struct ShadowStats {
     std::atomic<uint64_t> calls{0}, mismatches{0};
 };
-constexpr int kRoutines = 20;
+constexpr int kRoutines = 21;
 ShadowStats g_stats[kRoutines];
 const uint32_t kVa[kRoutines] = {0x11630, 0x11770, 0x117E0, 0x11860, 0x11891, 0x118C0, 0xE3390, 0xE3300,
                                  0x11990, 0x11A80, 0x12190, 0x11680, 0x233680, 0x2C85AB, 0x2C69C5, 0x1E8B30,
-                                 0x280DE0, 0x1A820, 0x1A880, 0x2C7140};
+                                 0x280DE0, 0x1A820, 0x1A880, 0x2C7140, 0x11890};
 
 constexpr size_t kCtxBytes = offsetof(X86Context, thread_handle);  // the guest-visible state
 // what the routines write: the object (36 bytes for the matrix, 48 with its translation, 12 for a vector: the snapshot
@@ -2673,9 +2684,7 @@ X86_FUNC(sub_000CCE40) {
     if (__builtin_expect(game::g_native_fast_world.load(std::memory_order_relaxed), 1)) return NCCE40(ctx, base);
     WorldSlow(ctx, base);
 }
-// 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above)
-X86_FUNC(sub_00011890) {
-    ctx.esp -= 4;
-    X86_MEM32(ctx.esp) = ctx.ecx;
-    sub_00011891(ctx, base);
-}
+// 0x11890: push ecx, then 0x11891's body (the original goes on into sub_00011891, which is the native above).
+// MPayne-nx (series a44): with its own register entry, in place at each direct call as the six above (shadow index 20)
+X86_FUNC_OWNREG(sub_00011890) { Run<N11890<X86Context>>(ctx, base, __imp__sub_00011890, 20, 5, 12); }
+NATIVE_REG(00011890, N11890, &game::g_native_fast, &game::g_native, 20, 5, 12)

@@ -160,7 +160,7 @@ struct Surface {
 // MPayne-nx: State::dirty's groups, by the fields a write touches (the vertex constants have vsc_gen and vsc_lo..vsc_hi)
 enum : uint32_t {
     kDirtySimple = 1u << 0,      // simple
-    kDirtyRsTss = 1u << 1,       // rs, tss
+    kDirtyRs = 1u << 1,          // rs
     kDirtyBuffers = 1u << 2,     // index_buffer, index_data, base_vertex, vs_handle
     kDirtyPsc = 1u << 3,         // vsc_gen, vsc_gen_tracked, psc, viewport
     kDirtyScissors = 1u << 4,    // scissor_count, scissors
@@ -169,6 +169,8 @@ enum : uint32_t {
     kDirtyWorld = 1u << 7,       // transform 256 (world)
     kDirtyOtherXf = 1u << 8,     // any other transform
     kDirtyLights = 1u << 9,      // material, lights, light_enable, ss_offset_x, ss_offset_y, zscale
+    kDirtyTss = 1u << 10,        // tss (MPayne-nx, 2026-12-01, series a44: its own group, apart from rs)
+    kDirtyRsTss = kDirtyRs | kDirtyTss,
     kDirtyAll = 0xFFFFFFFFu,
 };
 inline uint32_t TransformDirty(uint32_t t) {

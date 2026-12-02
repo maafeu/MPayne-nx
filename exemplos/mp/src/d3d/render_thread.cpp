@@ -100,7 +100,9 @@ std::vector<Range> StateRanges() {
         {At(s, &s.simple[kMAlphaTestEnable >> 2]), SimpleBytes(kMAlphaTestEnable, kMDepthOffset)},
         {At(s, &s.simple[kMPsConstant0 >> 2]), SimpleBytes(kMPsConstant0, kMPsAlphaOutputs - 4)},
         {At(s, &s.simple[kMPsFinalConstant0 >> 2]), SimpleBytes(kMPsFinalConstant0, kMPsFinalConstant1)},
-        {At(s, &s.rs), At(s, &s.textures) - At(s, &s.rs)},
+        // MPayne-nx (2026-12-01, series a44): rs and tss as two ranges, each with its own group (the same bytes)
+        {At(s, &s.rs), At(s, &s.tss) - At(s, &s.rs)},
+        {At(s, &s.tss), At(s, &s.textures) - At(s, &s.tss)},
         {At(s, &s.index_buffer), At(s, &s.vs) - At(s, &s.index_buffer)},
         // MP2-nx: the vertex shader constants (3 KB) are ranges_[kVscRange], skipped while vsc_gen has not moved
         {At(s, &s.vsc), sizeof(s.vsc)},
@@ -113,10 +115,11 @@ std::vector<Range> StateRanges() {
     };
 }
 
-constexpr size_t kVscRange = 5;  // StateRanges()'s vertex shader constants
+constexpr size_t kVscRange = 6;  // StateRanges()'s vertex shader constants
 // MPayne-nx: the State::dirty group of each of StateRanges() (gpu/state.h); the constants go by vsc_gen instead
-constexpr uint32_t kRangeDirty[] = {kDirtySimple, kDirtySimple, kDirtySimple, kDirtyRsTss, kDirtyBuffers, 0,
-                                    kDirtyPsc,    kDirtyScissors, kDirtyView, kDirtyTexXf, kDirtyWorld, kDirtyLights};
+constexpr uint32_t kRangeDirty[] = {kDirtySimple, kDirtySimple,   kDirtySimple, kDirtyRs,    kDirtyTss,
+                                    kDirtyBuffers, 0,             kDirtyPsc,    kDirtyScissors, kDirtyView,
+                                    kDirtyTexXf,  kDirtyWorld,    kDirtyLights};
 
 // equal bytes, 16 at a time: most of the state is compared on every draw
 bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
@@ -152,6 +155,26 @@ uint64_t Ns(Clock::time_point t) {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t).count());
 }
 
+// MPayne-nx (2026-12-01, series a44): Draw's own timing (g_perf_capture_ns) from the CPU's counter on the Switch, read
+// directly (Clock::now() went through clock_gettime twice a draw, 0.1 % of the game's thread in prof_358)
+#if defined(__SWITCH__)
+inline uint64_t TickNow() {
+    // cntpct_el0, as libnx's armGetSystemTick: Horizon traps a user read of cntvct_el0 (CB_hand2 closed at its first
+    // draw on the console, 2026-12-01; Ryujinx allows both)
+    uint64_t t;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t));
+    return t;
+}
+inline uint64_t TickNs(uint64_t since) { return (TickNow() - since) * 625 / 12; }  // the 19.2 MHz counter, as libnx
+#else
+inline uint64_t TickNow() { return uint64_t(Clock::now().time_since_epoch().count()); }
+inline uint64_t TickNs(uint64_t since) {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        Clock::duration(Clock::duration::rep(TickNow() - since)))
+                        .count());
+}
+#endif
+
 // a polling loop's pause: the core's own hint that the thread spins (Wait)
 inline void Relax() {
 #if defined(__aarch64__)
@@ -183,7 +206,7 @@ public:
     bool Init(uint32_t width, uint32_t height) override { return inner_->Init(width, height); }
 
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override {
-        auto t = Clock::now();
+        const uint64_t t = TickNow();
         // (series a26) the hot streams' vertices copied for this draw (SnapStreams): their headers, 0 for a stream read
         // in place
         std::array<uint32_t, 16> snap{};
@@ -198,19 +221,20 @@ public:
             c.data = Put(indices, size_t(count) * 2);
         }
         cur_->cmds.push_back(c);
-        for (uint32_t tex : s.textures) Use(tex);
-        for (uint32_t pal : s.palettes) Use(pal);
+        // MPayne-nx (series a44): each through its slot (UseIn)
+        for (size_t i = 0; i < 4; i++) UseIn(kSlotTextures + i, s.textures[i]);
+        for (size_t i = 0; i < 4; i++) UseIn(kSlotPalettes + i, s.palettes[i]);
         bool hot = false;
         for (size_t i = 0; i < s.streams.size(); i++) {
             const auto& st = s.streams[i];
             // a stream read from its copy leaves the buffer free for the title's next lock (with test_shadow the lock
             // waits as before, so SnapCheck can compare the copy with what the buffer holds at the draw)
             if (snap[i] && !check_marks_) continue;
-            Use(st.vb);
+            UseIn(kSlotStreams + i, st.vb);
             hot = hot || (st.vb && !snap[i] && Hot(st.vb));
         }
-        Use(s.rt.header);
-        Use(s.zs.header);
+        UseIn(kSlotRt, s.rt.header);
+        UseIn(kSlotZs, s.zs.header);
         Written(s.rt);
         // MPayne-nx (2026-11-28): a draw that reads a vertex buffer the title locks again soon after (one that made a
         // lock wait for the batch not yet sent) goes to the render thread at once, so it runs while the title fills
@@ -218,7 +242,7 @@ public:
         // frame was for the unsent batch, 0.54 ms a frame on the console). The same commands in the same order, sent
         // sooner. ab_target "esub": the B halves send only full batches, as before
         if (cur_->cmds.size() >= kBatchCommands || (hot && !(esub_ab_ && app::AbB()))) Submit();
-        g_perf_capture_ns += Ns(t);
+        g_perf_capture_ns += TickNs(t);
     }
 
     void Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z,
@@ -344,10 +368,13 @@ public:
         auto it = last_use_.find(resource);
         if (it == last_use_.end()) return;
         // a vertex buffer locked while a draw of the unsent batch still reads it: hot from now on (Draw sends at once
-        // after a draw that reads it)
-        if (it->second >= cur_->id && it->second > done_.load() && (kernel::R32(resource) & 0x70000) == 0)
-            MakeHot(resource);
-        if (diag::Perf() && it->second > done_.load()) {
+        // after a draw that reads it). MPayne-nx (2026-12-01, series a44): also while that draw's batch is sent but not
+        // yet drawn. With the hand-over trimmed (CC_hand3) the title reached such locks before the render thread had
+        // drawn the batch: 0.5 waits a frame, 0.11 ms, in Docks B-2, where every earlier build had none
+        const bool pending = it->second > done_.load();
+        if (pending && (kernel::R32(resource) & 0x70000) == 0) MakeHot(resource);
+        // (series a44) counted and logged every 10 s without XBE_PERF too: a wait is rare, the count is cheap
+        if (pending) {
             ResWait& w = res_waits_[resource];
             w.n++;
             if (it->second >= cur_->id) w.in_cur++;
@@ -383,6 +410,8 @@ public:
     }
 
 private:
+    struct HeaderCopy;  // (series a44) HeaderCopyOf returns one; defined with the title's thread's members below
+
     Batch* NewBatch() {
         Batch* b;
         {
@@ -398,15 +427,19 @@ private:
         return b;
     }
 
+    // MPayne-nx (series a44): appended with insert, which copies once (resize zero-filled the bytes before the copy)
     uint32_t Put(const void* p, size_t n) {
-        size_t at = (cur_->bytes.size() + 3) & ~size_t(3);
-        cur_->bytes.resize(at + n);
-        std::memcpy(cur_->bytes.data() + at, p, n);
+        std::vector<uint8_t>& v = cur_->bytes;
+        size_t at = (v.size() + 3) & ~size_t(3);
+        v.resize(at);  // the alignment's padding only
+        const uint8_t* b = static_cast<const uint8_t*>(p);
+        v.insert(v.end(), b, b + n);
         return uint32_t(at);
     }
 
     void ReadBack(uint32_t data, bool late) {
         // only surfaces the GPU wrote since the last read-back hold anything newer than guest memory
+        if (written_last_ok_ && data == written_last_) written_last_ok_ = false;  // (series a44) Written's memory
         if (!written_.erase(data)) return;
         (late ? g_perf_sync_late : g_perf_sync_block)++;
         if (diag::Perf() && logged_.insert(uint64_t(data) << 1 | (late ? 1 : 0)).second) {
@@ -433,17 +466,40 @@ private:
     // buffer's address, when they are set; the title points the same header elsewhere before the GPU gets there.
     uint32_t Header(uint32_t header) {
         if (!header || !ring_) return header;
-        // vertex buffer, index buffer and palette headers are 12 bytes: reading 20 can run off the end of the heap
+        return HeaderCopyOf(header).at;
+    }
+    // vertex buffer, index buffer and palette headers are 12 bytes: reading 20 can run off the end of the heap
+    static size_t HeaderLen(uint32_t header) {
         const uint32_t type = kernel::R32(header) & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
+        return type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes;
+    }
+    HeaderCopy& HeaderCopyOf(uint32_t header) {
         uint8_t now[kHeaderBytes] = {};
-        std::memcpy(now, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
+        std::memcpy(now, kernel::HostPtr(header), HeaderLen(header));
         Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & recent_mask_];
         HeaderCopy& c = r.key == header ? *r.value : headers_[header];
         r = {header, &c};
-        if (c.made && !std::memcmp(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2) return c.at;
+        if (c.made && !std::memcmp(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2) return c;
         c.at = Scratch(now, kHeaderBytes);
         c.made = ring_pos_;
         std::memcpy(c.bytes, now, kHeaderBytes);
+        return c;
+    }
+    // MPayne-nx (2026-12-01, series a44): the copy a state slot sent last (textures 0-3, palettes 4-7, streams 8-23,
+    // rt 24, zs 25). The same header with the same bytes, its copy not yet half a ring old: that copy holds what
+    // Header() would copy now, so it is sent again without the lookups (the renderer reads a copy's bytes; nothing
+    // keys on where the copy is). Else Header()'s copy, remembered for the slot
+    uint32_t HeaderIn(size_t k, uint32_t header) {
+        if (!header || !ring_) return header;
+        SlotCopy& sl = slot_copies_[k];
+        if (sl.header == header && ring_pos_ - sl.made < kHeaderRing / 2 &&
+            !std::memcmp(sl.bytes, kernel::HostPtr(header), HeaderLen(header)))
+            return sl.at;
+        const HeaderCopy& c = HeaderCopyOf(header);
+        sl.header = header;
+        sl.at = c.at;
+        sl.made = c.made;
+        std::memcpy(sl.bytes, c.bytes, kHeaderBytes);
         return c.at;
     }
 
@@ -453,10 +509,10 @@ private:
         if (Same(sent, static_cast<const uint8_t*>(value), n)) return;
         std::memcpy(sent, value, n);
         uint32_t head[2] = {uint32_t(At(sent_, field)), uint32_t(n)};
-        size_t at = cur_->bytes.size();
-        cur_->bytes.resize(at + 8 + n);
-        std::memcpy(cur_->bytes.data() + at, head, 8);
-        std::memcpy(cur_->bytes.data() + at + 8, value, n);
+        std::vector<uint8_t>& v = cur_->bytes;  // (series a44) inserted, not zero-filled first
+        const uint8_t* h = reinterpret_cast<const uint8_t*>(head);
+        v.insert(v.end(), h, h + 8);
+        v.insert(v.end(), static_cast<const uint8_t*>(value), static_cast<const uint8_t*>(value) + n);
     }
 
     // the pieces of a range that changed, the last one shorter when the range ends inside it
@@ -519,20 +575,21 @@ private:
         s.vsc_hi = 0;
         s.dirty = 0;  // taken: the next send compares what is written from here on
         last_state_ = &s;
+        // MPayne-nx (series a44): each through its slot's copy (HeaderIn)
         std::array<uint32_t, 4> textures;
-        for (size_t i = 0; i < 4; i++) textures[i] = Header(s.textures[i]);
+        for (size_t i = 0; i < 4; i++) textures[i] = HeaderIn(kSlotTextures + i, s.textures[i]);
         Delta(&sent_.textures, &textures, sizeof(textures));
         std::array<uint32_t, 4> palettes;
-        for (size_t i = 0; i < 4; i++) palettes[i] = Header(s.palettes[i]);
+        for (size_t i = 0; i < 4; i++) palettes[i] = HeaderIn(kSlotPalettes + i, s.palettes[i]);
         Delta(&sent_.palettes, &palettes, sizeof(palettes));
         auto streams = s.streams;
         for (size_t i = 0; i < streams.size(); i++)
-            streams[i].vb = snap && (*snap)[i] ? (*snap)[i] : Header(streams[i].vb);
+            streams[i].vb = snap && (*snap)[i] ? (*snap)[i] : HeaderIn(kSlotStreams + i, streams[i].vb);
         Delta(&sent_.streams, &streams, sizeof(streams));
         Surface rt = s.rt;
         Surface zs = s.zs;
-        rt.header = Header(rt.header);
-        zs.header = Header(zs.header);
+        rt.header = HeaderIn(kSlotRt, rt.header);
+        zs.header = HeaderIn(kSlotZs, zs.header);
         Delta(&sent_.rt, &rt, sizeof(rt));
         Delta(&sent_.zs, &zs, sizeof(zs));
         if (s.vs.get() != sent_.vs.get()) {
@@ -585,7 +642,21 @@ private:
         uint32_t first = start, span = count;
         if (indices) {
             uint16_t lo = 0xFFFF, hi = 0;
-            for (uint32_t i = 0; i < count; i++) {
+            uint32_t i = 0;
+#if defined(__aarch64__)
+            // MPayne-nx (series a44): eight indices at a time (the same lowest and highest)
+            if (count >= 8) {
+                uint16x8_t vlo = vdupq_n_u16(0xFFFF), vhi = vdupq_n_u16(0);
+                for (; i + 8 <= count; i += 8) {
+                    const uint16x8_t v = vreinterpretq_u16_u8(vld1q_u8(indices + size_t(i) * 2));
+                    vlo = vminq_u16(vlo, v);
+                    vhi = vmaxq_u16(vhi, v);
+                }
+                lo = vminvq_u16(vlo);
+                hi = vmaxvq_u16(vhi);
+            }
+#endif
+            for (; i < count; i++) {
                 uint16_t v;
                 std::memcpy(&v, indices + size_t(i) * 2, 2);
                 lo = std::min(lo, v);
@@ -643,8 +714,7 @@ private:
     void MakeHot(uint32_t header) {
         if (Hot(header)) return;
         hot_[hot_next_++ % hot_.size()] = header;
-        if (diag::Perf()) LOG_FIRST(16, "render thread: vertex buffer %08X is hot (a lock waited for the unsent batch)",
-                                    header);
+        LOG_FIRST(16, "render thread: vertex buffer %08X is hot (a lock waited for a batch not yet drawn)", header);
     }
 
     // resources by guest header: the batch that last read them
@@ -654,8 +724,24 @@ private:
         if (r.key != header) r = {header, &last_use_[header]};
         *r.value = cur_->id;
     }
+    // MPayne-nx (2026-12-01, series a44): a slot that used the same header in the same batch already left the batch's id
+    // in last_use_ (only Use writes it, and ids only grow): nothing to look up again
+    void UseIn(size_t k, uint32_t header) {
+        if (!header) return;
+        if (slot_use_[k] == header && slot_use_id_[k] == cur_->id) return;
+        Use(header);
+        slot_use_[k] = header;
+        slot_use_id_[k] = cur_->id;
+    }
+    // MPayne-nx (series a44): the surface inserted last is still in the set until a read-back erases it (ReadBack
+    // forgets it then), so the same surface again inserts nothing
     void Written(const Surface& s) {
-        if (s.header) written_.insert(mem::VirtualFromPhysical(s.data));
+        if (!s.header) return;
+        const uint32_t data = mem::VirtualFromPhysical(s.data);
+        if (written_last_ok_ && data == written_last_) return;
+        written_.insert(data);
+        written_last_ = data;
+        written_last_ok_ = true;
     }
 
     uint64_t Submit() {
@@ -799,6 +885,21 @@ private:
     // "hcache": the B halves use the first 64 as before
     std::array<Recent<HeaderCopy>, 512> recent_headers_{};
     std::array<Recent<uint64_t>, 512> recent_uses_{};
+    // MPayne-nx (2026-12-01, series a44): per state slot, the copy it sent last (HeaderIn) and the header it used last
+    // with that batch's id (UseIn); the slots: textures, palettes, streams, rt, zs
+    struct SlotCopy {
+        uint32_t header = 0;
+        uint32_t at = 0;
+        uint64_t made = 0;
+        uint8_t bytes[kHeaderBytes] = {};
+    };
+    static constexpr size_t kSlotTextures = 0, kSlotPalettes = 4, kSlotStreams = 8, kSlotRt = 24, kSlotZs = 25,
+                            kSlots = 26;
+    std::array<SlotCopy, kSlots> slot_copies_{};
+    std::array<uint32_t, kSlots> slot_use_{};
+    std::array<uint64_t, kSlots> slot_use_id_{};
+    uint32_t written_last_ = 0;  // (series a44) the surface Written inserted last, while written_last_ok_
+    bool written_last_ok_ = false;
     uint32_t recent_mask_ = 511;
     uint32_t ring_ = 0;
     uint64_t ring_pos_ = 0;

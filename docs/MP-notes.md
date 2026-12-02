@@ -3446,3 +3446,61 @@ errors.
   (`/c/Users/*`, `$USERNAME`), and the bundled Pyodide's own author addresses and a `C:/Users/Barney` doc string
   (twice each: in the installer and in the snapshot). The ELF keeps build paths, as its README says, and is not for
   publishing.
+
+## The draw hand-over trimmed; 0x11890's register entry (series a44; 2026-12-01 from 20:20)
+
+The user: "Go ahead with the Docks B-2 headroom work". Target: about 15.5 ms of the title thread's work a frame in
+Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
+
+- **Where it went (P10, prof_358):** about 204 draws a frame. Everything under `Threaded::Draw` was 6.9 % of the game
+  thread, about 1.15 ms a frame (the log's "recording 1.18 ms"). With `SyncDeferred` (0.99 %), `MarkDirty`,
+  `WaitResource` and `Clear`, the port's D3D path was about 8.6 %.
+  - Under `Draw`: `SendState` 1.85 % (most of it comparing dirty ranges 64 bytes at a time), `Header` 1.25 %, `Draw`
+    itself 1.15 % (the indices' min/max for the vertex copies, `Use`), hash maps 0.77 %, `memmove` 0.68 %, `Same`
+    0.40 %, `memset` 0.26 % (vector resizes), the mutex in `Submit` 0.36 %, `clock_gettime` 0.11 %.
+  - `SyncDeferred` read and remapped all the deferred render states and the texture-stage states before every draw.
+    The texture-stage loop was most of its 0.9 %.
+  - `sub_00011890` (v += w, 417 direct call sites) was 0.93 %: the port's native, reached through the context entry
+    (the four stored, a call, read back) for three adds.
+- **The changes** (pixel-identical; my decision):
+  - `HeaderIn` and `UseIn`: each state slot (textures, palettes, streams, rt, zs) keeps the header copy it sent last
+    and the header it last used with that batch's id. The same header with the same bytes, its copy under half a ring
+    old, is sent again without the lookups. The renderer reads a copy's bytes; its caches key on what they hold (data
+    addresses), not on where the copy is.
+  - `Written` remembers the surface it inserted last until a read-back erases it.
+  - `Put` and `Delta` append with `insert`, with no zero-fill first.
+  - The vertex copies' index range is found eight indices at a time (NEON min and max).
+  - `Draw`'s own timing reads the CPU counter directly (`cntpct_el0`, as libnx's `armGetSystemTick`).
+  - `SyncDeferred` compares each guest block with its last read (the deferred render states, each stage's texture
+    states) and remaps only those that changed. Every other writer of those entries also writes the guest block; the
+    state's reset at `CreateDevice` clears the comparison.
+  - `rs` and `tss` are two dirty groups (`kDirtyRs`, `kDirtyTss`; `kDirtyRsTss` is both) and two ranges in the send.
+  - `0x11890` gets a register entry of its own (`N11890`, `NATIVE_REG`, shadow index 20), as `0x11891` had: in place at
+    each direct call.
+  - A lock that has to wait for any batch not yet drawn makes its vertex buffer hot (before: only the unsent batch).
+    CC_hand3, without this, showed 0.5 resource waits a frame (0.11 ms) at 60 in one run of two, where every earlier
+    build had none. Resource waits are counted and logged every 10 s without `XBE_PERF`.
+- **One mistake on the way:** the first counter read was `cntvct_el0`. Horizon traps it in user mode, so CB_hand2
+  closed at its first draw on the console (mp_373). Ryujinx allows both, so the emulator run had passed.
+- **PC checks** (`test_shadow`):
+  - six runs (Docks B-2 three times, Rooftops-1, Part I, Part III: mp_314-318, mp_320), 5.1 million sends checked
+    against the whole state, 0 without their mark;
+  - vertex copies checked (49,626 in mp_320), 0 different;
+  - `0x11890`'s entry 108.6 million calls compared, 0 different; every other native 0 different; 0 errors.
+- **Emulator:** emu_ca, Rooftops-1 with its autosave, 0 errors.
+- **Measuring under the line:** at 60 the title thread's cpu figure in Docks B-2 stops near 16.65 ms whatever the build
+  (BZ 16.645-16.648 in three runs; CC_hand3 16.647 in one). The frame wait spins up to 100 us before it sleeps, so work
+  below about 16.55 ms reads as 16.65. `out/console/a5/none30.toml` (`none.toml` with `fps_cap = 30`) leaves half the
+  frame free, and the figure is the work again.
+- **The ABBA at 30** (handheld, 1020 MHz, Docks B-2, `none30.toml`):
+
+  | run | build | cpu ms a frame |
+  |---|---|---|
+  | L1 | 0.1.44 (BZ_files 5b1d3ff4) | 16.783 |
+  | L2 | CD_hot afd63e09 | 16.553 |
+  | L3 | CD_hot | 16.470 |
+  | L4 | 0.1.44 | 16.701 |
+
+  **0.230 ms less (1.4 %):** 16.512 against 16.742. Both CD runs measured below both 0.1.44 runs. Each pair drifted
+  down by the same 0.08 ms over the session. The recording time a frame fell from 1.11-1.21 ms to 1.04-1.07.
+- The card is restored (0.1.44's package). CD_hot is not released: the target is about 0.9 ms further off.

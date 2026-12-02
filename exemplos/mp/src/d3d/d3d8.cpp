@@ -286,6 +286,17 @@ uint32_t NewSurface(uint32_t w, uint32_t h, uint32_t fmt, uint32_t bpp) {
     return hdr;
 }
 
+// MPayne-nx (2026-12-01, series a44): the guest blocks of the deferred states as SyncDeferred last read them. A block
+// whose bytes are the same as at its last read gives the same values, so its read and remap are skipped: the console
+// profile of Docks B-2 (prof_358) had 0.9 % of the game's thread in these loops, which run before every draw. Every
+// other writer of these entries writes the guest block too (SetRenderStateNotInline, SetComplex,
+// SetTextureStageStateNotInline); the state's reset at CreateDevice clears g_deferred_read
+constexpr uint32_t kRsDeferredFrom = kXdk3911 ? kRs3911DeferredFirst : gpu::kRsDeferredFirst;
+constexpr uint32_t kRsDeferredTo = kXdk3911 ? kRs3911ComplexFirst : gpu::kRsComplexFirst;
+uint32_t g_rs_read[kRsDeferredTo - kRsDeferredFrom];
+uint32_t g_tss_read[4][gpu::kTssBumpEnvMat00];
+bool g_deferred_read = false;
+
 void SyncDeferred() {
     // what the title pushed itself since (vertex constants, simple states) comes before the draw
     Walk(Dev(kDevPush));
@@ -296,16 +307,27 @@ void SyncDeferred() {
         changed |= to ^ v;
         to = v;
     };
-    if constexpr (kXdk3911) {
-        for (uint32_t i = kRs3911DeferredFirst; i < kRs3911ComplexFirst; i++) set(g_state.rs[RsFrom3911(i)], R32(kRenderState + i * 4));
-    } else {
-        for (uint32_t i = gpu::kRsDeferredFirst; i < gpu::kRsComplexFirst; i++) set(g_state.rs[i], R32(kRenderState + i * 4));
+    const void* rs_now = HostPtr(kRenderState + kRsDeferredFrom * 4);
+    if (!g_deferred_read || std::memcmp(rs_now, g_rs_read, sizeof(g_rs_read)) != 0) {
+        if constexpr (kXdk3911) {
+            for (uint32_t i = kRs3911DeferredFirst; i < kRs3911ComplexFirst; i++) set(g_state.rs[RsFrom3911(i)], R32(kRenderState + i * 4));
+        } else {
+            for (uint32_t i = gpu::kRsDeferredFirst; i < gpu::kRsComplexFirst; i++) set(g_state.rs[i], R32(kRenderState + i * 4));
+        }
+        std::memcpy(g_rs_read, rs_now, sizeof(g_rs_read));
     }
+    const uint32_t rs_changed = changed;
+    changed = 0;
     for (int s = 0; s < 4; s++) {
         uint32_t stage = kTextureState + s * kStageStates * 4;
+        const void* now = HostPtr(stage);
+        if (g_deferred_read && std::memcmp(now, g_tss_read[s], sizeof(g_tss_read[s])) == 0) continue;
         for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) set(g_state.tss[s][TssFromGuest(i)], R32(stage + i * 4));
+        std::memcpy(g_tss_read[s], now, sizeof(g_tss_read[s]));
     }
-    if (changed) Dirty(gpu::kDirtyRsTss);
+    g_deferred_read = true;
+    if (rs_changed) Dirty(gpu::kDirtyRs);
+    if (changed) Dirty(gpu::kDirtyTss);
 }
 
 float ZScale(const gpu::Surface& zs) {
@@ -539,6 +561,7 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     CreateBuffers(p);
     EnsureBackend(p.width, p.height);
     g_state = gpu::State{};
+    g_deferred_read = false;  // MPayne-nx (series a44): the next SyncDeferred reads every deferred state again
     // MP2-nx: this layer moves vsc_gen at every write to vsc (gpu/state.h), so the renderers may trust it. MPayne-nx
     // (2026-11-28): set after the state is made anew; set before it, as since the first commit, the reset cleared it
     // and every draw compared the 3 KB of constants. It also marks every write to the other groups (Dirty).
