@@ -210,6 +210,7 @@ void HoldFrameRate(uint32_t fps) {
 
 void LevelCpuClock(uint32_t) {}  // MPayne-nx: clocks are the Switch host's
 void ResetAdaptive() {}           // MPayne-nx: the adaptive cap is the Switch host's
+void LevelLoading() {}            // MPayne-nx: the shader pack is the Switch host's
 double ThreadCpuMs() { return -1.0; }
 
 void Pace() {

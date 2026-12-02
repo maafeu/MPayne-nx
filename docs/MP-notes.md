@@ -4015,3 +4015,68 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   `MPayne-nx_play.toml`. Both levels now hold 60 at the system's 1020 MHz in handheld with about 0.6-1.0 ms of
   title-thread time to spare. Rooftops and Alleys-1 keeps it: its opening ran 45-55 fps at 1020 (P11), and that
   stretch is the next piece of headroom work. `configs/MPayne-nx_stock.toml` stays as it was (an empty list).
+
+## Series a53: the shader cache in one file (2026-12-02 from 15:25)
+
+- **What it is:** the level-start pauses. In the docked Rooftops-1 run D5 (mp_357) the renderer's long frames of 129 and
+  231 ms spent 0.1-0.3 ms on textures, 0.0-0.1 on assembly and 0.1-0.3 on commands: the rest went to shaders. The
+  5 s reports around them counted 16 and 20 shaders "from the cache" (and one compiled, 64 ms), and the programs went
+  from 20 to 41. A cached shader is its own file in `shadercache/` (`<hash>_dk3.bin`), opened and read on the render
+  thread at the first draw that needs it. On this console's card that folder holds 1,010 files (505 DKSH, 1.9 MB, and
+  505 SPIR-V): about 10 ms a file (231 ms = 64 + 16 x 10.4). The release checks show the same at the Docks levels'
+  first frame: 62 ms (R1, Docks B-2) and 78 and 70 ms (R2, R3, Docks B-1) handheld, 51 ms docked (D1), with 22-24
+  cache files read in each run.
+- **The change (`host-switch/dk_backend.cpp`):** `shadercache/pack_dk3.bin` holds every cached shader: "MPPK", the
+  cache version, then for each shader its hash, size and a check of its bytes (`gpu::Hash`'s low half) and the bytes
+  of its own file. `Init` reads it whole (`LoadPack`; a missing pack, an older version's or a tail cut short is
+  marked to be written again, whole, with the entries that were whole). `LoadCached` takes a shader from the pack
+  when it is there; else from its own file as before, and that shader joins the pack in memory (`AddToPack`). A
+  compiled shader goes to both its own file (as before) and the pack. The own files stay: they are the fallback, and
+  what an older build reads. The shaders are the same bytes either way: the picture cannot change. The 5 s report
+  counts shaders compiled, from the pack and from their own files (with the time).
+- **When the card is written, and why** (PK1: PK2_pack c6485821, `ship145.toml`, Docks B-1 handheld, mp_429; 0
+  errors): the card's writes are far slower than its reads. Making the new pack at `Init` took 924 ms; each append at
+  a frame's end took 24-220 ms; the level's first frame was 272 ms (12 shaders from their own files, 62 ms, then a
+  202 ms append) against 78 in R2. **Decision:** the pack is written only while a level loads, never in a frame of
+  play. The game presents no frame during a load (R3: the load was one 1.5 s frame), so the write cannot wait for the
+  next present either: `app::LevelLoading()` (new in `app.h`; called by `MpStartReplay`, at each level's load and at
+  boot for sharedDB.max) runs the renderer's hook (`host::g_level_loading`, a function pointer set by the deko3d
+  backend's `Init` and cleared by its destructor, so the other renderers link without it) on the title's thread,
+  inside the load. The pack's members are under a lock: the bytes to write are copied under it and written outside
+  it (`FlushPack`: the new tail appended, or the whole pack to a temporary file and renamed over the old one). The
+  PC's and the SDK's `LevelLoading` do nothing.
+- **The catch-up:** a shader read from its own file reaches the pack's file only at the session's next level load, so
+  a session of one level (Resume Game, play, close) would read that level's shaders from their files every time.
+  Writing when HOME is pressed is not possible here (the host has no focus handling, and the system suspends the game
+  while the Home menu shows). Instead `CatchUpPack`, once a session at its first level load (sharedDB.max at boot):
+  the folder is listed (`opendir`), every `<hash>_dk3.bin` the pack lacks is read, checked (`ParseCached`) and joins
+  it, and that load's write puts them on the card. The first time it reads a card's whole cache (483 files here,
+  about 2.8 ms each in one pass) under the boot's loading; after that only the folder's listing and the few files
+  new since.
+- **Bugs found on the way:** (1) the first build (PK_pack 2e3c1377, emulator mp_172) never made a pack: with no file
+  to read, the entries kept and read were both 0 and the "write it again" test passed. Fixed with `good < 8 ||
+  good != read`. (2) The catch-up first found nothing (emulator mp_175 with `directory_iterator`, mp_176 with
+  `opendir`, which listed 1,113 entries and matched 0): the name test checked `strtoull`'s end pointer against a
+  `substr()` temporary destroyed at the end of its statement. Fixed with a named local string.
+- **Checks:** the PC build links. The emulator: PK2 made the pack from its own files (mp_173: 134 shaders, 427 KB,
+  every entry whole) and the next run took every shader from it (mp_174, 0 from their own files); PK6_hex
+  (9c661652, mp_177): the catch-up listed 1,113 entries, found 556 cached shaders and added 422 in 1.7 s, the pack
+  556 entries and 2.2 MB, then 131 shaders from the pack and 0 from their own files. `check_tls` clean (+0x68). 0
+  errors in every run.
+- **The console** (`ship145.toml`, 1020 MHz handheld or 1785 docked, cap 60):
+
+  | Run | Build | Level | Result |
+  |---|---|---|---|
+  | D1 (mp_430) | CT_node 464698ae | Docks B-1, docked | the base: 22 shaders from their own files, the level's first frame 51 ms |
+  | PK1 (mp_429) | PK2_pack c6485821 | Docks B-1, handheld | writes at a frame's end: 924 ms create, 24-220 ms appends, first frame 272 ms |
+  | PK3a (mp_431) | PK3_load fccf5221 | Docks B-1, docked | 22 from the pack (read 17.6 ms), 0 from files, no renderer frame over 20 ms |
+  | PK6a (mp_432) | PK6_hex 9c661652 | Docks B-1, docked | catch-up 505 found, 483 added in 1.37 s; the write 1,847 KB in 99 ms; 22 from the pack; longest renderer frame 20.0 ms |
+  | PK6b (mp_433) | PK6_hex 9c661652 | Docks B-2, docked | pack read 65 ms (505 shaders); catch-up 21.7 ms, 0 added; 24 from the pack; longest 20.2 ms |
+
+  0 errors in each; every in-level 5 s window 60.00 fps in PK6a and PK6b. One big write is fast (1.8 MB in 99 ms):
+  PK1's slowness was the open and close of each small append. PK3a had two frames not from this change: a 1.1 s game
+  frame before the level-start autosave (D1 had 205 ms there; the game's own load, the pack's hook returning at once)
+  and one 149 ms frame at 312 s on the present's side (no game, renderer or file activity around it).
+- **Kept** (for 0.1.46): a level's first frame goes from 51-78 ms to about 20 ms once the pack holds the level's
+  shaders. A new player's first meeting with a shader still compiles it (about 64 ms); from the next level load on it
+  comes from the pack.

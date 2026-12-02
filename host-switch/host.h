@@ -1,6 +1,7 @@
 #pragma once
 // What the Switch host's parts share: the screen, the applet's focus and the controllers. The same interfaces the
 // Android host has (vulkan.cpp, game_host.cpp and src/common/menu.cpp call them), without SDL.
+#include <atomic>
 #include <cstdint>
 
 namespace input {
@@ -8,6 +9,10 @@ struct Pad;
 }
 
 namespace host {
+
+// MPayne-nx (2026-12-02): work for a level's load, called by app::LevelLoading on the title's thread while the level
+// loads (main.cpp); set by the renderer that has some (dk_backend.cpp: its shader pack's write), else none
+extern std::atomic<void (*)()> g_level_loading;
 
 // the default NWindow of the applet (vulkan.cpp makes its surface on it)
 void* Window();

@@ -70,6 +70,10 @@ void WindowPixels(int& w, int& h) {
 
 }  // namespace host
 
+namespace host {
+std::atomic<void (*)()> g_level_loading{nullptr};
+}
+
 namespace app {
 
 namespace {
@@ -282,6 +286,12 @@ void HoldFrameRate(uint32_t fps) {
 // MPayne-nx (2026-12-01): set by ResetAdaptive (the game's D3D Reset, as a level begins), taken by the next Pace
 std::atomic<bool> g_adaptive_reset{false};
 void ResetAdaptive() { g_adaptive_reset.store(true, std::memory_order_relaxed); }
+
+// MPayne-nx (2026-12-02): the renderer's work for a level load (the shader pack's new entries to the card), here on
+// the title's thread while the level loads: its loading screen hides the card's slow writes
+void LevelLoading() {
+    if (auto f = host::g_level_loading.load(std::memory_order_acquire)) f();
+}
 
 // MPayne-nx (2026-12-01): the kernel's tick count for the calling thread (13.0.0+), as ThreadWorkMs reads it
 double ThreadCpuMs() {

@@ -128,6 +128,7 @@ void MpStartReplay(X86Context& ctx, uint8_t*) {
     const std::string file = kernel::ReadCString(kernel::R32(ctx.esp + 4));
     LOG_FIRST(8, "mp: file-access replay of %s not started (the files are read directly)", file.c_str());
     game::LevelClock(file);
+    app::LevelLoading();  // the Switch host writes its shader pack under the loading screen
     kernel::Return(ctx, 0, 0);
 }
 X86_FUNC(sub_000F3FC0) { MpStartReplay(ctx, base); }

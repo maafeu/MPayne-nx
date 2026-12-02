@@ -147,6 +147,9 @@ void LevelCpuClock(uint32_t mhz);
 // MPayne-nx (2026-12-01): the adaptive cap (fps_adaptive) starts over at 60 with an empty average: a level begins
 // (the game's D3D Reset), and its loading screen's frames say nothing about its play. The Switch host only
 void ResetAdaptive();
+// MPayne-nx (2026-12-02): a level starts loading (sharedDB.max at boot included): its loading screen hides a pause.
+// The Switch host's renderer writes its shader pack then (dk_backend.cpp, FlushPack); nothing elsewhere
+void LevelLoading();
 // MPayne-nx (2026-12-01): the calling thread's own CPU time in ms from a fixed point (its waits not counted), -1 where
 // the host cannot tell. The in-run A/B's halves log it a frame: the title's work under the 60 line, where the frame
 // time stops at 16.67
