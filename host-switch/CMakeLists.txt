@@ -213,6 +213,26 @@ set_property(SOURCE ${GEN_SOURCES} APPEND PROPERTY COMPILE_OPTIONS -ffp-contract
 if(PORT_LTO)
     target_link_options(${PORT_NAME} PRIVATE -ffp-contract=off)
 endif()
+# MPayne-nx (2026-12-02, series a45): the game's section ordering file (config/section_order.ld, tools/section_order.py)
+# places the game's hot region at a fixed address and the port's hot functions right after it in a fixed order, the D3D
+# layer last, so a change in the port's code no longer moves the rest (docs/MP-notes.md, "Series a45"). Every function
+# in its own section (-ffunction-sections, at compile and link time) so the file can name it; its "pad" line is the
+# size of the section host-switch/text_pad.c makes after crt0. Placement only: the code is the same
+option(PORT_SECTION_ORDER "place hot code by the game's config/section_order.ld" ON)
+set(SECTION_ORDER_FILE ${GAME_DIR}/config/section_order.ld)
+if(PORT_SECTION_ORDER AND EXISTS ${SECTION_ORDER_FILE})
+    file(STRINGS ${SECTION_ORDER_FILE} pad_line REGEX "^/\\* pad 0x[0-9a-f]+ \\*/$")
+    string(REGEX MATCH "0x[0-9a-f]+" PORT_TEXT_PAD "${pad_line}")
+    if(NOT PORT_TEXT_PAD)
+        message(FATAL_ERROR "${SECTION_ORDER_FILE} has no pad line")
+    endif()
+    target_sources(${PORT_NAME} PRIVATE ${HOST}/text_pad.c)
+    set_source_files_properties(${HOST}/text_pad.c PROPERTIES COMPILE_DEFINITIONS PORT_TEXT_PAD=${PORT_TEXT_PAD})
+    target_compile_options(${PORT_NAME} PRIVATE -ffunction-sections)
+    target_link_options(${PORT_NAME} PRIVATE -ffunction-sections "-Wl,--section-ordering-file=${SECTION_ORDER_FILE}")
+    set_property(TARGET ${PORT_NAME} APPEND PROPERTY LINK_DEPENDS ${SECTION_ORDER_FILE})
+    message(STATUS "section order: ${SECTION_ORDER_FILE}, pad ${PORT_TEXT_PAD}")
+endif()
 if(PORT_XBE_PATCH)
     if(NOT EXISTS ${PORT_XBE_PATCH} OR NOT PORT_XBE_PATCH_SHA1)
         message(FATAL_ERROR "PORT_XBE_PATCH needs the patch file and PORT_XBE_PATCH_SHA1")

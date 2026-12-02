@@ -3648,3 +3648,57 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   .off).
 - **Next:** the layout. Place the port's hot code (natives, then the D3D layer) in a fixed order right after the game's
   hot region, so a change in the D3D layer no longer moves the natives. Then the remaining 0.4 ms.
+
+### The port's hot code in a fixed place (series a45, from 08:40)
+
+- **The tool:** the GNU ld of devkitA64 (2.46) takes `--section-ordering-file`, input sections it maps to the start of
+  an output section, ahead of the main script's own. `tools/section_order.py` writes
+  `exemplos/mp/config/section_order.ld` from a console profile. The order at the start of `.text`:
+  1. crt0 (0x130 bytes);
+  2. a pad (`host-switch/text_pad.c`, 0xB570 bytes, the file's "pad" line), so the game's hot region starts at
+     0xB6A0, where it was;
+  3. the game's hot region (`.text.hot.*`, as switch.ld had it);
+  4. the port's hot functions, every function above the hot region with 0.01 % or more of the title or render
+     thread's self samples (P12, 144 functions), in five groups, each by share:
+     - the game's other functions that ran (13);
+     - the port's game routines, the natives (15);
+     - library functions (40): libc's memcpy, memset and memcmp (plain `.text` in their members; the link takes them
+       from `libg.a`, devkitA64's copy of libc.a, since the build links with -g), libnx's mutexes, libm, deko3d;
+     - the runtime and the renderer (62);
+     - the D3D layer last (14), since it changes most often;
+  5. then everything else, as switch.ld places it (the startup and cold-split code that sat before the hot region now
+     comes after the hot functions).
+- **The build:** `PORT_SECTION_ORDER` (CMake, on by default when the file exists) adds `-ffunction-sections` at
+  compile and link time, so each function is its own `.text.<name>` section the file can name; `--gc-sections`
+  then also drops unused functions one by one. Placement only: the code is the same.
+- **A first try was wrong twice:**
+  - The hot region really ends at 0x228950, not at 0x27C000. Between them sat 1.5 % of the title thread's samples
+    and 2.4 % of the render thread's (`x86_icall_reg`, `x86_icall`, `gpu::Describe`, `gpu::Hash`), which the file
+    missed.
+  - memcpy did not move: `-g` makes gcc's specs link `-lg` ahead of `-lc`. The file names both archives now.
+- **CI3_order 62d299cc** (28,387,234 bytes, 45 KB more than CH: the pad less what the linker dropped; ELF kept):
+  - The game's hot region is at CH's addresses (2,909 functions, 2.2 MB).
+  - Right after it come the game's other running functions (from 0x2288B0), the natives (`Loop` at 0x22BB00),
+    memcpy (0x237040) and the runtime; the D3D layer from 0x253560.
+- **The stability check:** a throwaway build with one more log line in `render_thread.cpp`. All 3,118 functions ahead
+  of the D3D group stayed at the same address: the hot region, the natives, libc, the runtime and the renderer. Only
+  the D3D group and the cold code after it moved. The line was taken out again.
+- **Emulator** (emu_ci, mp_162, Rooftops-1 with its autosave): 0 errors, the save written.
+- **Console, Docks B-2, handheld at 1020 MHz** (series a45b, 09:04-09:50): an ABBA at 30 with `none30.toml`. Every run
+  had 0 errors and 0 resource waits.
+
+  | Run | Build | cpu ms (the title thread's own work a frame) |
+  |---|---|---|
+  | R1 | CH_hot64 2700b1dd | 15.982 |
+  | R2 | CI3_order 62d299cc | 15.923 |
+  | R3 | CI3_order | 15.770 |
+  | R4 | CH_hot64 | 15.847 |
+
+  - **CI3 is 0.068 ms less a frame** (15.847 against 15.915), and both pairs agree (R1-R2 0.059, R4-R3 0.077).
+  - The session drifted down 0.14-0.15 ms from each build's first run to its last. The ABBA order cancels that.
+  - **Kept.** The file is made again from a fresh profile when the hot set changes, as when a hot function is renamed
+    or added.
+- **What it does not hold still:** a change that takes a function out of an earlier group still moves the rest of
+  that group. Series a46's header tables took the std::unordered_map instantiations out of the runtime group, and
+  59 functions after them moved by 64-1,520 bytes, `x86_icall` among them. Such a change is measured in-run instead,
+  with one NRO both ways.
