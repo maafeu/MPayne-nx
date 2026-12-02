@@ -4006,6 +4006,10 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   - **R3, Resume Game without developer mode** (mp_428; the package's own settings file ee6c40e2): the latest
     autosave, in Docks B-1, loads; 0 errors; every in-level 5 s window 60.0 fps, longest 18-22 ms, the game's part of
     a frame 13.9 ms. No line at the right edge; the menu and play screenshots are as before.
+  - **D1, Docks B-1 docked** (mp_430; `ship145.toml`, the user docked the console): the CPU held at 1785 MHz
+    (1780-1790), every half at 16.67, title thread 10.021 ms a frame, every in-level 5 s window 60.00 fps, longest
+    frames 18-19 ms, 0 errors. The level's first frame took the renderer 51 ms (its shaders read from their own
+    files: series a53).
 - **Decision (mine, within the user's 60 fps aim and "stock CPU and RAM clocks"):** 0.1.45's shipped settings drop the
   1224 MHz raise for Docks B-1 and B-2: `cpu_clock_levels = 'p1_l4-1'` in `package/MPayne-nx.toml` and
   `MPayne-nx_play.toml`. Both levels now hold 60 at the system's 1020 MHz in handheld with about 0.6-1.0 ms of
