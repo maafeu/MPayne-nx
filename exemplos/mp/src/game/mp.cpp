@@ -214,6 +214,64 @@ void MpPrefetchCastList(X86Context& ctx, uint8_t* base) {
     if (obj) __builtin_prefetch(base + uint64_t(obj));
 }
 
+// MPayne-nx (2026-12-02, series a51) [[hook]] at 0x138ED4, the head of 0x138CA0's walk over a list of objects (ebx the
+// node: next at +0, object at +8; the head from 0x2EFDD0, as the two walks above): each object's byte at +0x11D is
+// tested first, and 0x235A30 then reads its word at +0x110; most objects go no further, so the walk is a chain of
+// misses (in the console profile P14 of Docks B-2, prof_407, the byte's load was 18 % of the function's samples and
+// 0x235A30's another 4 %; the function 2.3 % of the title thread). As MpPrefetchCastList: the next node's line
+// prefetched, and from it (prefetched one pass before) the node after that and the next object's line holding +0x110
+// and +0x11D. Prefetches only; the reads are of nodes the walk reads anyway. ab_target "pfvis": the B halves do
+// nothing here
+namespace game {
+bool g_pfvis_on = true;
+}
+void MpPrefetchVisList(X86Context& ctx, uint8_t* base) {
+    if (!game::g_pfvis_on) return;
+    uint32_t next;
+    std::memcpy(&next, base + ctx.ebx, 4);
+    if (!next) return;
+    __builtin_prefetch(base + uint64_t(next));
+    uint32_t n2, obj;
+    std::memcpy(&n2, base + uint64_t(next), 4);
+    std::memcpy(&obj, base + uint64_t(next) + 8, 4);
+    if (n2) __builtin_prefetch(base + uint64_t(n2));
+    if (obj) {
+        __builtin_prefetch(base + uint64_t(obj) + 0x110);
+        __builtin_prefetch(base + uint64_t(obj) + 0x11D);
+    }
+}
+
+// MPayne-nx (2026-12-02, series a52) [[hook]] at 0xCD347, the head of 0xCD340's loop over a node and its siblings (esi
+// the node): 0xCD340 walks the scene tree, for each node testing its flags (+0xEC), bringing a stale world matrix up
+// to date (0x11990 copies +0x38 to +0x68; the parent at +0x100), running its virtuals, recursing into its first child
+// ([+8], when it is drawn) and then taking the next sibling ([+0xF8]). Each node's lines are first touched there (in
+// the console profile P14 of Docks B-2, prof_407: the flag byte's load 8.5 % of the function's samples, 0x11990's copy
+// 14.2 %, the vtable's load 3.7 %; the function 2.0 % of the title thread). Here the next sibling's and the first
+// child's lines are prefetched (a node spans 0x104 bytes), read from the node's own lines the walk reads anyway; the
+// sibling is reached after the whole subtree below, the child after this node's own work. Prefetches only: nothing the
+// game computes changes. ab_target "pfnode": the B halves do nothing here
+namespace game {
+bool g_pfnode_on = true;
+}
+namespace {
+inline void PrefetchNode(uint8_t* base, uint32_t n) {
+    uint8_t* const p = base + uint64_t(n);
+    __builtin_prefetch(p);
+    __builtin_prefetch(p + 0x40);
+    __builtin_prefetch(p + 0x80);
+    __builtin_prefetch(p + 0xC0);
+    __builtin_prefetch(p + 0x100);
+}
+}  // namespace
+void MpPrefetchNodeWalk(X86Context& ctx, uint8_t* base) {
+    if (!game::g_pfnode_on) return;
+    uint32_t sib, child;
+    std::memcpy(&sib, base + uint64_t(ctx.esi) + 0xF8, 4);
+    std::memcpy(&child, base + uint64_t(ctx.esi) + 8, 4);
+    if (sib) PrefetchNode(base, sib);
+    if (child) PrefetchNode(base, child);
+}
+
 // MPayne-nx (2026-11-29) [[hook]] at 0xBC0A5, the XBE's entry: the game's scope profiler ("Remedy Library") opens a
 // scope at 0xE7760 and closes it at 0xE6C70 (298 call sites; 2.5-3 % of the title's thread in 0.1.27's profile, with
 // its timer reads), each testing the byte at 0x46FF0C, which the XBE's data sets to 1 and no code writes. Its state

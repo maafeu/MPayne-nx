@@ -3866,3 +3866,124 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   minutes at the close dialog for the user's leave (the session's permission check had refused the step); its halves
   were already logged.
 - **Kept.** CP_buf a62b2426 is the committed code. Docks B-2 at 1020 MHz now about 15.75 ms; the aim is 15.5.
+
+## Series a50: a node's box against the camera's planes, 0xCD040, as a native (2026-12-02 from 12:30)
+
+- **What it is:** 0xCD040 was 1.95 % of the title thread in the console profile P14 (`prof_407`, CJ_htab, Docks B-2),
+  the second-largest recompiled function after 0x138CA0. Its one caller 0xCDAE0 (a node's visibility test) calls it
+  after the sphere test 0xCD240 when the node asks for the box test (flag 0x04 of +0xEC). It makes the box's eight
+  corners from its two ends (the node's virtuals +0x28 and +0x2C, 0xCC160 and 0xCC180, node+0xD0 and +0xDC) in eight
+  12-byte temporaries at 0x4E7DF8, puts each corner into world space (0xCCE40 first when the world matrix is stale,
+  then 0x117E0 in place), and tests it against each plane the caller's mask selects (the camera's count at +0x3D4, the
+  planes from +0x218, 0x1C bytes each: normal, then a point). A corner is outside when n.c - n.p > 0. The mask gets
+  every plane any corner is outside of; al is 1 unless all eight corners are outside one plane.
+- **Where its time went (P14, by line):** the x87 work's bookkeeping. For every plane tested the recompiled code stores
+  three x87 stack registers in the context (12 % of the function) and calls `x87_compare` for the condition bits (12 %),
+  besides the compare itself (10 %); the products and sums are the rest, with 0x117E0's native (7 %).
+- **The change (`src/game/native_math.cpp`, `BoxPlanes`):** the same work in the same order with the same reads and
+  writes of guest memory and the same arithmetic (`R(dbl, ...)` as the other natives: the precision control as the
+  context holds it). The x87 values stay in host registers: only the last plane's three registers and condition bits
+  reach the context, before a call of 0xCCE40 (which could see them) and at the end. The registers as the original
+  leaves them (eax the all-outside mask with al set when it is 0, ecx past the last corner's planes, edx the mask, esp
+  past the arguments); its frame lies below that esp, dead, not made. Taken when the virtuals are 0xCC160 and 0xCC180,
+  the box needs no update (flag 0x1000) and the mask's word lies clear of the frame; anything else runs the original.
+  Its own register entry `__reg__sub_000CD040`, in place at 0xCDAE0's call; `ab_target "box"` runs the original in B
+  halves.
+
+- **The shadow check (`BoxShadow`):** the native, then the original from the same state; the registers handed back, the
+  temporaries, the mask's word and the context compared. When the node's world matrix is stale both call 0xCCE40, so
+  the node's and its parents' matrices and flags (+0x68 to +0xF0) are kept, put back and compared too. The context is
+  compared as `Shadow` compares it: everything before the x87 registers (the condition bits among it), the two slots
+  from the top a caller can hold (as for 0x117E0, which uses the other six), mm / xmm. The first runs compared every
+  slot and found st[2] differing in 9 calls of 10: under the check the original's call of 0x117E0 runs the recompiled
+  one, which leaves its own values in the slots below the top (dead once it returns; the console runs 0x117E0's native
+  there, which leaves them as they were).
+- **0xCD040 finds the world matrix stale in 4 calls of 5** in Docks B-2 (446,067 of 545,193): 0xCCE40 is mostly
+  reached from here.
+- **Checks:** PC `test_shadow`, Docks B-2 (mp_341): 545,193 calls compared, 0 differ (446,067 through the stale
+  path); every other check 0 differences; 0 errors.
+- **The emulator stopped at startup (CR_boxvis, emu_cr), and why:** Ryujinx ended within a second of the game's start
+  with "Stack overflow." (its fault report reading guest memory, faulting, reporting again), the game's log empty; the
+  build before (CP_buf, a49 only) ran the same check clean when run again (emu_cp2, mp_169: 1,434 lines, 0 errors, the
+  autosave written). The cause was not in the game's code but in where its thread-local storage lies: Ryujinx's
+  scheduler names a thread by reading an nn::os thread type through the TLS page's word +0x1F8, which in a libnx
+  program is libnx's own pointer to the thread's TLS block (less 0x10); for "version 0" it then takes the u64 at the
+  block's +0x198 for the name's address. The block ends with libnx's 1025-byte path buffer (the last path opened).
+  BoxShadow's three `static thread_local` vectors (with their guards, 0x70 bytes) moved the buffer from +0xE8 to
+  +0x158, so +0x198 fell 64 bytes into the path: the first path longer than that was read as an address. The console
+  never reads it. **Decision:** the shadow checks' buffers (BoxShadow's and a48's TreeShadow's) are locals, not
+  thread_local (only the PC's shadow mode runs them): the buffer moves back up, further from +0x198 than before; and
+  `tools/check_tls.py` (run by `ferramentas/build_switch.sh` after every Switch link) prints what covers the two places
+  Ryujinx reads and warns when the name's place lies less than 160 bytes into the path buffer (CP_buf's 176 bytes
+  passed every emulator check so far).
+- **Checks after the fix:** PC `test_shadow`, Docks B-2 (mp_343, with a51 and a52): 485,496 calls compared (397,224
+  through the stale path), 0 differ; every other check 0 differences, 0 errors. Emulator (CS_boxvis e5a7b9d9, emu_cs,
+  mp_170): 1,434 lines, 0 errors, the autosave written. `check_tls.py`: the path buffer at +0x68, +0x198 304 bytes in.
+- **The console A/B** (Docks B-2, handheld at 1020 MHz, cap 30, `box30.toml` 8c8d266f: B halves run the original):
+
+  | Run | NRO | native (A) | original (B) | less |
+  | --- | --- | --- | --- | --- |
+  | V1 | CS_boxvis e5a7b9d9 | 15.461 | 15.552 | 0.091 |
+  | V5 | CT_node 464698ae | 15.574 | 15.659 | 0.085 |
+
+  Every adjacent pair of halves the same way in both; 0 errors, 0 resource waits. The control V3 (CT_node,
+  `none30.toml`) was flat (A 15.481, B 15.479).
+- **Kept**, with its in-run switch (`ab_target "box"`).
+
+## Series a51: a prefetch at the head of 0x138CA0's object walk (2026-12-02 from 12:45)
+
+- **What it is:** 0x138CA0 was 2.33 % of the title thread in the console profile P14 (`prof_407`, Docks B-2), the
+  largest recompiled function there. Inside it a walk over a list of objects (ebx the node: next at +0, object at +8;
+  the head from 0x2EFDD0, as the walks of 0x23BFC6 and 0x13E150) tests each object's byte at +0x11D, and where it is
+  set 0x235A30 reads the object's word at +0x110; most objects go no further. The byte's load was 18 % of the
+  function's samples (the line after it 5 %), 0x235A30's load another 4 %: a chain of misses, one object a pass.
+- **The change:** a `[[hook]]` at 0x138ED4, the walk's head (`src/game/mp.cpp` `MpPrefetchVisList`), as series a32's
+  `MpPrefetchCastList`: the next node's line prefetched, and from it (prefetched one pass before) the node after that
+  and the next object's line holding +0x110 and +0x11D. Prefetches and reads of nodes the walk reads anyway: nothing
+  the game computes changes. The code regenerated from the config (two sites: 0x138CA0 and its continuation 0x138E1A,
+  both with the node in ebx). `ab_target "pfvis"`: the B halves do nothing there.
+
+- **Checks:** PC `test_shadow`, Docks B-2, with a50's native in (mp_342): 0 errors, every check 0 differences.
+  Emulator: with a50 (CS_boxvis, mp_170) and with a52 (CT_node, mp_171), 0 errors.
+- **The console A/B** (Docks B-2, handheld at 1020 MHz, cap 30, `pfvis30.toml` 385fd709: B halves skip the hook):
+
+  | Run | NRO | prefetch (A) | none (B) | less |
+  | --- | --- | --- | --- | --- |
+  | V2 | CS_boxvis e5a7b9d9 | 15.558 | 15.580 | 0.022 |
+  | V6 | CT_node 464698ae | 15.626 | 15.650 | 0.024 |
+
+  Small, but all 12 adjacent pairs of halves the same way; 0 errors, 0 resource waits. Less than the profile's share
+  suggested (the byte's load was 18 % of 0x138CA0's 2.3 %, about 0.06 ms): the walk's misses are only partly hidden
+  one node ahead.
+- **Kept**, with its in-run switch (`ab_target "pfvis"`).
+
+## Series a52: prefetches at the head of 0xCD340's walk over a node's siblings (2026-12-02 from 13:00)
+
+- **What it is:** 0xCD340 (1.97 % of the title thread in P14, `prof_407`, Docks B-2) walks the scene tree: for a node
+  (esi) it tests the flags at +0xEC, brings a stale world matrix up to date (0x11990 copies the local one from +0x38 to
+  +0x68, the parent's at +0x100 multiplied in, +0x98 the inverse), runs the node's virtuals, recurses into the first
+  child ([esi + 8], 0x21950) when the node is visible, then moves to the next sibling ([esi + 0xF8]) and loops back to
+  0xCD347. By line in P14: the flag byte's load 8.5 %, 0x11990's copy 14.2 %, the vtable's load 3.7 %: each node's
+  lines are first touched there.
+- **The change:** a `[[hook]]` at 0xCD347 (the loop head, reached at entry and from each sibling; esi the node;
+  `src/game/mp.cpp` `MpPrefetchNodeWalk`), as series a51's: the next sibling's and the first child's lines prefetched
+  (a node spans 0x104 bytes: +0x00, +0x40, +0x80, +0xC0, +0x100), their addresses read from the node's own +0x08 and
+  +0xF8 (words the walk reads anyway). The sibling is reached after the whole subtree below this node, the child after
+  this node's own work. Prefetches only: nothing the game computes changes. `ab_target "pfnode"`: the B halves do
+  nothing here. The code regenerated from the config: one site (x86_recomp.12.cpp), the registers synced into the
+  context before the call as for the other hooks.
+- **Checks:** PC `test_shadow`, Docks B-2, with a50, a51 and the shadow buffers as locals (mp_343): 0 errors; every check
+  0 differences (0xCD040's native 485,496 calls, 397,224 through the stale path; the subtree mark 2.8 million).
+  Emulator (CT_node 464698ae, emu_ct, mp_171): 1,436 lines, 0 errors, the autosave written; `check_tls.py` clean.
+- **The console A/B** (Docks B-2, handheld at 1020 MHz, cap 30, `pfnode30.toml` d732bbb8: B halves skip the hook):
+
+  | Run | NRO | prefetch (A) | none (B) | less |
+  | --- | --- | --- | --- | --- |
+  | V4 | CT_node 464698ae | 15.616 | 15.669 | 0.053 |
+  | V7 | CT_node 464698ae | 15.452 | 15.502 | 0.050 |
+
+  All 12 adjacent pairs of halves the same way; 0 errors, 0 resource waits. Both runs had one long frame (299 ms) in
+  half 5, the level's load (the control V3 had a 3 s one there): outside the halves compared.
+- **Kept**, with its in-run switch (`ab_target "pfnode"`). CT_node 464698ae is the committed code (a50, a51, a52).
+- **Where Docks B-2 stands at 1020 MHz:** the control V3 (all on) 15.480 ms, V7's all-on halves 15.452: at or under
+  the 15.5 aim (the runs drift by up to 0.16 ms between them: V4's all-on halves were 15.616).

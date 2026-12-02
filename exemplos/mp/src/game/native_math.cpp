@@ -59,6 +59,7 @@ X86_EXTERN_FUNC(__imp__sub_00220230);
 X86_EXTERN_FUNC(__imp__sub_000CCE40);
 X86_EXTERN_FUNC(sub_000CCE40);
 X86_REG_EXTERN(__body__sub_000CC280);
+X86_REG_EXTERN(__body__sub_000CD040);
 X86_EXTERN_FUNC(__imp__sub_00281C90);
 X86_EXTERN_FUNC(__imp__sub_002D8330);
 
@@ -67,6 +68,8 @@ extern bool g_pfobj_on;  // mp.cpp: the prefetch hook at 0x23BF30 (ab_target "pf
 extern bool g_pfobj_deep;  // mp.cpp: its two-deep prefetch (ab_target "pfobj2": the one-deep one in B halves)
 extern bool g_lastuse_on;  // mp.cpp: the native search at 0x13B19B (ab_target "lastuse": the loop in B halves)
 extern bool g_pfcast_on;  // mp.cpp: the prefetch hook at 0x13E1C0 (ab_target "pfcast": off in B halves)
+extern bool g_pfvis_on;  // mp.cpp: the prefetch hook at 0x138ED4 (ab_target "pfvis": off in B halves)
+extern bool g_pfnode_on;  // mp.cpp: the prefetch hook at 0xCD347 (ab_target "pfnode": off in B halves)
 std::atomic<bool> g_native{true};
 std::atomic<bool> g_native_skin{true};  // native_skin.cpp's and native_bounds.cpp's loops; ab_target "skin" turns them alone off in B halves
 std::atomic<bool> g_native_shadow{false};
@@ -116,6 +119,8 @@ std::atomic<bool> g_native_find{true};  // std::map<int, V>::find 0x1F6210 (2026
 std::atomic<bool> g_native_fast_find{true};
 std::atomic<bool> g_native_tree{true};  // the subtree mark 0xCC280 (2026-12-02, series a48); ab_target "tree"
 std::atomic<bool> g_native_fast_tree{true};
+std::atomic<bool> g_native_box{true};  // a node's box against the camera's planes 0xCD040 (2026-12-02, series a50); ab_target "box"
+std::atomic<bool> g_native_fast_box{true};
 }  // namespace game
 
 namespace {
@@ -2151,6 +2156,12 @@ NATIVE_BODY uint32_t TreeMark(uint8_t* base, uint32_t node) {
 }
 [[gnu::noinline]] uint32_t TreeMarkDeep(uint8_t* base, uint32_t node) { return TreeMark(base, node); }
 
+// kShadowNoTls (2026-12-02, series a50): the shadow checks' buffers are locals, not thread_local. Thread-local storage
+// ends with libnx's 1025-byte path buffer (__nx_dev_path_buf); Ryujinx's scheduler names a thread by reading a pointer
+// at a fixed place in it (the nn::os thread type a libnx thread does not have), and with the three vectors of BoxShadow
+// added the path buffer moved down 0x70 bytes, so that place fell 64 bytes into the path: the first long path opened
+// was read as a pointer and Ryujinx stopped at startup (a stack overflow in its own fault report). The console never
+// reads it; the emulator checks need it to stay clear. Check: tools/check_tls.py on the ELF after a build
 // the shadow check: the nodes the walk reaches listed with their flags first (a read-only walk, which also counts the
 // tree's shape), the native, its flags kept and the old ones put back, then the original from the same registers;
 // the four registers it hands back, the rest of the context and every listed node's flags compared. The original's
@@ -2160,12 +2171,8 @@ std::atomic<uint32_t> g_tree_maxdepth{0}, g_tree_maxnodes{0};
 thread_local bool t_tree_orig = false;
 [[gnu::noinline]] X86Regs TreeShadow(X86Context& ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
                                      uint32_t a_esp) {
-    static thread_local std::vector<uint32_t> nodes, pend;
-    static thread_local std::vector<uint16_t> before, after;
-    nodes.clear();
-    pend.clear();
-    before.clear();
-    after.clear();
+    std::vector<uint32_t> nodes, pend;  // locals, not thread_local: kShadowNoTls
+    std::vector<uint16_t> before, after;
     uint64_t inner = 0;
     uint32_t deepest = 0;
     for (uint32_t node = a_ecx;;) {
@@ -2230,6 +2237,240 @@ thread_local bool t_tree_orig = false;
     if (game::g_native_shadow.load(std::memory_order_relaxed))
         return TreeShadow(ctx, base, a_eax, a_ecx, a_edx, a_esp);
     return X86Regs{0, TreeMark(base, a_ecx), a_edx, a_esp + 4};
+}
+
+// 0xCD040 (2026-12-02, series a50): a node's bounding box against the camera's planes; thiscall (ecx the node), the
+// camera and a pointer to a plane mask on the stack, ret 8. Its one caller is 0xCDAE0 (the node's visibility test).
+// The box's corners are made from its two ends (the node's virtuals +0x28 and +0x2C, 0xCC160 and 0xCC180: node+0xD0 and
+// node+0xDC) in the eight 12-byte temporaries at 0x4E7DF8 (zeroed the first time, flag 0x4E7E58 bit 0), then each corner
+// in turn is put into world space by the node's world matrix (0xCCE40 first when it is stale, flag 0x20 of +0xEC; then
+// 0x117E0, in place) and tested against each plane the mask selects (the camera's count at +0x3D4, the planes from
+// +0x218, 0x1C bytes each: the normal, then a point on the plane). A corner is outside a plane when n.c - n.p > 0. The
+// mask's word gets every plane any corner is outside of; the function returns al 1 when no plane has all eight outside.
+// The original's x87 work stored three stack registers and the compare's condition bits in the context for every plane
+// tested (12 % of its time in Docks B-2, P14, and another 12 % in x87_compare): here the values stay in host registers
+// and only the last plane's reach the context, before any call that could see them and at the end. Everything else as
+// the original does it, in its order: the same reads and writes of guest memory, the same arithmetic (x87 precision
+// control as the context holds it). The registers as it leaves them: eax the all-outside mask with al set when it is 0,
+// ecx past the last corner's planes (the camera when it has none), edx the all-outside mask, esp past the arguments.
+// Its frame (the saved registers, the two locals, the calls' return addresses and arguments) lies below that esp: dead,
+// not made. Taken only when the virtuals are 0xCC160 and 0xCC180 and the box needs no update (flag 0x1000), and when
+// the mask lies clear of the frame; anything else runs the original
+constexpr uint32_t kBoxCorners = 0x4E7DF8u, kBoxInit = 0x4E7E58u;
+#define F(a) double(X86_MEMF32(a))  // as at the top (undefined after the earlier natives)
+
+// N117E0's work: v = v * M + t (M 4x3 by rows, the translation its fourth row)
+inline void Vec43(uint8_t* base, uint32_t v, uint32_t m, bool dbl) {
+    const double v0 = F(v), v1 = F(v + 4), v2 = F(v + 8);
+    const double x = R(dbl, R(dbl, R(dbl, v0 * F(m)) + R(dbl, v1 * F(m + 12))) + R(dbl, v2 * F(m + 24)));
+    const double y = R(dbl, R(dbl, R(dbl, v0 * F(m + 4)) + R(dbl, v1 * F(m + 16))) + R(dbl, v2 * F(m + 28)));
+    const double z = R(dbl, R(dbl, R(dbl, v0 * F(m + 8)) + R(dbl, v1 * F(m + 20))) + R(dbl, v2 * F(m + 32)));
+    const double tx = R(dbl, x + F(m + 36)), ty = R(dbl, y + F(m + 40)), tz = R(dbl, z + F(m + 44));
+    X86_MEMF32(v) = float(tx);
+    X86_MEMF32(v + 4) = float(ty);
+    X86_MEMF32(v + 8) = float(tz);
+}
+
+NATIVE_BODY bool BoxCan(uint8_t* base, uint32_t node, uint32_t esp0) {
+    const uint32_t vt = X86_MEM32(node);
+    if (X86_MEM32(vt + 0x28) != 0xCC160u || X86_MEM32(vt + 0x2C) != 0xCC180u) return false;
+    if (X86_MEM16(node + 0xEC) & 0x1000u) return false;  // the box's own update ([vt+0x34]) first: the original
+    return Apart(X86_MEM32(esp0 + 8), 4, esp0 - 0x40, 0x4C);
+}
+
+// the native, once BoxCan has passed; esp0 the esp the call came in with (the return address)
+NATIVE_BODY X86Regs BoxPlanes(X86Context& ctx, uint8_t* base, uint32_t node, uint32_t esp0) {
+    if (!(X86_MEM8(kBoxInit) & 1u)) {  // the temporaries zeroed the first time
+        X86_MEM32(kBoxInit) = X86_MEM32(kBoxInit) | 1u;
+        std::memset(base + kBoxCorners, 0, 96);
+    }
+    const uint32_t lo = node + 0xD0, hi = node + 0xDC;  // 0xCC160 and 0xCC180 hand these back
+    const uint32_t lx = X86_MEM32(lo), ly = X86_MEM32(lo + 4), lz = X86_MEM32(lo + 8);
+    X86_MEM32(kBoxCorners) = lx;
+    X86_MEM32(kBoxCorners + 4) = ly;
+    X86_MEM32(kBoxCorners + 8) = lz;
+    const uint32_t hx = X86_MEM32(hi), hy = X86_MEM32(hi + 4), hz = X86_MEM32(hi + 8);
+    X86_MEM32(kBoxCorners + 0x54) = hx;
+    X86_MEM32(kBoxCorners + 0x58) = hy;
+    X86_MEM32(kBoxCorners + 0x5C) = hz;
+    const uint32_t mid[6][3] = {{hx, ly, lz}, {hx, hy, lz}, {lx, hy, lz}, {lx, ly, hz}, {hx, ly, hz}, {lx, hy, hz}};
+    for (int i = 0; i < 6; i++) {  // 0x116F0 six times
+        X86_MEM32(kBoxCorners + 12 * (i + 1)) = mid[i][0];
+        X86_MEM32(kBoxCorners + 12 * (i + 1) + 4) = mid[i][1];
+        X86_MEM32(kBoxCorners + 12 * (i + 1) + 8) = mid[i][2];
+    }
+    const uint32_t cam = X86_MEM32(esp0 + 4), outp = X86_MEM32(esp0 + 8);
+    const uint32_t mask = X86_MEM32(outp);  // [esp+0x14]: the planes to test
+    uint32_t all = 0xFFFFu;                 // [esp+0x10]: the planes every corner so far is outside of
+    X86_MEM32(outp) = 0;
+    uint32_t eax = hz, edx = hy;  // as the last 0x116F0 leaves them, for a call of 0xCCE40
+    uint32_t edi = ctx.edi, ecx = cam;
+    // the last plane tested: its three x87 registers and compare, not yet in the context
+    bool pending = false;
+    double s5 = 0, s6 = 0, s7 = 0, zp = 0;
+    const auto flush = [&] {
+        const uint32_t t = ctx.top;
+        ctx.st[(t + 5) & 7] = s5;
+        ctx.st[(t + 6) & 7] = s6;
+        ctx.st[(t + 7) & 7] = s7;
+        x87_compare(ctx, s7, zp);
+        pending = false;
+    };
+    for (uint32_t c = kBoxCorners; c != kBoxCorners + 96; c += 12) {
+        const uint8_t flags = X86_MEM8(node + 0xEC);
+        if (__builtin_expect(!(flags & 0x20u), 0)) {  // mov ecx, ebx; call 0xCCE40
+            if (pending) flush();
+            const uint32_t ebp = ctx.ebp;
+            ctx.eax = eax;
+            ctx.ecx = node;
+            ctx.edx = (edx & ~0xFFu) | uint32_t(flags >> 5);
+            ctx.ebp = outp;
+            ctx.esp = esp0 - 24;
+            X86_PUSH32(0xCD195u);
+            sub_000CCE40(ctx, base);
+            ctx.ebp = ebp;
+        }
+        const bool dbl = (ctx.fcw & 0x300) != 0;
+        Vec43(base, c, node + 0x68, dbl);  // 0x117E0
+        const int32_t count = int32_t(X86_MEM32(cam + 0x3D4));
+        uint32_t out = 0;
+        if (count > 0) {
+            const double zero = F(0x3B21D8);
+            const double cx = F(c), cy = F(c + 4), cz = F(c + 8);
+            uint32_t q = cam + 0x220, bit = 1;
+            for (int32_t k = count; k; k--, q += 0x1C, bit += bit) {
+                if (!(mask & bit)) continue;
+                const double nx = F(q - 8), ny = F(q - 4), nz = F(q);
+                double r7 = R(dbl, cy * ny);
+                double r6 = R(dbl, cz * nz);
+                r7 = R(dbl, r7 + r6);
+                r6 = R(dbl, cx * nx);
+                r7 = R(dbl, r7 + r6);
+                r6 = R(dbl, F(q + 8) * ny);
+                double r5 = R(dbl, F(q + 4) * nx);
+                r6 = R(dbl, r6 + r5);
+                r5 = R(dbl, F(q + 12) * nz);
+                r6 = R(dbl, r6 + r5);
+                r7 = R(dbl, r7 - r6);
+                if (__builtin_isgreater(r7, zero)) out |= bit;
+                s5 = r5;
+                s6 = r6;
+                s7 = r7;
+                zp = zero;
+                pending = true;
+            }
+            ecx = q;
+            edi = out;
+        } else {
+            ecx = cam;
+            edi = 0;
+        }
+        eax = X86_MEM32(outp) | edi;
+        all &= edi;
+        X86_MEM32(outp) = eax;
+        edx = all;
+    }
+    if (pending) flush();
+    return X86Regs{(all & ~0xFFu) | uint32_t(all == 0), ecx, all, esp0 + 12};
+}
+#undef F
+
+// the shadow check: the temporaries, the mask's word and the context kept, the native run, its results kept and the
+// three put back, then the original from the same registers; the registers handed back, the context (the four aside),
+// the temporaries and the mask's word compared. When the node's world matrix is stale, both call 0xCCE40, which updates
+// the node and the parents above it: their matrices and flags (+0x68 to +0xF0) are kept and put back too, and compared.
+// A chain of more than 64 nodes runs the original alone (counted)
+std::atomic<uint64_t> g_box_calls{0}, g_box_diffs{0}, g_box_stale{0}, g_box_other{0}, g_box_long{0};
+[[gnu::noinline]] X86Regs BoxShadow(X86Context& ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                                    uint32_t a_esp) {
+    std::vector<uint32_t> chain;  // locals, not thread_local: kShadowNoTls
+    std::vector<uint8_t> w0, wn;
+    constexpr uint32_t kW = 0x68, kWn = 0x88;
+    const bool stale = !(X86_MEM8(a_ecx + 0xEC) & 0x20u);
+    if (stale) {
+        for (uint32_t p = a_ecx; p && chain.size() <= 64; p = X86_MEM32(p + 0x100)) chain.push_back(p);
+        if (chain.size() > 64) {
+            g_box_long.fetch_add(1, std::memory_order_relaxed);
+            return __body__sub_000CD040(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+        }
+        g_box_stale.fetch_add(1, std::memory_order_relaxed);
+    }
+    w0.resize(chain.size() * kWn);
+    wn.resize(chain.size() * kWn);
+    for (size_t i = 0; i < chain.size(); i++) std::memcpy(&w0[i * kWn], base + chain[i] + kW, kWn);
+    const uint32_t outp = X86_MEM32(a_esp + 8);
+    uint8_t t0[100], tn[100];
+    std::memcpy(t0, base + kBoxCorners, 100);  // the corners and the flag word
+    const uint32_t m0 = X86_MEM32(outp);
+    uint8_t c0[kCtxBytes], cn[kCtxBytes], c1[kCtxBytes];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    const X86Regs n = BoxPlanes(ctx, base, a_ecx, a_esp);
+    std::memcpy(tn, base + kBoxCorners, 100);
+    const uint32_t mn = X86_MEM32(outp);
+    std::memcpy(cn, &ctx, kCtxBytes);
+    for (size_t i = 0; i < chain.size(); i++) std::memcpy(&wn[i * kWn], base + chain[i] + kW, kWn);
+    for (size_t i = chain.size(); i-- > 0;) std::memcpy(base + chain[i] + kW, &w0[i * kWn], kWn);
+    std::memcpy(base + kBoxCorners, t0, 100);
+    X86_MEM32(outp) = m0;
+    std::memcpy(&ctx, c0, kCtxBytes);
+    const X86Regs r = __body__sub_000CD040(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+    std::memcpy(c1, &ctx, kCtxBytes);
+    X86Context& kn = *reinterpret_cast<X86Context*>(cn);
+    X86Context& k1 = *reinterpret_cast<X86Context*>(c1);
+    const X86Context& k0 = *reinterpret_cast<const X86Context*>(c0);
+    for (X86Context* k : {&kn, &k1}) {  // the four are handed back, not kept (and poisoned at the PC body's entry)
+        k->eax = k0.eax;
+        k->ecx = k0.ecx;
+        k->edx = k0.edx;
+        k->esp = k0.esp;
+    }
+    g_box_calls.fetch_add(1, std::memory_order_relaxed);
+    // the context as Shadow compares it: everything before the x87 registers (the status word's condition bits among
+    // it), the two slots from the top a caller can hold (as for 0x117E0, which 0xCD040 calls: it uses the other six),
+    // then mm / xmm. The slots below are dead once it returns; under this check the original's call of 0x117E0 runs the
+    // recompiled one, which leaves its own values there
+    bool ctx_same = std::memcmp(cn, c1, offsetof(X86Context, st)) == 0 &&
+                    std::memcmp(&kn.mm, &k1.mm, kCtxBytes - offsetof(X86Context, mm)) == 0;
+    for (uint32_t k = 0; ctx_same && k < 2; k++)
+        ctx_same = std::memcmp(&kn.st[(k0.top + k) & 7], &k1.st[(k0.top + k) & 7], sizeof(double)) == 0;
+    const char* what = nullptr;
+    if (r.eax != n.eax || r.ecx != n.ecx || r.edx != n.edx || r.esp != n.esp) what = "the registers handed back";
+    else if (!ctx_same) what = "the context";
+    else if (std::memcmp(tn, base + kBoxCorners, 100) != 0) what = "the corners";
+    else if (X86_MEM32(outp) != mn) what = "the mask";
+    for (size_t i = 0; !what && i < chain.size(); i++)
+        if (std::memcmp(&wn[i * kWn], base + chain[i] + kW, kWn) != 0) what = "a world matrix";
+    if (what) {
+        g_box_diffs.fetch_add(1, std::memory_order_relaxed);
+        size_t at = 0;
+        while (at < kCtxBytes && cn[at] == c1[at]) at++;
+        uint64_t vn = 0, v1 = 0;
+        if (at < kCtxBytes) {
+            at &= ~size_t(7);
+            std::memcpy(&vn, cn + at, std::min<size_t>(8, kCtxBytes - at));
+            std::memcpy(&v1, c1 + at, std::min<size_t>(8, kCtxBytes - at));
+        }
+        LOG_FIRST(20, "native: CD040 differs from the original in %s (node %08X; eax %08X/%08X ecx %08X/%08X edx "
+                  "%08X/%08X esp %08X/%08X mask %08X/%08X fsw %04X/%04X; context offset %zu (st at %zu, top %u): "
+                  "%016llX/%016llX)", what, a_ecx, n.eax, r.eax, n.ecx, r.ecx, n.edx, r.edx, n.esp, r.esp, mn,
+                  X86_MEM32(outp), kn.fsw, k1.fsw, at, offsetof(X86Context, st), unsigned(k0.top),
+                  (unsigned long long)vn, (unsigned long long)v1);
+    }
+    return r;
+}
+
+// off (an A/B's B half, natives off), a call the native does not take, the shadow check, or the native
+[[gnu::noinline]] X86Regs BoxSlow(X86Context& ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                                  uint32_t a_esp) {
+    if (!game::g_native_box.load(std::memory_order_relaxed))
+        return __body__sub_000CD040(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+    if (!BoxCan(base, a_ecx, a_esp)) {
+        g_box_other.fetch_add(1, std::memory_order_relaxed);
+        return __body__sub_000CD040(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+    }
+    if (game::g_native_shadow.load(std::memory_order_relaxed))
+        return BoxShadow(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+    return BoxPlanes(ctx, base, a_ecx, a_esp);
 }
 
 // the same, with a switch of its own for the in-run A/B (g_native_copy, g_native_m2)
@@ -2500,6 +2741,8 @@ void UpdateNative() {
     g_native_find.store(Opt().test_native && !b_off && !find_off, std::memory_order_relaxed);
     const bool tree_off = s.ab_seconds && s.ab_target == "tree" && app::AbB();
     g_native_tree.store(Opt().test_native && !b_off && !tree_off, std::memory_order_relaxed);
+    const bool box_off = s.ab_seconds && s.ab_target == "box" && app::AbB();
+    g_native_box.store(Opt().test_native && !b_off && !box_off, std::memory_order_relaxed);
     g_native_bfull.store(!(s.ab_seconds && s.ab_target == "bounds" && app::AbB()), std::memory_order_relaxed);
     g_native_skin2.store(s.ab_seconds && s.ab_target == "skin2" && app::AbB(), std::memory_order_relaxed);
     g_native_skinv.store(!(s.ab_seconds && s.ab_target == "skinv" && app::AbB()), std::memory_order_relaxed);
@@ -2532,6 +2775,7 @@ void UpdateNative() {
     g_native_fast_cast.store(in_place && g_native_cast.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_find.store(in_place && g_native_find.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_tree.store(in_place && g_native_tree.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_box.store(in_place && g_native_box.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -2542,6 +2786,8 @@ void UpdateNative() {
     g_pfobj_deep = !(s.ab_seconds && s.ab_target == "pfobj2" && app::AbB());
     g_lastuse_on = !(s.ab_seconds && s.ab_target == "lastuse" && app::AbB());
     g_pfcast_on = !(s.ab_seconds && s.ab_target == "pfcast" && app::AbB());
+    g_pfvis_on = !(s.ab_seconds && s.ab_target == "pfvis" && app::AbB());
+    g_pfnode_on = !(s.ab_seconds && s.ab_target == "pfnode" && app::AbB());
     if (!shadow) return;
     static uint32_t frames = 0;
     if (++frames % 600) return;
@@ -2577,6 +2823,11 @@ void UpdateNative() {
          "deepest %u, most nodes in a call %u", (unsigned long long)g_tree_calls.load(),
          (unsigned long long)g_tree_diffs.load(), (unsigned long long)g_tree_nodes.load(),
          (unsigned long long)g_tree_inner.load(), unsigned(g_tree_maxdepth.load()), unsigned(g_tree_maxnodes.load()));
+    LOGI("native: shadow CD040 (a box against the planes): %llu calls compared (%llu with a stale world matrix), "
+         "%llu differ; %llu with a long chain of parents and %llu others ran the original alone",
+         (unsigned long long)g_box_calls.load(), (unsigned long long)g_box_stale.load(),
+         (unsigned long long)g_box_diffs.load(), (unsigned long long)g_box_long.load(),
+         (unsigned long long)g_box_other.load());
 }
 }  // namespace game
 
@@ -2833,6 +3084,22 @@ extern "C" [[gnu::always_inline]] X86_BODY_SIG(__reg__sub_000CC280) {
 }
 X86_FUNC_OWNREG(sub_000CC280) {
     const X86Regs r = __reg__sub_000CC280(ctx, base, ctx.eax, ctx.ecx, ctx.edx, ctx.esp);
+    ctx.eax = r.eax;
+    ctx.ecx = r.ecx;
+    ctx.edx = r.edx;
+    ctx.esp = r.esp;
+}
+// a node's box against the camera's planes 0xCD040 (2026-12-02, series a50; BoxPlanes above): its register entry, in
+// place at 0xCDAE0's direct call; everything but the native (natives off, an A/B's B half, a call it does not take, the
+// shadow check) out of line. The context entry for anything else that calls it
+extern "C" [[gnu::always_inline]] X86_BODY_SIG(__reg__sub_000CD040) {
+    if (__builtin_expect(game::g_native_fast_box.load(std::memory_order_relaxed), 1) &&
+        __builtin_expect(BoxCan(base, a_ecx, a_esp), 1))
+        return BoxPlanes(ctx, base, a_ecx, a_esp);
+    return BoxSlow(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+}
+X86_FUNC_OWNREG(sub_000CD040) {
+    const X86Regs r = __reg__sub_000CD040(ctx, base, ctx.eax, ctx.ecx, ctx.edx, ctx.esp);
     ctx.eax = r.eax;
     ctx.ecx = r.ecx;
     ctx.edx = r.edx;

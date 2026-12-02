@@ -80,6 +80,20 @@ call = "MpPrefetchNextObject"
 at = 0x13E1C0
 call = "MpPrefetchCastList"
 
+# (2026-12-02, series a51) the head of 0x138CA0's walk over a list of objects: the next nodes and the next object's
+# flag line prefetched (src/game/mp.cpp MpPrefetchVisList; reads and prefetches only). ab_target "pfvis" turns it off
+# in B halves
+[[hook]]
+at = 0x138ED4
+call = "MpPrefetchVisList"
+
+# (2026-12-02, series a52) the head of 0xCD340's loop over a scene node and its siblings: the next sibling's and the
+# first child's lines prefetched (src/game/mp.cpp MpPrefetchNodeWalk; reads and prefetches only). ab_target "pfnode"
+# turns it off in B halves
+[[hook]]
+at = 0xCD347
+call = "MpPrefetchNodeWalk"
+
 [[hook]]
 at = 0x13B19B
 call = "MpLastUseSearch"
