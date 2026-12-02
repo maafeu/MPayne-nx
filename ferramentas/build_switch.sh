@@ -47,5 +47,8 @@ PY="$(command -v python3 || command -v python || true)"
 [ -z "$PY" ] && PY="/c/Users/$USERNAME/AppData/Local/Microsoft/WindowsApps/python.exe"
 if [ -z "${TARGET:-}" ]; then
     for f in "$BUILD"/*.elf "$BUILD"/*.nro; do [ -f "$f" ] && "$PY" "$KIT/tools/patch_gcs.py" "$f"; done
+    # MPayne-nx (2026-12-02): the two places of thread-local storage Ryujinx reads to name a thread (a warning in the
+    # log when the path buffer comes too close to them; tools/check_tls.py says why)
+    for f in "$BUILD"/*.elf; do [ -f "$f" ] && "$PY" "$KIT/tools/check_tls.py" "$f"; done
 fi
 ls -la "$BUILD"/*.nro 2>/dev/null || true
