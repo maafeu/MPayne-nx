@@ -3702,3 +3702,40 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   that group. Series a46's header tables took the std::unordered_map instantiations out of the runtime group, and
   59 functions after them moved by 64-1,520 bytes, `x86_icall` among them. Such a change is measured in-run instead,
   with one NRO both ways.
+
+## Series a46: the header tables (2026-12-02 from 09:15)
+
+- **What the profile showed:** in the console profile P13 (CG_split, `prof_391`, Docks B-2) two lookups by resource
+  header took 1.1 % of the title thread, with a 512-entry cache of recent lookups in front of each (series a30):
+  - `HeaderCopyOf`'s copy of a header (std::unordered_map, 0.5 % in the hash table's find);
+  - `Use`'s batch id of the last draw that read a resource (`last_use_`, 0.6 % in its `operator[]`, from `Draw`).
+
+  The caches' index `(header >> 3) & 511` aliased with the headers' spacing, so many lookups still went to the map:
+  the bucket's udiv, the bucket, then the node.
+- **The change (`render_thread.cpp`):** `HeaderTable<T>`, an open-addressed table keyed by header (never 0). It has
+  a multiplicative hash, a power-of-two size, the entries in place, at most half full, and is never erased. Both maps
+  and both caches are gone, with the old in-run switch `hcache`. Same values, same order: the picture is the same by
+  construction.
+- **Checks:**
+  - A host test against std::unordered_map: 2 million mixed inserts and finds over 100,000 keys, 0 differences.
+  - PC `test_shadow`, Docks B-2 (mp_334): 1.1 million sends, 0 without their mark; 50,314 vertex copies, 0 differ;
+    natives and reference counts 0 differ; 0 errors.
+  - Emulator (emu_ck, mp_163, Rooftops-1 with the in-run switch on, 8 switches): 0 errors, 0 warnings, the
+    autosave written.
+- **The A/B:** taking the maps out moved hot functions after them (see above), so the console A/B ran in-run.
+  CK_htab_ab 46e7cfd6 carried both paths, and with `ab_target "htab"` (`htab30.toml`, `none30.toml` with that one
+  line) its B halves took the maps and caches. At each switch the data was copied from one side to the other.
+- **Console, Docks B-2, handheld at 1020 MHz, cap 30.** Every run had 0 errors and 0 resource waits.
+
+  | Run | Settings | A (tables), cpu ms | B (maps), cpu ms | A less |
+  |---|---|---|---|---|
+  | H1 (mp_404) | htab30 | 15.716 / 15.810 / 15.802 / 15.816 | 15.898 / 15.966 / 15.970 / 15.966 | **0.164** |
+  | C1 (mp_405), the control | none30 | 15.811 / 15.812 / 15.818 / 15.811 | 15.799 / 15.827 / 15.809 | 0.000 |
+  | H2 (mp_406) | htab30 | 15.694 / 15.706 / 15.692 / 15.711 | 15.861 / 15.862 / 15.844 | **0.155** |
+
+  - **0.16 ms less work a frame (1.0 %)**, every pair the same way. The control's halves agree within 0.015 ms.
+  - This is about all the profile gave the two maps: their lookups are gone, not moved.
+- **Kept.** The A/B path was taken out again. CJ_htab 2ee82b56 (28,387,234 bytes; ELF kept) is the committed code;
+  only a comment differs.
+- **Where Docks B-2 stands at 1020 MHz:** about 15.70-15.79 ms of title-thread work a frame. The aim is 15.5, so about
+  0.2-0.3 ms is still to find.

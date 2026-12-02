@@ -57,6 +57,63 @@ constexpr uint32_t kSnapHalf = kSnapRing / 2;
 constexpr uint32_t kSnapMax = 1u << 20;  // a draw's range over this is read in place
 constexpr uint32_t kSnapPad = 64;        // bytes past the range: an element that runs past its vertex's stride
 
+// MPayne-nx (2026-12-02, series a46): the title's thread's tables keyed by a resource header (a guest address, never
+// 0): open addressing in a power-of-two table with a multiplicative hash, the entries in place, never erased, at most
+// half full. In the console profile of Docks B-2 (prof_391) the std::unordered_map lookups they replace (the bucket's
+// udiv, the bucket, then the node) took 1.1 % of the title thread, with a 512-entry cache of recent lookups in front
+// of each (indexed by (header >> 3) & 511, which the headers' spacing aliased). On the console, in-run A/Bs in Docks B-2
+// at 30 (one NRO, the B halves on the maps): 0.16 ms less work a frame. A reference into the table holds only until the
+// next insertion
+template <typename T>
+class HeaderTable {
+public:
+    HeaderTable() { Grow(1024); }
+    const T* Find(uint32_t key) const {
+        for (uint32_t i = Home(key);; i = (i + 1) & mask_) {
+            const Entry& e = entries_[i];
+            if (e.key == key) return &e.value;
+            if (!e.key) return nullptr;
+        }
+    }
+    T& operator[](uint32_t key) {
+        for (uint32_t i = Home(key);; i = (i + 1) & mask_) {
+            Entry& e = entries_[i];
+            if (e.key == key) return e.value;
+            if (!e.key) {
+                if (2 * (used_ + 1) > entries_.size()) {
+                    Grow(entries_.size() * 2);
+                    return (*this)[key];
+                }
+                used_++;
+                e.key = key;
+                return e.value;
+            }
+        }
+    }
+    size_t size() const { return used_; }
+
+private:
+    struct Entry {
+        uint32_t key = 0;
+        T value{};
+    };
+    uint32_t Home(uint32_t key) const { return (key * 0x9E3779B1u) >> shift_; }
+    void Grow(size_t n) {
+        std::vector<Entry> old(std::move(entries_));
+        entries_.assign(n, Entry{});
+        mask_ = uint32_t(n - 1);
+        uint32_t bits = 0;
+        while ((size_t(1) << bits) < n) bits++;
+        shift_ = 32 - bits;
+        used_ = 0;
+        for (Entry& e : old)
+            if (e.key) (*this)[e.key] = std::move(e.value);
+    }
+    std::vector<Entry> entries_;
+    uint32_t mask_ = 0, shift_ = 32;
+    size_t used_ = 0;
+};
+
 struct Cmd {
     Op op;
     uint32_t a = 0;
@@ -292,7 +349,6 @@ public:
         esub_ab_ = set.ab_seconds && set.ab_target == "esub";
         spin_ab_ = set.ab_seconds && set.ab_target == "wspin";
         vsnap_ab_ = set.ab_seconds && set.ab_target == "vsnap";
-        recent_mask_ = set.ab_seconds && set.ab_target == "hcache" && app::AbB() ? 63u : 511u;
         if (++snap_presents_ % 600 == 0)
             LOGI("render thread: vertex copies %.1f a frame (%.1f KB), %.2f read in place for want of room; checked "
                  "%llu, %llu differ", double(snap_n_) / 600, double(snap_bytes_) / 600 / 1024,
@@ -363,31 +419,32 @@ public:
     bool FencePending(uint32_t fence) override { return fence > done_.load(); }
     void WaitFence(uint32_t fence) override { Wait(fence, WaitFor::Fence, "fence"); }
     bool Busy(uint32_t resource) override {
-        auto it = last_use_.find(resource);
-        return it != last_use_.end() && it->second > done_.load();
+        const uint64_t* use = last_use_.Find(resource);
+        return use && *use > done_.load();
     }
     void WaitResource(uint32_t resource) override {
-        auto it = last_use_.find(resource);
-        if (it == last_use_.end()) return;
+        const uint64_t* found = last_use_.Find(resource);
+        if (!found) return;
+        const uint64_t use = *found;
         // a vertex buffer locked while a draw of the unsent batch still reads it: hot from now on (Draw sends at once
         // after a draw that reads it). MPayne-nx (2026-12-01, series a44): also while that draw's batch is sent but not
         // yet drawn. With the hand-over trimmed (CC_hand3) the title reached such locks before the render thread had
         // drawn the batch: 0.5 waits a frame, 0.11 ms, in Docks B-2, where every earlier build had none
-        const bool pending = it->second > done_.load();
+        const bool pending = use > done_.load();
         if (pending && (kernel::R32(resource) & 0x70000) == 0) MakeHot(resource);
         // (series a44) counted and logged every 10 s without XBE_PERF too: a wait is rare, the count is cheap
         if (pending) {
             ResWait& w = res_waits_[resource];
             w.n++;
-            if (it->second >= cur_->id) w.in_cur++;
+            if (use >= cur_->id) w.in_cur++;
             w.behind += cur_->id - done_.load();
             const auto t = Clock::now();
-            Wait(it->second, WaitFor::Resource, "resource");
+            Wait(use, WaitFor::Resource, "resource");
             w.ns += Ns(t);
             LogResWaits();
             return;
         }
-        Wait(it->second, WaitFor::Resource, "resource");
+        Wait(use, WaitFor::Resource, "resource");
     }
 
     // every 10 s: the resources the title waited on most, with their common and data words (D3D resource +0, +4; a
@@ -479,9 +536,7 @@ private:
     HeaderCopy& HeaderCopyOf(uint32_t header) {
         uint8_t now[kHeaderBytes] = {};
         std::memcpy(now, kernel::HostPtr(header), HeaderLen(header));
-        Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & recent_mask_];
-        HeaderCopy& c = r.key == header ? *r.value : headers_[header];
-        r = {header, &c};
+        HeaderCopy& c = headers_[header];
         if (c.made && !std::memcmp(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2) return c;
         c.at = Scratch(now, kHeaderBytes);
         c.made = ring_pos_;
@@ -737,9 +792,7 @@ private:
     // resources by guest header: the batch that last read them
     void Use(uint32_t header) {
         if (!header) return;
-        Recent<uint64_t>& r = recent_uses_[(header >> 3) & recent_mask_];
-        if (r.key != header) r = {header, &last_use_[header]};
-        *r.value = cur_->id;
+        last_use_[header] = cur_->id;
     }
     // MPayne-nx (2026-12-01, series a44): a slot that used the same header in the same batch already left the batch's id
     // in last_use_ (only Use writes it, and ids only grow): nothing to look up again
@@ -889,19 +942,9 @@ private:
         uint64_t made = 0;  // ring_pos_ after it was written
         uint8_t bytes[kHeaderBytes];
     };
-    std::unordered_map<uint32_t, HeaderCopy> headers_;
-    // the last few lookups, in front of the maps (their elements stay put)
-    template <typename T>
-    struct Recent {
-        uint32_t key = 0;
-        T* value = nullptr;
-    };
-    // MPayne-nx (2026-11-30, series a30): 512 each (64 before): in the console profile of Docks B-2 (prof_280) most of
-    // Header()'s time went to the map lookups its 64 missed (the bucket's load after the modulo's udiv), with some
-    // hundred headers a frame. A cache only: the maps are never erased, so their elements stay put. ab_target
-    // "hcache": the B halves use the first 64 as before
-    std::array<Recent<HeaderCopy>, 512> recent_headers_{};
-    std::array<Recent<uint64_t>, 512> recent_uses_{};
+    // MPayne-nx (2026-12-02, series a46): a HeaderTable each, headers_ and last_use_ (below), in place of the maps and
+    // the 512-entry caches of recent lookups in front of them (series a30, ab_target "hcache", gone)
+    HeaderTable<HeaderCopy> headers_;
     // MPayne-nx (2026-12-01, series a44): per state slot, the copy it sent last (HeaderIn) and the header it used last
     // with that batch's id (UseIn); the slots: textures, palettes, streams, rt, zs
     struct SlotCopy {
@@ -917,7 +960,6 @@ private:
     std::array<uint64_t, kSlots> slot_use_id_{};
     uint32_t written_last_ = 0;  // (series a44) the surface Written inserted last, while written_last_ok_
     bool written_last_ok_ = false;
-    uint32_t recent_mask_ = 511;
     uint32_t ring_ = 0;
     uint64_t ring_pos_ = 0;
     Batch* cur_ = nullptr;
@@ -927,7 +969,7 @@ private:
     bool ab_marks_ = false;              // an in-run A/B with ab_target "state": its B halves compare everything
     bool check_marks_ = false;           // test_shadow: every send also compares the whole state
     uint64_t sends_ = 0, mark_misses_ = 0;
-    std::unordered_map<uint32_t, uint64_t> last_use_;
+    HeaderTable<uint64_t> last_use_;  // (series a46) the batch id that last read a resource, by header
     // MPayne-nx (2026-11-28) perf diagnostic (XBE_PERF): the title's waits on a resource, by resource: how many, how
     // long, how many for a use in the batch not yet sent, and how many batches behind the render thread was
     struct ResWait {
