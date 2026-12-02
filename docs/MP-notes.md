@@ -3550,3 +3550,37 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   CE_icall is about 0.63 ms under 0.1.44 in Docks B-2. Every run had 0 errors; the card is restored (0.1.44).
 - **Where that leaves the target:** about 16.1 ms of the title thread's work a frame in Docks B-2 at 1020 MHz (the 30
   cap's figure, which includes up to 0.1 ms of the frame wait's spin), against the 15.5 ms aim: about 0.6 ms to go.
+
+### A third step that measured slower (2026-12-02 from 02:20; the user: "More headroom first")
+
+- **P12, the profile of CE_icall** (Docks B-2, handheld, prof_384, steady play from 200 s):
+  - The port's D3D path was still 8.6 % of the game thread, 6.7 % of it under `Threaded::Draw`.
+  - Under Draw: `SendState` 1.95 %, `Draw` 1.18 %, the maps behind the recent tables 0.97 %, `memmove` 0.76 %,
+    `HeaderIn` 0.57 %, `Same` 0.41 %.
+- **What the PC counters showed** (`XBE_PERF`, Docks B-2):
+  - The material/lights range (920 bytes) was marked in 83 % of sends. It compared 12.5 pieces a send for 0.3
+    changed, out of 19.6 pieces compared a send in all. It was the material, set on 80 % of draws, not the viewport's
+    zscale.
+  - The recent tables missed 1.01 times a send each.
+- **The changes:**
+  - Material, lights and the screen fields became three dirty groups and three ranges (pieces compared a send
+    19.6 -> 10.4 on the PC).
+  - The recent tables got 2,048 slots and a multiplicative hash (misses 1.01 -> 0.15 on the PC).
+  - `XBE_PERF` counters were added.
+  - PC `test_shadow` (mp_329-332, four levels): 2.9 million sends, 0 without their mark; reference counts and natives 0
+    different; 0 errors. Emulator (emu_cf, mp_160): 0 errors.
+- **On the console** (Docks B-2, handheld, `none30.toml`):
+  - CF_dirty 079bc274 against CE_icall, ABBA: CE 16.145 + 16.180 = 16.163; CF 16.280 + 16.289 = 16.285. **0.12 ms
+    slower**, both CF runs above both CE runs.
+  - CG_split 8b44a46b (the tables back to 512 slots and `(header >> 3) & mask`; the split and the counters kept): CE
+    16.150, CG 16.378 in the first pair. Slower again, so the loss is not the tables.
+  - **P13** (CG_split's profile, prof_391) against P12: the hand-over's share is the same (6.61 against 6.67 %), and
+    `SendState` is 0.35 points lower, as intended. GCC inlined the header code differently, with the same total. No
+    port function grew; the rest is spread over game functions the change did not touch.
+- **Reading:** most likely code layout. A change in the port's code moves where the hot game code lands, and that alone
+  can cost or win 0.1-0.2 ms. The save_skip result (a40-a43: fewer stores, measured slower) fits this too. Gains under
+  about 0.15 ms cannot be told from a layout shift with one build each way.
+- **Decision:** only console-measured gains are kept. The code of this step is in `git stash@{0}`; the tree is CE_icall's
+  (f293abf). The card is restored (0.1.44).
+- **Next:** make the layout steadier before chasing small gains (for example aligning the hot game functions, so a
+  change elsewhere does not move them), and look for larger single items in the game's own hot code.
