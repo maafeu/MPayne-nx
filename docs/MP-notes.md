@@ -3987,3 +3987,27 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
 - **Kept**, with its in-run switch (`ab_target "pfnode"`). CT_node 464698ae is the committed code (a50, a51, a52).
 - **Where Docks B-2 stands at 1020 MHz:** the control V3 (all on) 15.480 ms, V7's all-on halves 15.452: at or under
   the 15.5 aim (the runs drift by up to 0.16 ms between them: V4's all-on halves were 15.616).
+
+## Release 0.1.45: Docks B-1 and B-2 off the 1224 list (2026-12-02 from 14:50)
+
+- **What it holds:** d0dd8ac (series a49 to a52: the batch bytes as ByteBuf and the layer's lock inline; the box
+  against the planes 0xCD040 as a native; the prefetches at the heads of 0x138CA0's object walk and 0xCD340's node
+  walk; the shadow checks' buffers as locals, and `tools/check_tls.py` in the Switch build). The release NRO is
+  CT_node 464698ae (`build/mp-rc-lto`), the code the a52 A/Bs ran.
+- **Where the headroom stands:** Docks B-2, handheld at 1020 MHz, cap 30: about 15.45-15.5 ms of title-thread work a
+  frame with everything on (V3's control 15.480, V7's all-on halves 15.452), the aim of about 15.5 reached. The four
+  changes together came to about 0.27 ms (a49 0.10 by ABBA, a50 0.09, a51 0.02, a52 0.05 in-run).
+- **Release checks with the shipped settings** (handheld at 1020 MHz, cap 60; `ship145.toml` 34ba9a8b = `ship.toml`
+  with `cpu_clock_levels = 'p1_l4-1'`: the Docks B levels at the system's clock):
+  - **R1, Docks B-2** (mp_426): every half at 16.67, title thread 16.052 ms a frame, every in-level 5 s window 60.00
+    fps, longest frames 18-19 ms. One 258 ms frame in the load half. 0 errors.
+  - **R2, Docks B-1** (mp_427): every half at 16.67, title thread 15.616, every in-level window 60.00, longest 18-20 ms.
+    The windows under 60 were all before the level. 0 errors.
+  - **R3, Resume Game without developer mode** (mp_428; the package's own settings file ee6c40e2): the latest
+    autosave, in Docks B-1, loads; 0 errors; every in-level 5 s window 60.0 fps, longest 18-22 ms, the game's part of
+    a frame 13.9 ms. No line at the right edge; the menu and play screenshots are as before.
+- **Decision (mine, within the user's 60 fps aim and "stock CPU and RAM clocks"):** 0.1.45's shipped settings drop the
+  1224 MHz raise for Docks B-1 and B-2: `cpu_clock_levels = 'p1_l4-1'` in `package/MPayne-nx.toml` and
+  `MPayne-nx_play.toml`. Both levels now hold 60 at the system's 1020 MHz in handheld with about 0.6-1.0 ms of
+  title-thread time to spare. Rooftops and Alleys-1 keeps it: its opening ran 45-55 fps at 1020 (P11), and that
+  stretch is the next piece of headroom work. `configs/MPayne-nx_stock.toml` stays as it was (an empty list).
