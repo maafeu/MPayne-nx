@@ -3438,3 +3438,11 @@ errors.
 - Every run had 0 errors. The card is restored (NRO ee76c256, toml fb0e7da3, developer file `.off`) until the package
   changes.
 - `docs/TESTING.md` has the 0.1.44 entry.
+- **The package** (`out/package`, made 20:17 by `make_package.ps1 -Version 0.1.44 -Build mp-rc-lto -NroCommit
+  ec2086f`): NRO 5b1d3ff4, settings fb0e7da3, source snapshot `MPayne-nx-src-588514e.zip`. 0.1.43's snapshot was
+  moved to `out/old/package_src_zips_2026-12-01`.
+- **Personal details scan** (`pii_scan.py`, everything but the ELF): none of the user's. The 7 hits are all
+  third-party or generic: an upstream README's donation address, two build scripts' wildcard Python paths
+  (`/c/Users/*`, `$USERNAME`), and the bundled Pyodide's own author addresses and a `C:/Users/Barney` doc string
+  (twice each: in the installer and in the snapshot). The ELF keeps build paths, as its README says, and is not for
+  publishing.
