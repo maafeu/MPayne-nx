@@ -3775,3 +3775,47 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   CL_dsplit's A halves.
 - **Where Docks B-2 stands at 1020 MHz:** about 15.65-15.8 ms of title-thread work a frame (the same build reads
   0.1-0.15 ms apart between runs). About 0.15-0.25 ms is still to find.
+
+## Series a48: the subtree mark 0xCC280 as a native (2026-12-02 from 11:20)
+
+- **What it is:** 0xCC280 was 1.67 % of the title thread in the console profile P14 (`prof_407`, CJ_htab, Docks B-2),
+  a 180-byte function. Its callers 0xCC760, 0xCC7B0 and 0xCC800 set a node's local transform (+0x5C..+0x64), mark the
+  node, and call it on the node's children: every world matrix under the node goes stale. For each node along the next
+  links (+0xF8) it sets bit 0x40 and clears bit 0x20 of the flags word at +0xEC, then does the same for the child list
+  (+8, read through the getter 0x21950) before it reads the node's next. The original recurses for every child: a
+  push of esi, the return address and a register call each time. The notes on P7 had its flags load as the thread's
+  hottest single x86 instruction (a cache miss per node); a31 planned a prefetch hook once the tree's shape was known.
+- **The `decode_utf8` entry in the profile (1.90 %) is not work:** its samples are the title thread blocked in
+  `condvarWaitTimeout` under `Threaded::Wait` from `Present` (1.68 %), the frame pacing at the 30 cap.
+- **The change (`src/game/native_math.cpp`, `TreeMark`):** the same walk with the nodes whose next is still to be
+  read on a host stack (128 deep; deeper goes through a call of its own). The same nodes in the same order with the
+  same reads and writes; at a node with a child it also starts the loads of the node's next (its flags' line and its
+  child link's), which comes only after the whole subtree. The registers as the original leaves them: eax 0 (the last
+  node marked has no child), ecx the last node marked, edx as handed, esp past the return address; its pushes are below
+  that esp, dead. Its own register entry `__reg__sub_000CC280`, in place at the three callers' direct calls;
+  everything else out of line (`TreeSlow`). `ab_target "tree"` runs the recompiled original in B halves.
+- **Checks:**
+  - PC `test_shadow`, Docks B-2 (mp_336): the shadow check lists the nodes and their flags, runs the native, puts the
+    flags back and runs the original (its own recursion through the original too). 2,813,224 calls compared, 0 differ;
+    every other check 0 differences; 0 errors.
+  - The tree's shape there: 27.9 million nodes, 17.8 million with a child (64 %), at most 6 deep, at most 33 nodes in
+    a call (about 10 on average).
+  - Emulator (mp_165, Rooftops-1, the in-run switch on, 9 halves): 0 errors, 0 warnings, the autosave written.
+- **The A/B:** in-run on one NRO, CM_tree 5819c2c5 (c667365 plus the native), `tree30.toml` e9a43359 (`none30.toml`
+  with `ab_target "tree"`). The B halves' original runs through the native's register entry, a flag test and an
+  out-of-line call per recursion: a few instructions more than the plain original, at the nodes with a child.
+- **Console, Docks B-2, handheld at 1020 MHz, cap 30.** Every run had 0 errors and 0 resource waits.
+
+  | Run | Settings | A (native), cpu ms | B (original), cpu ms | A less |
+  |---|---|---|---|---|
+  | T1 (mp_411) | tree30 | 15.693 / 15.684 / 15.700 / 15.689 | 15.824 / 15.834 / 15.823 | **0.135** |
+  | T2 (mp_412), the control | none30 | 15.671-15.691, all halves | | 0.000 |
+  | T3 (mp_413) | tree30 | 15.812 / 15.817 / 15.817 / 15.811 | 15.949 / 15.958 / 15.950 | **0.138** |
+
+  - **0.135-0.138 ms less work a frame (0.9 %)**, every adjacent pair the same way. The control's halves agree within
+    0.02 ms. T3 as a whole read about 0.12 ms above T1 (the drift between runs of one build), the difference did not.
+  - About half of what the profile gave the function (1.67 %, 0.26 ms): the rest is the walk's own loads.
+- **Kept**, with its in-run switch (`ab_target "tree"`) as for the other natives. CM_tree 5819c2c5 (28,395,426 bytes;
+  ELF kept) is the committed code.
+- **Where Docks B-2 stands at 1020 MHz:** the control T2 read 15.68 ms of title-thread work a frame, T1's native
+  halves 15.69 and T3's 15.81. About 15.55-15.7 ms on the runs' usual spread; the aim is 15.5.

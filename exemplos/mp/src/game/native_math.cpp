@@ -58,6 +58,7 @@ X86_EXTERN_FUNC(__imp__sub_00281380);
 X86_EXTERN_FUNC(__imp__sub_00220230);
 X86_EXTERN_FUNC(__imp__sub_000CCE40);
 X86_EXTERN_FUNC(sub_000CCE40);
+X86_REG_EXTERN(__body__sub_000CC280);
 X86_EXTERN_FUNC(__imp__sub_00281C90);
 X86_EXTERN_FUNC(__imp__sub_002D8330);
 
@@ -113,6 +114,8 @@ std::atomic<bool> g_native_cast{true};  // __RTDynamicCast 0x2C7140's results ke
 std::atomic<bool> g_native_fast_cast{true};
 std::atomic<bool> g_native_find{true};  // std::map<int, V>::find 0x1F6210 (2026-11-30); ab_target "find"
 std::atomic<bool> g_native_fast_find{true};
+std::atomic<bool> g_native_tree{true};  // the subtree mark 0xCC280 (2026-12-02, series a48); ab_target "tree"
+std::atomic<bool> g_native_fast_tree{true};
 }  // namespace game
 
 namespace {
@@ -2104,6 +2107,131 @@ std::atomic<uint64_t> g_world_calls{0}, g_world_diffs{0};
     NCCE40(ctx, base);
 }
 
+// 0xCC280 (2026-12-02, series a48): a node list and every node under it marked; thiscall (ecx the first node), no
+// arguments, ret. For each node from ecx along the next links (+0xF8): its flags word at +0xEC gains 0x40 and loses 0x20;
+// then, when its child (+8, read through the getter 0x21950) is not 0, the child's list the same way; then the node's
+// next is read. Its callers 0xCC760, 0xCC7B0 and 0xCC800 set a node's local transform, mark the node and call this for
+// its children: every world matrix under it goes stale. The original recurses for each child (its push of esi, the
+// return address and a register call each time); this one keeps the nodes whose next is still to be read on a host
+// stack: the same nodes in the same order, the same reads and writes. At a node with a child it also starts the loads of
+// the node's next (its flags' line and its child link's), which is reached only after the whole subtree.
+// The registers as the original leaves them: eax 0 (the last node marked has no child, so the getter's last result was 0
+// and each pending call hands it back), ecx the last node marked, edx as handed, esp past the return address. Its
+// pushes are below that esp: dead, not made
+constexpr int kTreeStack = 128;
+[[gnu::noinline]] uint32_t TreeMarkDeep(uint8_t* base, uint32_t node);
+NATIVE_BODY uint32_t TreeMark(uint8_t* base, uint32_t node) {
+    uint32_t pending[kTreeStack];
+    int depth = 0;
+    uint32_t last;
+    for (;;) {
+        X86_MEM16(node + 0xEC) = uint16_t((X86_MEM16(node + 0xEC) & 0xFFDFu) | 0x40u);
+        const uint32_t child = X86_MEM32(node + 8);
+        if (child) {
+            const uint32_t next = X86_MEM32(node + 0xF8);
+            if (next) {
+                __builtin_prefetch(base + uint64_t(next) + 0xEC, 1, 3);
+                __builtin_prefetch(base + uint64_t(next) + 8, 0, 3);
+            }
+            if (__builtin_expect(depth < kTreeStack, 1)) {
+                pending[depth++] = node;
+                node = child;
+                continue;
+            }
+            last = TreeMarkDeep(base, child);  // deeper than the host stack holds: that subtree by a call of its own
+        } else {
+            last = node;
+        }
+        node = X86_MEM32(node + 0xF8);
+        while (!node) {
+            if (!depth) return last;
+            node = X86_MEM32(pending[--depth] + 0xF8);
+        }
+    }
+}
+[[gnu::noinline]] uint32_t TreeMarkDeep(uint8_t* base, uint32_t node) { return TreeMark(base, node); }
+
+// the shadow check: the nodes the walk reaches listed with their flags first (a read-only walk, which also counts the
+// tree's shape), the native, its flags kept and the old ones put back, then the original from the same registers;
+// the four registers it hands back, the rest of the context and every listed node's flags compared. The original's
+// own calls of 0xCC280 (its recursion) run the original too (t_tree_orig)
+std::atomic<uint64_t> g_tree_calls{0}, g_tree_diffs{0}, g_tree_nodes{0}, g_tree_inner{0};
+std::atomic<uint32_t> g_tree_maxdepth{0}, g_tree_maxnodes{0};
+thread_local bool t_tree_orig = false;
+[[gnu::noinline]] X86Regs TreeShadow(X86Context& ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                                     uint32_t a_esp) {
+    static thread_local std::vector<uint32_t> nodes, pend;
+    static thread_local std::vector<uint16_t> before, after;
+    nodes.clear();
+    pend.clear();
+    before.clear();
+    after.clear();
+    uint64_t inner = 0;
+    uint32_t deepest = 0;
+    for (uint32_t node = a_ecx;;) {
+        nodes.push_back(node);
+        before.push_back(X86_MEM16(node + 0xEC));
+        const uint32_t child = X86_MEM32(node + 8);
+        if (child) {
+            inner++;
+            pend.push_back(node);
+            if (pend.size() > deepest) deepest = uint32_t(pend.size());
+            node = child;
+            continue;
+        }
+        node = X86_MEM32(node + 0xF8);
+        while (!node && !pend.empty()) {
+            node = X86_MEM32(pend.back() + 0xF8);
+            pend.pop_back();
+        }
+        if (!node) break;
+    }
+    const uint32_t last = TreeMark(base, a_ecx);
+    for (uint32_t n : nodes) after.push_back(X86_MEM16(n + 0xEC));
+    for (size_t i = nodes.size(); i-- > 0;) X86_MEM16(nodes[i] + 0xEC) = before[i];
+    uint8_t c0[kCtxBytes], c1[kCtxBytes];
+    std::memcpy(c0, &ctx, kCtxBytes);
+    t_tree_orig = true;
+    const X86Regs r = __body__sub_000CC280(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+    t_tree_orig = false;
+    std::memcpy(c1, &ctx, kCtxBytes);
+    X86Context& k1 = *reinterpret_cast<X86Context*>(c1);
+    const X86Context& k0 = *reinterpret_cast<const X86Context*>(c0);
+    k1.eax = k0.eax;  // the PC test build's poison writes the four at the body's entry
+    k1.ecx = k0.ecx;
+    k1.edx = k0.edx;
+    k1.esp = k0.esp;
+    g_tree_calls.fetch_add(1, std::memory_order_relaxed);
+    g_tree_nodes.fetch_add(nodes.size(), std::memory_order_relaxed);
+    g_tree_inner.fetch_add(inner, std::memory_order_relaxed);
+    if (deepest > g_tree_maxdepth.load(std::memory_order_relaxed))
+        g_tree_maxdepth.store(deepest, std::memory_order_relaxed);
+    if (nodes.size() > g_tree_maxnodes.load(std::memory_order_relaxed))
+        g_tree_maxnodes.store(uint32_t(nodes.size()), std::memory_order_relaxed);
+    const char* what = nullptr;
+    if (r.eax != 0 || r.ecx != last || r.edx != a_edx || r.esp != a_esp + 4) what = "the registers handed back";
+    else if (std::memcmp(c0, c1, kCtxBytes) != 0) what = "the context";
+    for (size_t i = 0; !what && i < nodes.size(); i++)
+        if (X86_MEM16(nodes[i] + 0xEC) != after[i]) what = "a node's flags";
+    if (what) {
+        g_tree_diffs.fetch_add(1, std::memory_order_relaxed);
+        LOG_FIRST(20, "native: CC280 differs from the original in %s (first node %08X, %zu nodes; eax %08X ecx %08X/%08X "
+                  "edx %08X/%08X esp %08X/%08X)", what, a_ecx, nodes.size(), r.eax, last, r.ecx, a_edx, r.edx,
+                  a_esp + 4, r.esp);
+    }
+    return r;
+}
+
+// off (an A/B's B half, natives off), the original's own recursion under the shadow check, the check, or the native
+[[gnu::noinline]] X86Regs TreeSlow(X86Context& ctx, uint8_t* base, uint32_t a_eax, uint32_t a_ecx, uint32_t a_edx,
+                                   uint32_t a_esp) {
+    if (t_tree_orig || !game::g_native_tree.load(std::memory_order_relaxed))
+        return __body__sub_000CC280(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+    if (game::g_native_shadow.load(std::memory_order_relaxed))
+        return TreeShadow(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+    return X86Regs{0, TreeMark(base, a_ecx), a_edx, a_esp + 4};
+}
+
 // the same, with a switch of its own for the in-run A/B (g_native_copy, g_native_m2)
 template <void (*N)(X86Context&, uint8_t*), std::atomic<bool>* On>
 [[gnu::noinline]] void RunCopySlow(X86Context& ctx, uint8_t* base, Impl orig, int idx, int live, uint32_t bytes) {
@@ -2370,6 +2498,8 @@ void UpdateNative() {
     g_native_cast.store(Opt().test_native && !b_off && !cast_off, std::memory_order_relaxed);
     const bool find_off = s.ab_seconds && s.ab_target == "find" && app::AbB();
     g_native_find.store(Opt().test_native && !b_off && !find_off, std::memory_order_relaxed);
+    const bool tree_off = s.ab_seconds && s.ab_target == "tree" && app::AbB();
+    g_native_tree.store(Opt().test_native && !b_off && !tree_off, std::memory_order_relaxed);
     g_native_bfull.store(!(s.ab_seconds && s.ab_target == "bounds" && app::AbB()), std::memory_order_relaxed);
     g_native_skin2.store(s.ab_seconds && s.ab_target == "skin2" && app::AbB(), std::memory_order_relaxed);
     g_native_skinv.store(!(s.ab_seconds && s.ab_target == "skinv" && app::AbB()), std::memory_order_relaxed);
@@ -2401,6 +2531,7 @@ void UpdateNative() {
     g_native_fast_world.store(in_place && g_native_world.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_cast.store(in_place && g_native_cast.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_native_fast_find.store(in_place && g_native_find.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_native_fast_tree.store(in_place && g_native_tree.load(std::memory_order_relaxed), std::memory_order_relaxed);
     // the game's own functions that the config's [xbe] inline places in their callers: ab_target "ginline" sends B
     // halves through their out-of-line copies (cpu/x86_ops.h, X86_WEAK_FUNC_INL)
     x86_inline_on = !(s.ab_seconds && s.ab_target == "ginline" && app::AbB());
@@ -2442,6 +2573,10 @@ void UpdateNative() {
     LOGI("native: shadow 1F6210 (std::map find): %llu calls compared, %llu differ; %llu lookups took a kept walk",
          (unsigned long long)g_find_calls.load(), (unsigned long long)g_find_diffs.load(),
          (unsigned long long)g_find_kept);
+    LOGI("native: shadow CC280 (the subtree mark): %llu calls compared, %llu differ; %llu nodes (%llu with a child), "
+         "deepest %u, most nodes in a call %u", (unsigned long long)g_tree_calls.load(),
+         (unsigned long long)g_tree_diffs.load(), (unsigned long long)g_tree_nodes.load(),
+         (unsigned long long)g_tree_inner.load(), unsigned(g_tree_maxdepth.load()), unsigned(g_tree_maxnodes.load()));
 }
 }  // namespace game
 
@@ -2688,3 +2823,18 @@ X86_FUNC(sub_000CCE40) {
 // MPayne-nx (series a44): with its own register entry, in place at each direct call as the six above (shadow index 20)
 X86_FUNC_OWNREG(sub_00011890) { Run<N11890<X86Context>>(ctx, base, __imp__sub_00011890, 20, 5, 12); }
 NATIVE_REG(00011890, N11890, &game::g_native_fast, &game::g_native, 20, 5, 12)
+// the subtree mark 0xCC280 (2026-12-02, series a48; TreeMark above): its register entry, in place at the direct calls of
+// 0xCC760, 0xCC7B0 and 0xCC800 (and the original's own recursion, where the original runs); everything but the native
+// (natives off, an A/B's B half, the shadow check) out of line. The context entry for anything else that calls it
+extern "C" [[gnu::always_inline]] X86_BODY_SIG(__reg__sub_000CC280) {
+    if (__builtin_expect(game::g_native_fast_tree.load(std::memory_order_relaxed), 1))
+        return X86Regs{0, TreeMark(base, a_ecx), a_edx, a_esp + 4};
+    return TreeSlow(ctx, base, a_eax, a_ecx, a_edx, a_esp);
+}
+X86_FUNC_OWNREG(sub_000CC280) {
+    const X86Regs r = __reg__sub_000CC280(ctx, base, ctx.eax, ctx.ecx, ctx.edx, ctx.esp);
+    ctx.eax = r.eax;
+    ctx.ecx = r.ecx;
+    ctx.edx = r.edx;
+    ctx.esp = r.esp;
+}
