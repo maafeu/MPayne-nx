@@ -48,6 +48,9 @@ static bool ParseExit(const toml::node* n, Hook::Exit& e) {
 //     called directly when the pointer holds it (and x86_ipred_on), through X86_ICALL otherwise
 //   [xbe] inline = [address, ...]  functions placed in every caller under link-time optimisation (X86_FUNC_INLINE,
 //     X86_WEAK_FUNC_INL: always_inline), with an out-of-line copy their callers use while x86_inline_on is false
+//   [xbe] reg_inline = [address, ...]  (MPayne-nx, 2026-12-01) register-call functions whose body and direct-call
+//     entry are always_inline under LTO (X86_BODY_INL, X86_REG_FWD_INL): each direct call takes the body in place with
+//     the register hand-over. The entry is not weak, so a listed function cannot also have a host __reg__ entry
 //   [[hook]] at, call, after, on_true, on_false  call a host function before or after a guest instruction;
 //     on_true/on_false make it return bool and name "ret" or an instruction of the same function to jump to
 //   [[function]] at, end  an entry decoded no further than end (exclusive); it also stops other walks
@@ -89,6 +92,8 @@ static bool LoadConfig(const fs::path& path, Config& cfg, const fs::path& xdk_di
         for (auto& i : *a) cfg.trace.insert(uint32_t(i.value_or(int64_t(0))));
     if (auto a = t["xbe"]["inline"].as_array())
         for (auto& i : *a) cfg.inline_funcs.insert(uint32_t(i.value_or(int64_t(0))));
+    if (auto a = t["xbe"]["reg_inline"].as_array())
+        for (auto& i : *a) cfg.reg_inline.insert(uint32_t(i.value_or(int64_t(0))));
     if (auto a = t["hot"]["funcs"].as_array())
         for (auto& i : *a) cfg.hot_funcs.insert(uint32_t(i.value_or(int64_t(0))));
     if (auto tb = t["icall"].as_table())

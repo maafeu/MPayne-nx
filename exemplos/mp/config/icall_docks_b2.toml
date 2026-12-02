@@ -1,0 +1,28 @@
+# [icall] additions for Docks B-2 (MPayne-nx, 2026-12-01, series a44): measured on the PC (XBE_ICALL_STATS, mp_321,
+# the 30 s window to 120 s in the level) with icall_levels.toml in place, so these are the calls its table missed:
+# each site with a target of 20,000 calls or more in 30 s that the table does not list, up to three such targets
+# by their calls. The recompiler appends them after icall_levels.toml's targets for the site (main.cpp, [icall]).
+# 22 sites; with the D3D layer's own GUEST_CALLs (the rest of the misses, now in place) about 90 % of the misses.
+[icall]
+"0x15FAA" = [0x1B18B0, 0x1485C0, 0x174700]
+"0x1617F" = [0x1B18B0, 0x142DE0]
+"0x36C38" = [0x1B18B0, 0x142DE0, 0x1485C0]
+"0xC3187" = [0x2E48E0, 0x2E22E0]
+"0xC3201" = 0x2E2310
+"0xCD26F" = 0x109F80
+"0xCD455" = [0x10BC20, 0xC7320, 0x124790]
+"0xCD475" = 0xD7E90
+"0xCD5B6" = 0x2EF920
+"0x13B2CE" = [0x2DA930, 0x1C7280, 0x1AEC20]
+"0x1738EA" = [0x1B18B0, 0x142DE0, 0x1485C0]
+"0x17398A" = [0x1B18B0, 0x142DE0]
+"0x177684" = [0x1B18B0, 0x142DE0, 0x1485C0]
+"0x17772F" = [0x1B18B0, 0x142DE0]
+"0x177824" = [0x1B18B0, 0x142DE0, 0x1485C0]
+"0x1778CC" = [0x1B18B0, 0x142DE0]
+"0x186C60" = [0x1B18B0, 0x1485C0]
+"0x186D10" = [0x1B18B0, 0x1485C0]
+"0x1CCEE6" = 0x16FA0
+"0x1CCEFA" = 0x1CEAE0
+"0x1CCF95" = 0x16FA0
+"0x2C7A9D" = 0x32140

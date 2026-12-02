@@ -118,6 +118,20 @@ inline uint64_t x86_goff(A a) {
         return body(ctx, base, a_eax, a_ecx, a_edx, a_esp);               \
     }
 #define X86_GEN_FUNC_HOT(name) X86_FUNC_HOT(name)
+// [xbe] reg_inline (MPayne-nx, 2026-12-01, series a44): the body and its direct-call entry always_inline under link-time
+// optimisation, so each X86_RCALL of it takes the body in place with the four in host registers. The entry is not weak
+// (GCC does not inline a body that can be replaced at link time), so a listed function cannot have a host __reg__
+// entry. Without LTO, as the plain ones
+#if defined(X86_LTO_INLINE)
+#define X86_BODY_INL(name) extern "C" [[gnu::always_inline]] X86_BODY_SIG(name)
+#define X86_REG_FWD_INL(name, body)                                             \
+    extern "C" [[gnu::always_inline]] X86_BODY_SIG(name) {                      \
+        return body(ctx, base, a_eax, a_ecx, a_edx, a_esp);                     \
+    }
+#else
+#define X86_BODY_INL(name) X86_BODY(name)
+#define X86_REG_FWD_INL(name, body) X86_REG_FWD(name, body)
+#endif
 #define X86_CTX_CALL_BODY(body)                                                          \
     do {                                                                                 \
         const X86Regs x86_r = body(ctx, base, ctx.eax, ctx.ecx, ctx.edx, ctx.esp);      \

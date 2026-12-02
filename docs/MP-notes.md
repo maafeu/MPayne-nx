@@ -3504,3 +3504,36 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   **0.230 ms less (1.4 %):** 16.512 against 16.742. Both CD runs measured below both 0.1.44 runs. Each pair drifted
   down by the same 0.08 ms over the session. The recording time a frame fell from 1.11-1.21 ms to 1.04-1.07.
 - The card is restored (0.1.44's package). CD_hot is not released: the target is about 0.9 ms further off.
+
+### The next step, off the console: indirect calls and small leaves (2026-12-02 from 00:40; the user: "Yes, keep going")
+
+- **The indirect calls the table misses** (PC, `XBE_ICALL_STATS`, Docks B-2, mp_321): 10.5 million in 30 s, about 5,900
+  a frame, over 248 site and target pairs.
+  - 23 % came from the D3D layer itself, through `GUEST_CALL`. These are the library's `D3D_InternalAddRef` (0x3492F0)
+    and `D3D_InternalRelease` (0x3493F0), about 680 calls a frame each. Each call saved and restored seven registers,
+    pushed its arguments and went through the dispatch.
+  - Most of the rest were sites in `icall_levels.toml` whose Docks B-2 targets the six-level table had not kept (two
+    targets at most a site). Examples: `0x1B18B0` and `0x142DE0` behind the 0x177xxx sites, three object types behind
+    0xCD455.
+- **The changes:**
+  - `AddRef` and `Release` (d3d8.cpp) change the reference count in place, on the same words the library's code
+    changes. `AddRefWords` raises the count; a surface's first internal reference also holds its parent, as the
+    library does by calling itself.
+  - `ReleaseWords` covers the cases that free nothing: not the last internal reference, or the last one of a resource
+    the title still holds that is not a surface with a parent. The rest still call the library's function.
+  - Under `test_shadow` the library's functions run, and a simulation of the in-place version (`RefSim`) is compared
+    word for word with what they left.
+  - `config/icall_docks_b2.toml`: for 22 sites, up to three Docks B-2 targets the table missed (20,000 calls or more in
+    30 s), included after `icall_levels.toml` so each site keeps its earlier targets first.
+  - `[xbe] reg_inline` (recompiler: `X86_BODY_INL`, `X86_REG_FWD_INL`): a register-call function whose body and
+    direct-call entry are always_inline under LTO. The `[xbe] inline` list predates reg_calls and goes through the
+    context instead.
+  - `reg_inline` lists five small leaves of prof_358: 0x235A30, 0x1D1920, 0x2DA350, 0x11720 and 0xCE000 (0.15-0.29 %
+    each, 124-400 bytes, 1-50 sites, no calls of their own). All five were inlined; their separate bodies are gone from
+    the ELF.
+- **Checks:**
+  - PC `test_shadow`, mp_322-324 (Docks B-2, Rooftops-1, Part III): 14.6 million reference-count changes compared with
+    the library's, 0 different; 2.2 million sends, 0 without their mark; natives 0 different; 0 errors.
+  - Emulator (emu_ce, mp_159, Rooftops-1 with its autosave): 0 errors.
+- **CE_icall a6183812** (28,338,082 bytes; ELF kept) is staged in `out/console/cg1`. The next console series is an
+  ABBA at 30 (`none30.toml`) in Docks B-2: CD_hot against CE_icall.

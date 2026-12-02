@@ -208,12 +208,80 @@ uint32_t g_walk = 0;  // first scratch command not read yet
 uint32_t Dev(uint32_t off) { return R32(kDevice + off); }
 void SetDev(uint32_t off, uint32_t v) { W32(kDevice + off, v); }
 
+// MPayne-nx (2026-12-01, series a44): the library's D3D_InternalAddRef (0x3492F0) in place, and the cases of its
+// D3D_InternalRelease (0x3493F0) that free nothing, on the same words its code changes (docs/MP-notes.md, a44).
+// Through GUEST_CALL each was a register save, a call through the dispatch and a restore: about 1,360 a frame in Docks
+// B-2, 23 % of the indirect calls the [icall] table missed. On RefMem they change guest memory; on RefSim they predict
+// it (test_shadow: the library's function runs instead and RefCheck compares)
+struct RefMem {
+    uint32_t Get(uint32_t a) const { return R32(a); }
+    void Set(uint32_t a, uint32_t v) { W32(a, v); }
+};
+struct RefSim {
+    uint32_t addr[8] = {}, val[8] = {};
+    int n = 0;
+    uint32_t Get(uint32_t a) const {
+        for (int i = 0; i < n; i++)
+            if (addr[i] == a) return val[i];
+        return R32(a);
+    }
+    void Set(uint32_t a, uint32_t v) {
+        for (int i = 0; i < n; i++)
+            if (addr[i] == a) {
+                val[i] = v;
+                return;
+            }
+        if (n < 8) addr[n] = a, val[n] = v, n++;
+    }
+};
+// 0x3492F0: a surface's first internal reference also holds its parent (the library calls itself for it)
+template <class M>
+void AddRefWords(M& m, uint32_t res, int depth = 0) {
+    const uint32_t common = m.Get(res);
+    if ((common & kTypeMask) == kTypeSurface && !(common & kInternalRefs) && depth < 4)
+        if (uint32_t parent = m.Get(res + kSurfaceParent)) AddRefWords(m, parent, depth + 1);
+    m.Set(res, m.Get(res) + kInternalRef);
+}
+// 0x3493F0 where it frees nothing: not the last internal reference, or the last one of a resource the title still
+// holds that is not a surface with a parent. False for the rest (the library's function runs)
+template <class M>
+bool ReleaseWords(M& m, uint32_t res) {
+    const uint32_t common = m.Get(res);
+    if ((common & kInternalRefs) == kInternalRef) {
+        if ((common & kTypeMask) == kTypeSurface && m.Get(res + kSurfaceParent)) return false;
+        if (!(common & kTitleRefs)) return false;
+    }
+    m.Set(res, common - kInternalRef);
+    return true;
+}
+std::atomic<uint64_t> g_ref_checks{0}, g_ref_diffs{0};
+void RefCheck(const RefSim& s, const char* what, uint32_t res) {
+    const uint64_t n = g_ref_checks.fetch_add(1, std::memory_order_relaxed) + 1;
+    for (int i = 0; i < s.n; i++)
+        if (R32(s.addr[i]) != s.val[i]) {
+            g_ref_diffs.fetch_add(1, std::memory_order_relaxed);
+            LOG_FIRST(16, "d3d: %s of %08X in place differs from the library's at %08X (%08X, library %08X)", what,
+                      res, s.addr[i], s.val[i], R32(s.addr[i]));
+        }
+    if (n % 200000 == 0)
+        LOGI("d3d: reference counts in place checked %llu, %llu differ", (unsigned long long)n,
+             (unsigned long long)g_ref_diffs.load());
+}
+
 // The device's own references: a count in bits 19 to 22 of the resource's first dword. A surface's first one
 // also holds its parent. The library's functions do it when the image has them, inlined ones are done here.
 void AddRef(X86Context& ctx, uint32_t res) {
     if (!res) return;
 #if HAS_D3D_InternalAddRef
+    if (__builtin_expect(!game::Opt().test_shadow, 1)) {
+        RefMem m;
+        AddRefWords(m, res);
+        return;
+    }
+    RefSim s;
+    AddRefWords(s, res);
     GUEST_CALL(D3D_InternalAddRef, ctx, {res});
+    RefCheck(s, "AddRef", res);
 #else
     (void)ctx;
     uint32_t common = R32(res + kResCommon);
@@ -227,7 +295,16 @@ void AddRef(X86Context& ctx, uint32_t res) {
 void Release(X86Context& ctx, uint32_t res) {
     if (!res) return;
 #if HAS_D3D_InternalRelease
+    if (__builtin_expect(!game::Opt().test_shadow, 1)) {
+        RefMem m;
+        if (ReleaseWords(m, res)) return;
+        GUEST_CALL(D3D_InternalRelease, ctx, {res});
+        return;
+    }
+    RefSim s;
+    const bool fast = ReleaseWords(s, res);
     GUEST_CALL(D3D_InternalRelease, ctx, {res});
+    if (fast) RefCheck(s, "Release", res);
 #else
     (void)ctx;
     // the library frees a resource nothing holds any more; without its function the memory stays

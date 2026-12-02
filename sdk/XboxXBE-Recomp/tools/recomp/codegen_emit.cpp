@@ -290,9 +290,19 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     // (2026-11-30) [xbe] reg_calls: the body with the four as arguments and results (x86_ops.h, X86_BODY); the entries
     // after it. Not for inlined or traced functions (RegCall)
     const bool reg = RegCall(entry);
+    // [xbe] reg_inline (series a44): the body and its direct-call entry always_inline under LTO (x86_ops.h,
+    // X86_BODY_INL); not for one that calls itself (GCC cannot inline that), nor in .text.hot (its copies are in callers)
+    bool rinl = reg && an_.cfg.reg_inline.count(entry) != 0 && !an_.cfg.trace.count(entry);
+    if (rinl && (body_.find("X86_RCALL(" + FuncName(entry) + ")") != std::string::npos ||
+                 body_.find(FuncName(entry) + "(ctx, base)") != std::string::npos)) {
+        std::fprintf(stderr, "reg_inline: %s calls itself, left out of line\n", FuncName(entry).c_str());
+        rinl = false;
+    }
+    if (rinl) reg_inline_count_++;
     if (reg) {
         reg_count_++;
-        out += F("%s(__body__%s) {\n", hot ? "X86_BODY_HOT" : "X86_BODY", FuncName(entry).c_str());
+        out += F("%s(__body__%s) {\n", rinl ? "X86_BODY_INL" : hot ? "X86_BODY_HOT" : "X86_BODY",
+                 FuncName(entry).c_str());
     } else {
         out += F("%s(__imp__%s) {\n", inl ? "X86_FUNC_INLINE" : hot ? "X86_FUNC_HOT" : "X86_GEN_FUNC",
                  FuncName(entry).c_str());
@@ -348,7 +358,8 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
         // the direct calls' entry (weak: a host definition of the function brings its own), the context entry, and
         // the weak entry everything else calls, as before
         const std::string n = FuncName(entry);
-        out += F("%s(__reg__%s, __body__%s)\n", hot ? "X86_REG_FWD_HOT" : "X86_REG_FWD", n.c_str(), n.c_str());
+        out += F("%s(__reg__%s, __body__%s)\n", rinl ? "X86_REG_FWD_INL" : hot ? "X86_REG_FWD_HOT" : "X86_REG_FWD",
+                 n.c_str(), n.c_str());
         out += F("%s(__imp__%s) { X86_CTX_CALL_BODY(__body__%s); }\n", hot ? "X86_GEN_FUNC_HOT" : "X86_GEN_FUNC",
                  n.c_str(), n.c_str());
         out += F("%s(%s, __imp__%s)\n\n", hot ? "X86_WEAK_FUNC_HOT" : "X86_WEAK_FUNC", n.c_str(), n.c_str());
@@ -944,6 +955,9 @@ bool CodeGen::Run() {
     if (fuse_enabled_) stats += F("x87 compare jumps fused %zu\n", fuse_count_);
     if (!an_.cfg.inline_funcs.empty())
         stats += F("functions inlined into their callers %zu of %zu listed\n", inline_count_, an_.cfg.inline_funcs.size());
+    if (!an_.cfg.reg_inline.empty())
+        stats += F("register-call bodies inlined into their callers %zu of %zu listed\n", reg_inline_count_,
+                   an_.cfg.reg_inline.size());
     if (!an_.cfg.hot_funcs.empty())
         stats += F("functions placed in .text.hot %zu of %zu listed\n", hot_count_, an_.cfg.hot_funcs.size());
     if (!esp_ret_.empty())

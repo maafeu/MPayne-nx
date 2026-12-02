@@ -5,7 +5,8 @@
 
 # (2026-11-29) the [icall] table measured in Docks B-1 and the Hotel firefight: call sites' usual targets called directly
 # (2026-11-29, series a15) the functions the console profiles found running, placed together in .text.hot
-includes = ["icall_levels.toml", "hot_funcs.toml"]
+# (2026-12-01, series a44) Docks B-2's targets that the six-level table missed, after it for each site
+includes = ["icall_levels.toml", "icall_docks_b2.toml", "hot_funcs.toml"]
 
 [xbe]
 path = "assets/default.xbe"
@@ -27,6 +28,10 @@ inline = [0x233CA0, 0xE68A0, 0x1A1A60, 0x2D2164, 0x2D1FFF, 0x12420,
           0xCC920, 0x282360,
           # (2026-11-27, the profile of 0.1.14, prof_061) the next small ones with few call sites
           0xE76A0, 0x121FA0, 0x1A2820, 0x1A19B0, 0x2FBB10, 0x2FBCD0]
+# (2026-12-01, series a44) small leaf functions of the Docks B-2 profile (prof_358: 0.15-0.29 % each, 124-400 bytes of
+# host code, 1-50 direct call sites, no calls of their own) placed in their callers as register calls (reg_inline:
+# the [xbe] inline list above goes through the context instead, from before reg_calls)
+reg_inline = [0x235A30, 0x1D1920, 0x2DA350, 0x11720, 0xCE000]
 # Tried and dropped (2026-11-29, series a10): 0x23A080, 0x222220, 0x2223B0, 0x21EA70 and 0x2EFC30 (inline_cands.py on
 # 0.1.27's profile: 0.3-0.55 % each, 0.6-3.4 KB, 2-14 sites) placed in their callers made the NRO 106 KB larger and
 # Docks B-1 0.13 ms slower (ABBA: 0.1.28 20.338 / 20.413, with them 20.520 / 20.493 ms): larger functions than these

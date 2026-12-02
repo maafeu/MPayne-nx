@@ -100,6 +100,7 @@ private:
     bool fuse_used_ = false;
     size_t fuse_count_ = 0;
     size_t inline_count_ = 0;  // [xbe] inline functions emitted as X86_FUNC_INLINE
+    size_t reg_inline_count_ = 0;  // [xbe] reg_inline bodies emitted as X86_BODY_INL (series a44)
     size_t csr_count_ = 0;     // [xbe] csr_locals: functions emitted with registers in host locals
     size_t hot_count_ = 0;     // [hot] funcs: functions emitted into .text.hot
     // (series a19) [xbe] esp_known: the bytes past the return address each regular function's rets pop (EspRet)
