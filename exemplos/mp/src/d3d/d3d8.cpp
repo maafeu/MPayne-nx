@@ -709,9 +709,9 @@ HLE_STDCALL(D3DDevice_Release, 0) { return 1; }
 HLE_STDCALL(D3DDevice_Reset, 1) {
     // MPayne-nx (2026-12-01): the game resets the device as each level begins, right after its loading screen, whose
     // card reads made the adaptive cap drop to 30 for the level's first 5 s (run X22, Docks B-2). It also resets at a
-    // reload after Max's death, which passes no level load, and as the pause menu or a comic page opens and closes:
-    // each a long frame already (80-270 ms on the console). MPayne-nx (2026-12-02): called before the layer's lock is
-    // taken, since the Switch host now writes its shader pack here too (app.h)
+    // reload after Max's death, which passes no level load, and around the comic pages: each a long frame already
+    // (80-270 ms on the console). The pause menu is no reset (series a55's T1). MPayne-nx (2026-12-02): called before
+    // the layer's lock is taken, since the Switch host now writes its shader pack here too (app.h)
     app::ResetAdaptive();
     std::lock_guard<LayerLock> lock(g_lock);
     PresentParams p = ReadPresentParams(a[0]);
