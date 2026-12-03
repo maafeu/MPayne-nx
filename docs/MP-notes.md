@@ -4080,3 +4080,67 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
 - **Kept** (for 0.1.46): a level's first frame goes from 51-78 ms to about 20 ms once the pack holds the level's
   shaders. A new player's first meeting with a shader still compiles it (about 64 ms); from the next level load on it
   comes from the pack.
+
+## Series a54: no shader files made in a frame of play; the folder looked at once (2026-12-02 from 17:20)
+
+- **R4 and R5, Resume Game docked with the pack build** (PK6_hex 9c661652, the package's settings ee6c40e2, no
+  developer mode): R4 (mp_434) is not a check. This build reached the main menu about 4 s sooner than 0.1.45 (the
+  boot's load frame 7.8 s against R3's 10.9 s), and the script's A at 100 s came after the menu's 30 s idle timer had
+  started the attract cinematic, so no save loaded. R5 (mp_435) pressed A at 86 s: Docks B-1 loaded, 0 errors,
+  every in-level 5 s window 60.00 fps, longest frames 17-18 ms, the game's part 10.0 ms; at the load 14 shaders from
+  the pack, 0 from their own files, 0 compiled; no line at the right edge. In both, the boot's catch-up added nothing
+  but took 604 and 711 ms (PK6b: 21.7 ms). C2 below shows that time is not the listing's.
+- **What else the pack build still wrote in play:** a shader the pack lacks (a new player's every shader, or one first
+  seen mid-level) was translated (glslang), its SPIR-V written to its own file (`vkshader::Store`: a new file and a
+  rename), compiled (uam, the "compiled (64 ms)" of the reports, which timed only this part), and its DKSH written to
+  its own file (a second new file and rename), all on the render thread inside a frame. Before the translation,
+  `vkshader::Load` also tried to open the SPIR-V file (a miss on the card). PK1 showed what a small write costs on
+  this card (24-220 ms an append).
+- **The change:** a compiled shader goes to the pack only (in memory, on the card at the next level load); the
+  deko3d renderer neither reads nor writes SPIR-V files (`vkshader::Init(..., Files::None)`; the GL and Vulkan
+  renderers keep theirs). Older builds' own files are still read when the pack lacks a shader. If the pack's file
+  cannot be written (a failed write), new shaders get their own files again for the rest of the session. The pack's
+  magic becomes "MPPC" once the catch-up has taken in the folder's own files (written in the same load's write: in
+  the whole file, or as one byte in place after the append); a pack marked so skips the catch-up, so later sessions
+  do not list the folder (about 20 ms: see C2). A cut pack is written again unmarked (the folder looked at once more).
+  Test switches in
+  `dk_flags.txt`: "ownfiles" (the old way: own files and SPIR-V files), "recompile" (nothing taken from the pack or
+  the files). The 5 s report now times a new shader whole and the own files' writes.
+- **The first build's checks** (N54_pack 5b97fe14, the emulator, Rooftops-1 through the developer menu): E1 (mp_178)
+  read the PK6_hex pack (556 shaders), caught up (0 added, 9.1 ms) and marked it ("MPPC", one byte in place); E2
+  (mp_179) read it marked and listed nothing; 0 errors in both, every shader from the pack. **E3** (mp_180, the cache
+  folder moved aside: a new player's first run): 128 shaders compiled, 0 own files written, but only the 18 compiled
+  before a level load reached the pack's file (8 at boot, 10 at Rooftops-1's load). The level's shaders come at its
+  first draws, after the load's write, and the session ended with no later level load: about 110 compiled shaders
+  were lost, to be compiled again the next time. A player who closes the game mid-level would compile them every
+  session. Before a54 their own files kept them.
+- **Decision: a second write point, the game's saves.** A save is a long frame already (205 ms at Docks B-1's
+  level-start autosave in D1, 1.1 s in PK3a), and the game saves at each level's start (its checkpoint autosave) and
+  whenever the player quick-saves. `app::SaveWritten()` (new in `app.h`) is called when a file the title wrote on
+  its save drive (U:) is closed (`files.cpp`, the file's destructor); the Switch host runs the same hook as at a
+  level load (`host::g_write_point`, renamed from `g_level_loading`; one caller at a time). The PC's and the SDK's
+  `SaveWritten` do nothing. `CloseHandle` (`objects.cpp`) now lets the object go after its lock: a file's last close
+  (fclose with the writes its stream gathered, and now the pack's append after a save) ran under `g_handles_lock`,
+  which every other thread's handle lookup takes.
+- **The save point's check** (N54b_save 2e7aafc6, the emulator, the cache folder moved aside again; E4, mp_181; 0
+  errors): 130 shaders compiled; the pack's file got 8 at boot, 10 at Rooftops-1's load and, after the level's
+  checkpoint autosave at 147 s, 116 (346 KB in 1.3 ms). The 14 compiled after the autosave wait for the next save or
+  level load. The log line now says which of the two wrote (the hook's argument: N54c_fix e58f7a33).
+- **The console** (N54c_fix e58f7a33, docked at 1785 MHz; 0 errors in each):
+
+  | Run | How | Result |
+  |---|---|---|
+  | C1 (mp_436) | Resume Game, the package's settings, the real cache | catch-up 0 added in 717 ms, the pack marked (one byte, 8.6 ms); every in-level window 60.00, longest 18 ms |
+  | C2 (mp_437) | the same again | the pack read marked (64 ms), no catch-up; every in-level window 60.00, longest 17-18 ms |
+  | F1 (mp_438) | "ownfiles", an empty cache folder, Docks B-1 through the developer menu | new shaders' own files: 138 ms for 2, 159 for 2 and 442 for 6 at boot and the menu; at the level's start 658 ms of the 1,085 ms the 12 new shaders took |
+  | F2 (mp_439) | no flag, an empty cache folder, the same | the same shaders: 98, 55 and 154 ms at boot and the menu, 443 ms for the 12 at the level's start, 0 ms of files; the pack after the level-start autosave (22 shaders, 29 ms); the late windows 60.00 |
+
+  A new shader's two files cost 55-79 ms on this card, on the render thread inside a frame (F1); a54 takes that out
+  (F2). The level's first window had a 1.0-1.1 s frame in both F1 and F2: the game's own (the title thread's
+  "longest game"), not the shaders'. The boot's 0.6-0.7 s is not the listing: from the boot load's start to the
+  menu music's open, C1 (with the listing) and C2 (without) took the same time, and in C2 the next file open waited
+  instead (0.64 s): a stall of the card at that point. The listing itself is about 20 ms (PK6b). The test folders
+  `shadercache.t54a` (F1's own files, 45 entries) and `shadercache.t54b` (F2's pack, 39 KB) stay on the console's
+  card beside the real one, and `dk_flags.txt.off`: nothing is deleted there.
+- **What it costs now:** a shader first compiled after a session's last save or level load, in a session that ends
+  then, is compiled again the next session (before, it was read from its own file, about 10 ms).

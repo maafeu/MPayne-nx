@@ -49,8 +49,18 @@ ObjectRef FromHandle(uint32_t handle) {
 }
 
 bool CloseHandle(uint32_t handle) {
-    std::lock_guard<std::mutex> lock(g_handles_lock);
-    return g_handles.erase(handle) != 0;
+    // MPayne-nx (2026-12-02, series a54): the object let go after the lock. A file's last close runs its destructor
+    // (fclose, with the writes its stream gathered, and app::SaveWritten after a save), which on the Switch's card can
+    // take tens of ms; under g_handles_lock every other thread's FromHandle waited for it
+    ObjectRef obj;
+    {
+        std::lock_guard<std::mutex> lock(g_handles_lock);
+        auto it = g_handles.find(handle);
+        if (it == g_handles.end()) return false;
+        obj = std::move(it->second);
+        g_handles.erase(it);
+    }
+    return true;
 }
 
 uint32_t DuplicateHandle(uint32_t handle) {

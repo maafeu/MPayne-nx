@@ -896,7 +896,7 @@ struct DkStates {
 class DkBackend final : public Backend {
 public:
     ~DkBackend() override {
-        host::g_level_loading.store(nullptr, std::memory_order_release);
+        host::g_write_point.store(nullptr, std::memory_order_release);
         instance_.store(nullptr, std::memory_order_release);
     }
     bool Init(uint32_t width, uint32_t height) override;
@@ -979,9 +979,9 @@ private:
     bool LoadCached(uint64_t hash, std::vector<glshader::Pair>& pairs, std::vector<uint8_t>& dksh);
     void StoreCached(uint64_t hash, const std::vector<glshader::Pair>& pairs, const std::vector<uint8_t>& dksh);
     void LoadPack();
-    void AddToPack(uint64_t hash, const std::vector<uint8_t>& all);
-    void FlushPack();
-    static void OnLevelLoading();  // host::g_level_loading: FlushPack on the title's thread
+    bool AddToPack(uint64_t hash, const std::vector<uint8_t>& all);
+    void FlushPack(bool mark_caught_up, bool save);
+    static void OnWritePoint(int why);  // host::g_write_point: FlushPack at a level load (0) or after a save (1)
     void CatchUpPack();
     static void* UamMain(void* self);
     Program* EnsureProgram(uint64_t vh, Module* vs, uint64_t ph, Module* ps);
@@ -1142,21 +1142,28 @@ private:
     uint64_t acquire_ns_ = 0, frame_wait_ns_ = 0;           // waits in the present: for a swapchain image, a frame slot
     uint64_t compiles_ = 0, compile_ns_ = 0, cache_loads_ = 0;
     uint64_t cache_load_ns_ = 0, pack_loads_ = 0;
+    uint64_t new_ns_ = 0, store_ns_ = 0;  // a new shader whole (translation, compile, store); its own files' writes
     // shadercache/pack_dk<version>.bin (2026-12-02): every cached shader in one file, read whole at Init (LoadPack).
     // A shader read from its own file took about 10 ms on this console's card (one of 1,010 files in one folder), on
     // the render thread at the first draw that needs it: 16-20 of them made the 129 and 231 ms frames at Rooftops and
     // Alleys-1's start (mp_357). A shader found only in its own file, or compiled, joins the pack in memory at once;
     // the file gets it when the next level starts loading (FlushPack, called by app::LevelLoading on the title's
     // thread during the load: a write to the card took 40-220 ms in PK1, mp_429, too long for a frame of play, and
-    // the game presents no frame while a level loads). The shaders' own files stay, the fallback.
+    // the game presents no frame while a level loads). Series a54: a compiled shader no longer gets its own files
+    // (its DKSH and its SPIR-V, two files made on the card in a frame of play); older builds' own files are still
+    // read, the pack's fallback, and taken into it once (CatchUpPack).
     std::vector<uint8_t> pack_;                                                 // the file's bytes, header included
     std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> pack_index_;  // a shader's hash: its entry's data
     size_t pack_flushed_ = 0;                                                   // pack_'s bytes the file holds
     bool pack_writable_ = true;
     bool pack_rewrite_ = false;  // the file written whole at the next write: none yet, an older version's, a cut tail
     std::mutex pack_m_;          // the pack's members: the render thread reads and adds, a level load writes
-    bool pack_caught_up_ = false;  // CatchUpPack ran (the title's thread only)
-    inline static std::atomic<DkBackend*> instance_{nullptr};  // for OnLevelLoading
+    std::mutex write_point_m_;   // OnWritePoint's callers one at a time (a level load's thread, a save's thread)
+    // CatchUpPack ran, this session or an earlier one (the file's magic "MPPC"): set at Init, then under write_point_m_
+    bool pack_caught_up_ = false;
+    bool own_files_ = false;  // dk_flags.txt "ownfiles": a compiled shader also gets its own files, as before a54
+    bool recompile_ = false;  // dk_flags.txt "recompile": no shader taken from the pack or its files (a first run's work)
+    inline static std::atomic<DkBackend*> instance_{nullptr};  // for OnWritePoint
     uint64_t sig_only_ = 0, sig_only_total_ = 0;  // texture changes seen by the signature alone (no lock)
     uint64_t asm_dense_ = 0, asm_gathered_ = 0, asm_converted_ = 0;  // draws by how their vertices were taken
     uint64_t asm_dense_bytes_ = 0, asm_gathered_bytes_ = 0, asm_converted_bytes_ = 0;
@@ -1853,6 +1860,7 @@ static bool ParseCached(const uint8_t* all, size_t size, std::vector<glshader::P
 }
 
 bool DkBackend::LoadCached(uint64_t hash, std::vector<glshader::Pair>& pairs, std::vector<uint8_t>& dksh) {
+    if (recompile_) return false;
     auto t0 = std::chrono::steady_clock::now();
     {
         std::lock_guard lock(pack_m_);
@@ -1882,7 +1890,8 @@ bool DkBackend::LoadCached(uint64_t hash, std::vector<glshader::Pair>& pairs, st
 }
 
 // shadercache/pack_dk<version>.bin: "MPPK", the version (4 bytes), then for each shader its hash (8 bytes), its size
-// and a check of its bytes (gpu::Hash's low half, 4 bytes each) and the bytes of its own file
+// and a check of its bytes (gpu::Hash's low half, 4 bytes each) and the bytes of its own file. The magic's last letter
+// is C once CatchUpPack has taken in the folder's own files: no build from a54 on makes more of them
 std::filesystem::path DkPackPath() {
     char name[32];
     std::snprintf(name, sizeof(name), "pack_dk%u.bin", kDkshCacheVersion);
@@ -1905,7 +1914,9 @@ void DkBackend::LoadPack() {
     }
     const uint32_t version = kDkshCacheVersion;
     size_t good = 0;
-    if (all.size() >= 8 && !std::memcmp(all.data(), "MPPK", 4) && !std::memcmp(all.data() + 4, &version, 4)) {
+    const bool marked = all.size() >= 8 && all[3] == 'C';
+    if (all.size() >= 8 && !std::memcmp(all.data(), "MPP", 3) && (all[3] == 'K' || marked) &&
+        !std::memcmp(all.data() + 4, &version, 4)) {
         good = 8;
         while (all.size() - good >= 16) {
             uint64_t h;
@@ -1930,20 +1941,26 @@ void DkBackend::LoadPack() {
             pack_index_.clear();
         } else {
             all.resize(good);
+            all[3] = 'K';  // the folder looked at again: the cut entries may have been own files'
         }
         pack_rewrite_ = true;
+    } else {
+        pack_caught_up_ = marked;
     }
     pack_ = std::move(all);
     pack_flushed_ = pack_.size();
-    LOGI("dk: shader pack: %zu shaders, %zu KB, read in %.1f ms%s", pack_index_.size(), pack_.size() / 1024,
+    LOGI("dk: shader pack: %zu shaders, %zu KB, read in %.1f ms%s%s", pack_index_.size(), pack_.size() / 1024,
          double(NsSince(t0)) / 1e6, !pack_rewrite_ ? "" : read ? " (a cut tail: written again at the next level load)"
-                                                               : " (none yet: written at the next level load)");
+                                                               : " (none yet: written at the next level load)",
+         pack_caught_up_ ? "; the folder's own files taken in before" : "");
 }
 
-// a shader not in the pack joins it in memory now and in the file at the next level load
-void DkBackend::AddToPack(uint64_t hash, const std::vector<uint8_t>& all) {
+// a shader not in the pack joins it in memory now and in the file at the next level load. False when the pack's file
+// cannot take it (a write failed this session): the caller keeps it in its own file
+bool DkBackend::AddToPack(uint64_t hash, const std::vector<uint8_t>& all) {
     std::lock_guard lock(pack_m_);
-    if (pack_.size() < 8 || all.size() > 0xFFFFFFFFu || pack_index_.count(hash)) return;
+    if (pack_.size() < 8 || all.size() > 0xFFFFFFFFu) return false;
+    if (pack_index_.count(hash)) return pack_writable_;
     uint8_t head[16];
     const uint32_t n = uint32_t(all.size()), check = uint32_t(Hash(all.data(), all.size(), hash));
     std::memcpy(head, &hash, 8);
@@ -1952,25 +1969,30 @@ void DkBackend::AddToPack(uint64_t hash, const std::vector<uint8_t>& all) {
     pack_.insert(pack_.end(), head, head + 16);
     pack_index_.emplace(hash, std::make_pair(uint32_t(pack_.size()), n));
     pack_.insert(pack_.end(), all.begin(), all.end());
+    return pack_writable_;
 }
 
-// app::LevelLoading, on the title's thread while a level loads: the pack's new entries to the file in one write (or
-// the whole pack to a new file put in its place). The bytes are copied under the lock and written outside it: the
-// render thread can add to the pack meanwhile (those entries wait for the next level load)
-void DkBackend::OnLevelLoading() {
+// app::LevelLoading, on the title's thread while a level loads, and app::SaveWritten after a save (a54: the shaders
+// first compiled in play reach the card in a session with no further level load): the pack's new entries to the file
+// in one write (or the whole pack to a new file put in its place). The bytes are copied under the lock and written
+// outside it: the render thread can add to the pack meanwhile (those entries wait for the next write point)
+void DkBackend::OnWritePoint(int why) {
     DkBackend* self = instance_.load(std::memory_order_acquire);
     if (!self) return;
-    if (!self->pack_caught_up_) {
+    std::lock_guard lock(self->write_point_m_);
+    const bool catch_up = !self->pack_caught_up_;
+    if (catch_up) {
         self->pack_caught_up_ = true;
         self->CatchUpPack();
     }
-    self->FlushPack();
+    self->FlushPack(catch_up, why == 1);
 }
 
-// once a session, at its first level load (sharedDB.max at boot): every shader in its own file that the pack lacks
-// joins it, so a shader read from its file in a session that ended before its next level load (its pack entry only
-// in memory then) is in the pack from the next session on. The first time, a card's whole cache: 483 files on this
-// console, about 10 ms each, under the boot's loading; after that the folder's listing and the few new files
+// at the first level load (sharedDB.max at boot) of a session whose pack is not marked: every shader in its own file
+// (older builds made one per shader) that the pack lacks joins it, and the write after it marks the pack, so later
+// sessions skip this. The first time, a card's whole cache: 483 files in 1.37 s on this console (PK6a), under the
+// boot's loading. The folder's listing alone took 0.6-0.7 s at a cold start (R4, R5) and 22 ms right after a write
+// to the folder (PK6b)
 void DkBackend::CatchUpPack() {
     auto t0 = std::chrono::steady_clock::now();
     char tail[16];
@@ -2022,13 +2044,17 @@ void DkBackend::CatchUpPack() {
          "files, %zu added, %.1f ms", entries, found.size(), added, double(NsSince(t0)) / 1e6);
 }
 
-void DkBackend::FlushPack() {
+// mark: CatchUpPack ran at this load, so the file's magic becomes "MPPC" (in the whole file's bytes, or by one byte
+// written in place after the append)
+void DkBackend::FlushPack(bool mark, bool save) {
     std::vector<uint8_t> bytes;
     bool whole;
     size_t upto, shaders;
     {
         std::lock_guard lock(pack_m_);
-        if (!pack_writable_ || (!pack_rewrite_ && pack_flushed_ >= pack_.size())) return;
+        if (!pack_writable_ || pack_.size() < 8) return;
+        if (!pack_rewrite_ && pack_flushed_ >= pack_.size() && !mark) return;
+        if (mark) pack_[3] = 'C';
         whole = pack_rewrite_;
         upto = pack_.size();
         shaders = pack_index_.size();
@@ -2047,15 +2073,21 @@ void DkBackend::FlushPack() {
             std::remove(path.c_str());
             ok = std::rename(tmp.c_str(), path.c_str()) == 0;
         }
-    } else if (FILE* f = std::fopen(path.c_str(), "ab")) {
-        ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    } else if (FILE* f = std::fopen(path.c_str(), mark ? "r+b" : "ab")) {
+        ok = true;
+        if (!bytes.empty()) {
+            ok = std::fseek(f, 0, SEEK_END) == 0 && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+        }
+        if (mark && ok) ok = std::fseek(f, 3, SEEK_SET) == 0 && std::fputc('C', f) == 'C';
         ok = std::fclose(f) == 0 && ok;
     }
-    LOGI("dk: shader pack written%s at a level load: %zu shaders, %zu KB, %.1f ms%s", whole ? " whole" : "", shaders,
-         bytes.size() / 1024, double(NsSince(t0)) / 1e6, ok ? "" : " (failed: the shaders stay in their own files)");
+    LOGI("dk: shader pack written%s %s: %zu shaders, %zu KB%s, %.1f ms%s", whole ? " whole" : "",
+         save ? "after a save" : "at a level load", shaders,
+         bytes.size() / 1024, mark ? ", marked as holding the folder's own files" : "", double(NsSince(t0)) / 1e6,
+         ok ? "" : " (failed: new shaders go to their own files from now on)");
     std::lock_guard lock(pack_m_);
     if (!ok) {
-        // the next start drops a cut tail; until then nothing more goes to the file
+        // the next start drops a cut tail (and looks at the folder again); until then nothing more goes to the file
         pack_writable_ = false;
         return;
     }
@@ -2076,7 +2108,9 @@ void DkBackend::StoreCached(uint64_t hash, const std::vector<glshader::Pair>& pa
         p[3] = pairs[i].shadow;
     }
     all.insert(all.end(), dksh.begin(), dksh.end());
-    AddToPack(hash, all);
+    // the pack only (written at the next level load), unless its file cannot take more or the test asks for the old way
+    if (AddToPack(hash, all) && !own_files_) return;
+    auto t0 = std::chrono::steady_clock::now();
     std::filesystem::path path = DkCachePath(hash), tmp = path;
     tmp += ".tmp";
     if (FILE* f = std::fopen(tmp.string().c_str(), "wb")) {
@@ -2085,6 +2119,7 @@ void DkBackend::StoreCached(uint64_t hash, const std::vector<glshader::Pair>& pa
         std::error_code ec;
         if (ok) std::filesystem::rename(tmp, path, ec);
     }
+    store_ns_ += NsSince(t0);
 }
 
 Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash) {
@@ -2095,6 +2130,7 @@ Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vksha
     Module& m = modules_[hash];
     std::vector<uint8_t> dksh;
     if (!LoadCached(hash, m.pairs, dksh)) {
+        const auto t_new = std::chrono::steady_clock::now();
         std::vector<uint32_t> spirv;
         std::string glsl, log;
         // each stage's textures from unit 0: deko3d binds them per stage
@@ -2107,6 +2143,7 @@ Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vksha
         }
         if (!log.empty()) LOG_FIRST(16, "dk: %s %s compiled with notes: %s", vertex ? "vertex" : "pixel", entry, log.c_str());
         StoreCached(hash, m.pairs, dksh);
+        new_ns_ += NsSince(t_new);
     }
     if (!LoadShader(dksh, m.shader)) {
         LOGE("dk: %s shader %016llx did not load", vertex ? "vertex" : "pixel", (unsigned long long)hash);
@@ -3507,15 +3544,21 @@ bool DkBackend::Init(uint32_t width, uint32_t height) {
         }
         scissor_ = flags.find("noscissor") == std::string::npos;
         face_swap_ = flags.find("faceswap") != std::string::npos;
+        own_files_ = flags.find("ownfiles") != std::string::npos;
+        recompile_ = flags.find("recompile") != std::string::npos;
         flags_ = flags;
         if (!flags.empty()) LOGI("dk: test flags: %s", flags.c_str());
     }
     if (!CreateDevice()) return false;
     thread_ = std::this_thread::get_id();
-    vkshader::Init(app::ExeDir() / "shadercache");
+    // the SPIR-V files: none (a shader the pack lacks is translated again); as before a54 under "ownfiles", written
+    // but not read under "recompile" too
+    vkshader::Init(app::ExeDir() / "shadercache", !own_files_ ? vkshader::Files::None
+                                                  : recompile_ ? vkshader::Files::WriteOnly
+                                                               : vkshader::Files::ReadWrite);
     LoadPack();
     instance_.store(this, std::memory_order_release);
-    host::g_level_loading.store(&DkBackend::OnLevelLoading, std::memory_order_release);
+    host::g_write_point.store(&DkBackend::OnWritePoint, std::memory_order_release);
     BeginFrame();
     // the stages without a texture read black ones of their kind
     const uint8_t black[4 * 6] = {};
@@ -3667,15 +3710,17 @@ void DkBackend::Present(const Surface& front) {
         LOGI("dk: renderer parts a frame: assembly %.2f, textures %.2f, commands %.2f, the rest %.2f ms; ring fence "
              "waits %llu (%.1f ms); barriers a frame %.1f fragments, %.1f full; GPU %.2f ms a frame (longest %.2f, %llu "
              "frames), done %.2f ms after its submission (longest %.2f); waits a frame: swapchain %.2f ms, frame slot "
-             "%.2f ms; shaders: %llu compiled (%.0f ms), %llu from the pack and %llu from their own files (%.1f ms); "
-             "textures changed without a lock %llu (%llu in the run)",
+             "%.2f ms; shaders: %llu compiled (%.0f ms; %.0f ms with the translation and the store, of it %.1f ms "
+             "writing their own files), %llu from the pack and %llu from their own files (%.1f ms); textures changed "
+             "without a lock %llu (%llu in the run)",
              double(asm_ns_) / 300 / 1e6, double(tex_ns_) / 300 / 1e6, double(gl_ns_) / 300 / 1e6,
              double(cpu_ns_ - std::min(cpu_ns_, asm_ns_ + tex_ns_ + gl_ns_)) / 300 / 1e6,
              (unsigned long long)ring_waits_, double(ring_wait_ns_) / 1e6, double(barriers_frag_) / 300,
              double(barriers_full_) / 300, gpu_n_ ? double(gpu_ns_) / double(gpu_n_) / 1e6 : 0.0,
              double(gpu_max_ns_) / 1e6, (unsigned long long)gpu_n_, gpu_n_ ? double(gpu_lag_ns_) / double(gpu_n_) / 1e6 : 0.0,
              double(gpu_lag_max_ns_) / 1e6, double(acquire_ns_) / 300 / 1e6, double(frame_wait_ns_) / 300 / 1e6,
-             (unsigned long long)compiles_, double(compile_ns_) / 1e6, (unsigned long long)pack_loads_,
+             (unsigned long long)compiles_, double(compile_ns_) / 1e6, double(new_ns_) / 1e6,
+             double(store_ns_ + vkshader::TakeStoreNs()) / 1e6, (unsigned long long)pack_loads_,
              (unsigned long long)cache_loads_, double(cache_load_ns_) / 1e6, (unsigned long long)sig_only_, (unsigned long long)(sig_only_total_ + sig_only_));
         sig_only_total_ += sig_only_;
         sig_only_ = 0;
@@ -3688,7 +3733,7 @@ void DkBackend::Present(const Surface& front) {
         ring_waits_ = ring_wait_ns_ = barriers_frag_ = barriers_full_ = 0;
         gpu_ns_ = gpu_n_ = gpu_max_ns_ = gpu_lag_ns_ = gpu_lag_max_ns_ = acquire_ns_ = frame_wait_ns_ = 0;
         compiles_ = compile_ns_ = cache_loads_ = 0;
-        cache_load_ns_ = pack_loads_ = 0;
+        cache_load_ns_ = pack_loads_ = new_ns_ = store_ns_ = 0;
         LOGI("dk: the %s thread is handle %X, on core %u now", render_thread_ ? "render" : "title's",
              unsigned(threadGetCurHandle()), unsigned(svcGetCurrentProcessorNumber()));
         // render_thread: what the hand-over costs the title's thread (render_thread.cpp's counters, backend.h)

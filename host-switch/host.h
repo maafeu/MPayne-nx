@@ -10,9 +10,10 @@ struct Pad;
 
 namespace host {
 
-// MPayne-nx (2026-12-02): work for a level's load, called by app::LevelLoading on the title's thread while the level
-// loads (main.cpp); set by the renderer that has some (dk_backend.cpp: its shader pack's write), else none
-extern std::atomic<void (*)()> g_level_loading;
+// MPayne-nx (2026-12-02): work for a moment the title is stalled already, called by app::LevelLoading on the title's
+// thread while a level loads and by app::SaveWritten after a save (main.cpp); set by the renderer that has some
+// (dk_backend.cpp: its shader pack's write), else none. Its argument: 0 a level load, 1 a save
+extern std::atomic<void (*)(int)> g_write_point;
 
 // the default NWindow of the applet (vulkan.cpp makes its surface on it)
 void* Window();

@@ -71,7 +71,7 @@ void WindowPixels(int& w, int& h) {
 }  // namespace host
 
 namespace host {
-std::atomic<void (*)()> g_level_loading{nullptr};
+std::atomic<void (*)(int)> g_write_point{nullptr};
 }
 
 namespace app {
@@ -290,7 +290,13 @@ void ResetAdaptive() { g_adaptive_reset.store(true, std::memory_order_relaxed); 
 // MPayne-nx (2026-12-02): the renderer's work for a level load (the shader pack's new entries to the card), here on
 // the title's thread while the level loads: its loading screen hides the card's slow writes
 void LevelLoading() {
-    if (auto f = host::g_level_loading.load(std::memory_order_acquire)) f();
+    if (auto f = host::g_write_point.load(std::memory_order_acquire)) f(0);
+}
+
+// MPayne-nx (2026-12-02, series a54): the same after the title wrote a save, a long frame already: the shaders first
+// compiled during play reach the card without waiting for a level load the session may not have
+void SaveWritten() {
+    if (auto f = host::g_write_point.load(std::memory_order_acquire)) f(1);
 }
 
 // MPayne-nx (2026-12-01): the kernel's tick count for the calling thread (13.0.0+), as ThreadWorkMs reads it

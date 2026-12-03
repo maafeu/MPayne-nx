@@ -16,7 +16,12 @@ constexpr uint32_t kBindings = 10;
 
 enum class Stage { Vertex, Pixel };
 
-void Init(const std::filesystem::path& cache_dir);
+// the cache's files: read and written; or only written (a test that compiles every shader again and writes them as a
+// first run would); or none (the Switch's deko3d renderer keeps its compiled shaders in its own pack)
+enum class Files { ReadWrite, WriteOnly, None };
+void Init(const std::filesystem::path& cache_dir, Files files = Files::ReadWrite);
+// the time spent writing cache files since the last call, in ns
+uint64_t TakeStoreNs();
 // the SPIR-V of hlsl's entry point, named "main" in the module; false after logging why
 bool Compile(const std::string& hlsl, const char* entry, Stage stage, uint64_t hash, std::vector<uint32_t>& spirv);
 

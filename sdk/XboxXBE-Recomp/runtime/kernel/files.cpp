@@ -139,6 +139,7 @@ struct File : Object {
     size_t next = 0;
     bool listed = false;
     bool delete_on_close = false;
+    bool wrote = false;  // MPayne-nx (2026-12-02, a54): written through this handle (app::SaveWritten at the close)
     // MPayne-nx (2026-11-30): the whole file, read at open for a read-only handle the title streams from
     // (SetInMemoryFilter, kernel.h); its reads are served from here. fp stays open for the size and the rest
     std::shared_ptr<const std::vector<uint8_t>> mem;
@@ -150,6 +151,9 @@ struct File : Object {
             std::error_code ec;
             fs::remove(host, ec);
         }
+        // MPayne-nx (2026-12-02, series a54): a file the title wrote on its save drive, closed: a save, a long frame
+        // already (CloseHandle lets the object go outside its lock)
+        if (wrote && xbox.size() > 2 && (xbox[0] == 'U' || xbox[0] == 'u') && xbox[1] == ':') app::SaveWritten();
     }
 };
 
@@ -918,6 +922,7 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         f->read_at = !write && n == len ? pos + n : UINT64_MAX;
         f->write_at = write && n == len ? pos + n : UINT64_MAX;
     }
+    if (write && n) f->wrote = true;
 #ifdef __SWITCH__
     // the stream buffers newlib gives (writable files) and ReadBuffer's (read-only ones), for the record
     if (f->fp && !write) LOG_FIRST(6, "files: %s read through a %d-byte stream buffer", f->xbox.c_str(), f->fp->_bf._size);

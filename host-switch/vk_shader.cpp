@@ -1,6 +1,8 @@
 // HLSL to SPIR-V for the Vulkan renderer, through glslang's HLSL front end, with a cache on disk
 #include "vk_shader.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <mutex>
@@ -23,6 +25,8 @@ namespace vkshader {
 namespace {
 
 std::filesystem::path g_dir;
+bool g_read = true, g_write = true;
+std::atomic<uint64_t> g_store_ns{0};
 std::mutex g_lock;
 // bumped when the translation below changes, so older cached modules are not used
 constexpr uint32_t kCacheVersion = 2;
@@ -114,7 +118,7 @@ std::filesystem::path CachePath(uint64_t hash) {
 }
 
 bool Load(uint64_t hash, std::vector<uint32_t>& spirv) {
-    if (g_dir.empty()) return false;
+    if (g_dir.empty() || !g_read) return false;
     std::ifstream f(CachePath(hash), std::ios::binary | std::ios::ate);
     if (!f) return false;
     std::streamsize n = f.tellg();
@@ -125,27 +129,33 @@ bool Load(uint64_t hash, std::vector<uint32_t>& spirv) {
 }
 
 void Store(uint64_t hash, const std::vector<uint32_t>& spirv) {
-    if (g_dir.empty()) return;
+    if (g_dir.empty() || !g_write) return;
+    const auto t0 = std::chrono::steady_clock::now();
     std::filesystem::path p = CachePath(hash), tmp = p;
     tmp += ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary);
-        if (!f) return;
-        f.write(reinterpret_cast<const char*>(spirv.data()), std::streamsize(spirv.size() * 4));
+        if (f) f.write(reinterpret_cast<const char*>(spirv.data()), std::streamsize(spirv.size() * 4));
     }
     std::error_code ec;
     std::filesystem::rename(tmp, p, ec);
+    g_store_ns += uint64_t(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 }
 
 }  // namespace
 
-void Init(const std::filesystem::path& cache_dir) {
+void Init(const std::filesystem::path& cache_dir, Files files) {
     std::lock_guard lock(g_lock);
     glslang::InitializeProcess();
     std::error_code ec;
     std::filesystem::create_directories(cache_dir, ec);
     g_dir = ec ? std::filesystem::path() : cache_dir;
+    g_read = files == Files::ReadWrite;
+    g_write = files != Files::None;
 }
+
+uint64_t TakeStoreNs() { return g_store_ns.exchange(0); }
 
 bool Compile(const std::string& hlsl, const char* entry, Stage stage, uint64_t hash, std::vector<uint32_t>& spirv) {
     if (Load(hash, spirv)) return true;
