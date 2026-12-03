@@ -2,20 +2,21 @@
 # and use 1224"; until then 30 locked in handheld). Handheld: 60 (fps_cap_handheld 60) at the system's CPU (1020 MHz),
 # except in the levels that need more there, which get 1224 MHz while loaded (cpu_clock_levels / cpu_clock_level_mhz;
 # the next official step above the system's, within Nintendo's own clock table, which goes to 1785): Part Ib's Rooftops
-# and Alleys-1 (its opening 17-19 ms). Part II's Docks B-1 and B-2 needed it until 0.1.44 (0.1.42 at 1020: B-1 16.7 ms a
-# frame with no margin, B-2 17.2); from 0.1.45 they hold 60 at 1020 (2026-12-02: B-2's work 16.05 ms a frame, B-1's
-# 15.62, every 5 s window at 60) and run at the system's clock. Docked: 60 (fps_cap_docked 60) with the CPU at 1785 MHz
-# or more (cpu_clock_docked: a floor, a clock manager's higher rate is left as it is). A clock manager that holds this
-# title's CPU lower (Horizon-OC with a profile for it) wins over both. In either mode a scene that clearly cannot hold
-# 60 drops to a steady 30 instead of showing uneven frames: fps_adaptive, when the title's thread's own work averages
-# over fps_adaptive_ms 18 for half a second, back to 60 once it stays under 16.5 for a second and a half (2026-12-01,
-# the user: "Go with your recommendations": it was 16, under the 16.67 ms a 60 fps frame allows, so a level running at
-# the line, as the Docks B section does, locked to 30, and a short dip in a busy level held 30 until its work fell under
-# 14.5). cpu_clock_docked 0 and an empty cpu_clock_levels leave every clock to the system (configs/MPayne-nx_stock.toml:
-# those clocks and the earlier 60 with the adaptive cap in both modes). Picture and sound as chosen (2026-11-25): the
-# 4:3 picture stretched over the whole screen (stretch_wide 1; 0 is the game's own 4:3 over black bars) and the peak
-# limiter on the sound (audio_limiter 1). The port rewrites this file (without comments) when the options change; MAX
-# FRAME RATE in the options panel replaces both modes' caps.
+# and Alleys-1 (its opening 17-19 ms) and Part II's Docks B-1 and B-2. 0.1.45 and 0.1.46 left the two Docks at the
+# system's clock (standing at their start the work was 15.6-16.1 ms a frame at 1020), but in their fights it is
+# 16.6-17.4 (2026-12-02, played: 30-47 fps there at 1020), about 14.5 at 1224; from 0.1.47 they get 1224 again. Docked:
+# 60 (fps_cap_docked 60) with the CPU at 1785 MHz or more (cpu_clock_docked: a floor, a clock manager's higher rate is
+# left as it is). A clock manager that holds this title's CPU lower (Horizon-OC with a profile for it) wins over both.
+# In either mode a scene that clearly cannot hold 60 drops to a steady 30 instead of showing uneven frames:
+# fps_adaptive, when the title's thread's own work averages over fps_adaptive_ms 18 for half a second, back to 60 once
+# it stays under 16.5 for a second and a half (2026-12-01, the user: "Go with your recommendations": it was 16, under
+# the 16.67 ms a 60 fps frame allows, so a level running at the line, as the Docks B section does, locked to 30, and a
+# short dip in a busy level held 30 until its work fell under 14.5). cpu_clock_docked 0 and an empty cpu_clock_levels
+# leave every clock to the system (configs/MPayne-nx_stock.toml: those clocks and the earlier 60 with the adaptive cap
+# in both modes). Picture and sound as chosen (2026-11-25): the 4:3 picture stretched over the whole screen
+# (stretch_wide 1; 0 is the game's own 4:3 over black bars) and the peak limiter on the sound (audio_limiter 1). The
+# port rewrites this file (without comments) when the options change; MAX FRAME RATE in the options panel replaces both
+# modes' caps.
 anisotropic_filtering = 0
 audio_limiter = 1
 audio_output = 0
@@ -24,7 +25,7 @@ cpu_clock = 0
 cpu_clock_docked = 1785
 cpu_clock_handheld = 0
 cpu_clock_level_mhz = 1224
-cpu_clock_levels = 'p1_l4-1'
+cpu_clock_levels = 'p2_l2b-1, p2_l2b-2, p1_l4-1'
 display_mode = 'borderless'
 fps_adaptive = 1
 fps_adaptive_ms = 18

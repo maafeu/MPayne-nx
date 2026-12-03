@@ -283,9 +283,15 @@ void HoldFrameRate(uint32_t fps) {
     g_hold_until = (std::chrono::steady_clock::now() + std::chrono::milliseconds(250)).time_since_epoch().count();
 }
 
-// MPayne-nx (2026-12-01): set by ResetAdaptive (the game's D3D Reset, as a level begins), taken by the next Pace
+// MPayne-nx (2026-12-01): set by ResetAdaptive (the game's D3D Reset, as a level begins), taken by the next Pace.
+// MPayne-nx (2026-12-02): the reset is the renderer's third write point (2): a reload after Max's death passes no level
+// load, and the shaders a fight first needed were compiled again every session that had no save after them (U1: five,
+// 55-140 ms each at the first gunfire). The reset comes outside the D3D layer's lock (d3d8.cpp)
 std::atomic<bool> g_adaptive_reset{false};
-void ResetAdaptive() { g_adaptive_reset.store(true, std::memory_order_relaxed); }
+void ResetAdaptive() {
+    g_adaptive_reset.store(true, std::memory_order_relaxed);
+    if (auto f = host::g_write_point.load(std::memory_order_acquire)) f(2);
+}
 
 // MPayne-nx (2026-12-02): the renderer's work for a level load (the shader pack's new entries to the card), here on
 // the title's thread while the level loads: its loading screen hides the card's slow writes

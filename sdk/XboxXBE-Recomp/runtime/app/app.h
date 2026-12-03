@@ -145,7 +145,10 @@ uint32_t FrameCapNow();
 // system's). The Switch host only (nothing elsewhere); a clock manager's profile for the tile may hold it
 void LevelCpuClock(uint32_t mhz);
 // MPayne-nx (2026-12-01): the adaptive cap (fps_adaptive) starts over at 60 with an empty average: a level begins
-// (the game's D3D Reset), and its loading screen's frames say nothing about its play. The Switch host only
+// (the game's D3D Reset), and its loading screen's frames say nothing about its play. The Switch host only.
+// MPayne-nx (2026-12-02): on the title's thread, outside the D3D layer's lock; the reset also comes at a reload after a
+// death and at the pause menu and comic pages, each a long frame already, so the Switch host's renderer writes its
+// shader pack's new entries here as well (a reload passes no LevelLoading)
 void ResetAdaptive();
 // MPayne-nx (2026-12-02): a level starts loading (sharedDB.max at boot included): its loading screen hides a pause.
 // The Switch host's renderer writes its shader pack then (dk_backend.cpp, FlushPack); nothing elsewhere

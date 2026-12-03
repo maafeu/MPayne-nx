@@ -11,8 +11,9 @@ struct Pad;
 namespace host {
 
 // MPayne-nx (2026-12-02): work for a moment the title is stalled already, called by app::LevelLoading on the title's
-// thread while a level loads and by app::SaveWritten after a save (main.cpp); set by the renderer that has some
-// (dk_backend.cpp: its shader pack's write), else none. Its argument: 0 a level load, 1 a save
+// thread while a level loads, by app::SaveWritten after a save and by app::ResetAdaptive at the game's D3D Reset (a
+// level start, a reload, the pause menu, a comic page; main.cpp); set by the renderer that has some (dk_backend.cpp: its
+// shader pack's write), else none. Its argument: 0 a level load, 1 a save, 2 a device reset
 extern std::atomic<void (*)(int)> g_write_point;
 
 // the default NWindow of the applet (vulkan.cpp makes its surface on it)

@@ -980,8 +980,9 @@ private:
     void StoreCached(uint64_t hash, const std::vector<glshader::Pair>& pairs, const std::vector<uint8_t>& dksh);
     void LoadPack();
     bool AddToPack(uint64_t hash, const std::vector<uint8_t>& all);
-    void FlushPack(bool mark_caught_up, bool save);
-    static void OnWritePoint(int why);  // host::g_write_point: FlushPack at a level load (0) or after a save (1)
+    void FlushPack(bool mark_caught_up, int why);
+    // host::g_write_point: FlushPack at a level load (0), after a save (1) or at the game's D3D Reset (2)
+    static void OnWritePoint(int why);
     void CatchUpPack();
     static void* UamMain(void* self);
     Program* EnsureProgram(uint64_t vh, Module* vs, uint64_t ph, Module* ps);
@@ -1975,17 +1976,22 @@ bool DkBackend::AddToPack(uint64_t hash, const std::vector<uint8_t>& all) {
 // app::LevelLoading, on the title's thread while a level loads, and app::SaveWritten after a save (a54: the shaders
 // first compiled in play reach the card in a session with no further level load): the pack's new entries to the file
 // in one write (or the whole pack to a new file put in its place). The bytes are copied under the lock and written
-// outside it: the render thread can add to the pack meanwhile (those entries wait for the next write point)
+// outside it: the render thread can add to the pack meanwhile (those entries wait for the next write point).
+// MPayne-nx (2026-12-02): also app::ResetAdaptive, the game's D3D Reset (2): a reload after a death, the pause menu and
+// comic pages pass no level load. A reset does nothing while the folder's catch-up is still to come: that stays with
+// the boot's first level load (sharedDB.max, right after its third reset), and the resets before it fall under the
+// intro, where a first start after updating would stall for the catch-up or a new file's whole write
 void DkBackend::OnWritePoint(int why) {
     DkBackend* self = instance_.load(std::memory_order_acquire);
     if (!self) return;
     std::lock_guard lock(self->write_point_m_);
+    if (why == 2 && !self->pack_caught_up_) return;
     const bool catch_up = !self->pack_caught_up_;
     if (catch_up) {
         self->pack_caught_up_ = true;
         self->CatchUpPack();
     }
-    self->FlushPack(catch_up, why == 1);
+    self->FlushPack(catch_up, why);
 }
 
 // at the first level load (sharedDB.max at boot) of a session whose pack is not marked: every shader in its own file
@@ -2046,7 +2052,7 @@ void DkBackend::CatchUpPack() {
 
 // mark: CatchUpPack ran at this load, so the file's magic becomes "MPPC" (in the whole file's bytes, or by one byte
 // written in place after the append)
-void DkBackend::FlushPack(bool mark, bool save) {
+void DkBackend::FlushPack(bool mark, int why) {
     std::vector<uint8_t> bytes;
     bool whole;
     size_t upto, shaders;
@@ -2082,7 +2088,7 @@ void DkBackend::FlushPack(bool mark, bool save) {
         ok = std::fclose(f) == 0 && ok;
     }
     LOGI("dk: shader pack written%s %s: %zu shaders, %zu KB%s, %.1f ms%s", whole ? " whole" : "",
-         save ? "after a save" : "at a level load", shaders,
+         why == 1 ? "after a save" : why == 2 ? "at the game's device reset" : "at a level load", shaders,
          bytes.size() / 1024, mark ? ", marked as holding the folder's own files" : "", double(NsSince(t0)) / 1e6,
          ok ? "" : " (failed: new shaders go to their own files from now on)");
     std::lock_guard lock(pack_m_);

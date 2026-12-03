@@ -707,13 +707,16 @@ HLE_STDCALL(D3DDevice_Release, 0) { return 1; }
 // Here the buffers are made again only when their size or format changes; the render target goes back to the back
 // buffer, as the library's reset does
 HLE_STDCALL(D3DDevice_Reset, 1) {
+    // MPayne-nx (2026-12-01): the game resets the device as each level begins, right after its loading screen, whose
+    // card reads made the adaptive cap drop to 30 for the level's first 5 s (run X22, Docks B-2). It also resets at a
+    // reload after Max's death, which passes no level load, and as the pause menu or a comic page opens and closes:
+    // each a long frame already (80-270 ms on the console). MPayne-nx (2026-12-02): called before the layer's lock is
+    // taken, since the Switch host now writes its shader pack here too (app.h)
+    app::ResetAdaptive();
     std::lock_guard<LayerLock> lock(g_lock);
     PresentParams p = ReadPresentParams(a[0]);
     LOGI("d3d: Reset %ux%u format %X buffers %u depth %u format %X interval %X", p.width, p.height, p.format, p.count,
          p.auto_depth, p.depth_format, p.interval);
-    // MPayne-nx (2026-12-01): the game resets the device as each level begins, right after its loading screen, whose
-    // card reads made the adaptive cap drop to 30 for the level's first 5 s (run X22, Docks B-2)
-    app::ResetAdaptive();
     uint32_t w = 0, h = 0;
     gpu::SurfaceSize(SurfaceOf(g_buffers[1]), w, h);
     bool same = w == p.width && h == p.height && g_buffer_count == std::min<uint32_t>(p.count + 1, 3) &&
