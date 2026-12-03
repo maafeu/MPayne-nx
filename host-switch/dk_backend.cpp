@@ -1978,9 +1978,9 @@ bool DkBackend::AddToPack(uint64_t hash, const std::vector<uint8_t>& all) {
 // in one write (or the whole pack to a new file put in its place). The bytes are copied under the lock and written
 // outside it: the render thread can add to the pack meanwhile (those entries wait for the next write point).
 // MPayne-nx (2026-12-02): also app::ResetAdaptive, the game's D3D Reset (2): a reload after a death and the comic pages
-// pass no level load (the pause menu is no reset). A reset does nothing while the folder's catch-up is still to come: that stays with
-// the boot's first level load (sharedDB.max, right after its third reset), and the resets before it fall under the
-// intro, where a first start after updating would stall for the catch-up or a new file's whole write
+// pass no level load (the pause menu is no reset). A reset does nothing while the folder's catch-up is still to come:
+// that stays with the boot's first level load (sharedDB.max, right after its third reset), and the resets before it
+// fall under the intro, where a first start after updating would stall for the catch-up or a new file's whole write
 void DkBackend::OnWritePoint(int why) {
     DkBackend* self = instance_.load(std::memory_order_acquire);
     if (!self) return;
