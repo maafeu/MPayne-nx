@@ -4201,3 +4201,32 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   about 14.5 at 1224) on a console without Horizon-OC's hold; on this console the raise is void (a39). Docked (1785
   MHz) the same work comes to about 10-11 ms: not measured in a fight. Other levels' fights: not measured (Docks B-1
   and B-2 are the heaviest standing).
+
+## Series a55 and release 0.1.47: the reset write point, Docks B back on 1224 (2026-12-02 from 23:40)
+
+- **The user's decision** (after U1 and U2): "for step one, lets just run with that. the margins are so small, we can
+  take a look at it on the next revision if its a problem. I'm fine with those readings for now. Lets complete step2,
+  step 3 should be okay, no need for that. we'll wait on the reviews from others." So: no trimming series for the
+  fights now, no played confirmation pass; the two small fixes (step 2) and a release.
+- **The change** (b8ed4c6): `app::ResetAdaptive`, the game's D3D Reset, is the renderer's third write point
+  (`host::g_write_point` 2; the log says "at the game's device reset"), called before the D3D layer's lock is taken
+  (`d3d8.cpp`). The game resets at each level start (a loading-screen reset, format 11, then the level's, format 12),
+  at each reload after a death (the same pair, with no `MpStartReplay`: U1's reload at 271 s wrote nothing) and around
+  comic pages; each is a long frame already. The pause menu is no reset (T1). A reset does nothing while the folder's
+  catch-up is still to come: that stays with the boot's first level load (sharedDB.max), and the boot's earlier resets
+  fall under the intro. `FlushPack` takes the reason as an int.
+- **The settings:** `cpu_clock_levels = 'p2_l2b-1, p2_l2b-2, p1_l4-1'` again in `package/MPayne-nx.toml` and
+  `_play.toml` (0.1.45 had left only Rooftops-1): Docks B-1's fights take the title thread 16.6-17.4 ms a frame at
+  1020 (U2), about 14.5 at 1224. The header comment says why.
+- **Checks** (N55_reset c9923bc8, `build/mp-a55-lto`; handheld; 0 errors in each; the PC build compiled):
+
+  | Run | How | Result |
+  |---|---|---|
+  | T1 (mp_445) | Resume Game, the package's settings (7613e749), no developer mode; ZR eight times, then PLUS | 1 shader compiled at the shots (78 ms, a 205 ms frame); the pause menu opened with no D3D Reset: nothing written; 1224 asked at Docks B-1's load, Horizon-OC back to 1020 four times in a minute (the keeper left it) |
+  | T1b (mp_446) | the same, then the pause menu's Load Last Game (the game asks A to confirm) | the shot's shader compiled again (77 ms; T1 had not kept it); at the reload's loading-screen reset "shader pack written at the game's device reset: 506 shaders, 2 KB, 43.8 ms"; `pack_dk3.bin` 1,931,448 -> 1,934,288 bytes; in-level windows 60.00 apart from the compile and the pause menu's own 264 ms frame |
+  | T2 (mp_447) | Docks B-2 through the developer menu, `ship147.toml` (88f8b0a5: the package's settings and the halves' log) | the pack read with 506 shaders; 1224 asked, reset to 1020 once, then held 1221-1225 MHz all run; halves 6-12 all 16.67, title thread 13.939 ms a frame (R7 at 1020: 16.095); 45 in-level windows 60.00, longest 18-20 ms |
+
+  On this console Horizon-OC's hold (a39) is not steady: T1 ended at 1020, T2 at 1224.
+- **Release 0.1.47:** the NRO is N55_reset c9923bc8 (`build/mp-a55-lto`, from b8ed4c6), the settings 7613e749. Not run:
+  docked (nothing in it changes there: the level list's 1224 is under the docked floor of 1785) and a played fight
+  (the user's decision).
