@@ -4168,3 +4168,36 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   levels keep 0.5-0.9 ms under the 16.67 line. Nothing was written after R8's autosave (no new shaders). In R7 the
   levels screenshot lagged the cursor: one DDOWN overshot to Punchinello's Restaurant-1 and one DUP brought it back,
   read on a screenshot before the A.
+
+## Played fights: the user's sessions U1 and U2 (2026-12-02 from 22:20)
+
+- **Why:** every console check so far stood still at a level's start (no input). The user played Docks B-1's fights
+  on the shipped 0.1.46 card, handheld at the console's own clock (1017-1022 MHz; Horizon-OC's hold, a39), from
+  Resume Game.
+- **U1** (mp_443, the shipped settings, 0 errors): calm play 60.00 fps per 5 s window (the game 13.6-16.5 ms a frame);
+  fights 30-47 fps per window (the game 16.9-21.3 ms), a steady 30 in two windows (the adaptive cap). No card reads
+  and no long renderer frames in the fights. Five shaders were new at the first gunfire (the standing runs never
+  fired: 55-140 ms each, a 206 ms renderer frame); none reached the pack's file, since the session had no save and
+  no level load after them: the reload after Max's death (266-271 s, a D3D Reset) does not pass `MpStartReplay`.
+  To do: a write point at that reset too.
+- **U2** (mp_444 with `prof_444.bin`: `prof_fight.toml` 0eb15ecc, the shipped settings plus the profiler from 60 s and
+  the 30 s halves' log; 0 errors): 21 fight windows (198 s, 30-48 fps, the game 22.5 ms a frame with its waits) and
+  18 calm ones (90 s, 60 fps, 14.85 ms). What the adaptive cap weighed (the title thread's own CPU time, the kernel's
+  tick count) was 16.6-17.4 ms a frame over 300-frame spans in the fights against 14.2-16.0 in calm play; the halves'
+  cpu figure 16.8-17.9 ms in the fight-heavy halves against 14.4 in the calmest. The GPU took 5.4 ms a frame and the
+  render thread 2.5 in the fights, as in calm play. The rest of a fight frame is waiting: in `Threaded::Present` for
+  the frame before (the swap at 30 with the cap down, or a missed vblank) and some `WaitResource` (0.8-2 ms a frame in
+  some windows).
+- **The profile** (the title thread, slot 0; fight and calm windows split by the log's 5 s windows; the profile's
+  `when` counts from the profiler's start at boot, not from `profile_after`): with the waits left out, the work's
+  make-up is nearly the same in fights as in calm play. Scaled to 17.0 and 15.0 ms, no function adds more than
+  0.12 ms in a fight (N220230 +0.12, sub_001A9A20 +0.11, sub_0010CCE0 +0.07, Full2FC3C0 +0.06, sub_00236550 +0.05
+  and a long tail). A fight is more of everything (more characters animated, thinking and shooting), about 2 ms a
+  frame over calm play, which itself is at 14-16 ms.
+- **What it means:** Docks B-1's fights need the title thread about 12-15 % faster at 1020 MHz to hold 60 with a
+  margin (17.4 ms to 15), the size of the gains of 0.1.29-0.1.45 put together, and spread the same way: broad
+  improvements to the recompiled code and natives, not one hot spot. Most of them can be measured standing still
+  (the same code takes the same share), with a played fight to confirm. 1224 MHz would cover it (17.4 ms at 1020 is
+  about 14.5 at 1224) on a console without Horizon-OC's hold; on this console the raise is void (a39). Docked (1785
+  MHz) the same work comes to about 10-11 ms: not measured in a fight. Other levels' fights: not measured (Docks B-1
+  and B-2 are the heaviest standing).
