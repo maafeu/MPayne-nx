@@ -4144,3 +4144,17 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   card beside the real one, and `dk_flags.txt.off`: nothing is deleted there.
 - **What it costs now:** a shader first compiled after a session's last save or level load, in a session that ends
   then, is compiled again the next session (before, it was read from its own file, about 10 ms).
+
+## Release 0.1.46: the shader pack (2026-12-02 from 18:50)
+
+- **What it holds:** 06ba99c (series a53 and a54: the shader pack, written at level loads and after saves; no own
+  files for new shaders; `CloseHandle` letting objects go after its lock). The release NRO is N54c_fix e58f7a33
+  (`build/mp-a54c-lto`), the build the a54 console runs used. The settings are 0.1.45's (`package/MPayne-nx.toml`
+  ee6c40e2).
+- **Release checks** (docked at 1785 MHz; the console stayed docked): R6, Docks B-2 with `ship145.toml` (mp_440):
+  every half at 16.67, title thread 10.461 ms a frame, all 45 in-level 5 s windows 60.00 fps, longest 17-18 ms, 0
+  errors. Docks B-1: C1 and C2 (Resume Game without developer mode, the package's settings: every in-level window
+  60.00, longest 17-18 ms) and F2's late windows (60.00). 0 errors in each.
+- **Not run: handheld.** The code a frame of play runs on the title thread is 0.1.45's (the pack's work is at level
+  loads and saves, on the render thread or under a loading screen), and 0.1.45 held 60 in handheld at 1020 MHz in
+  Docks B-2 (16.05 ms) and B-1 (15.62 ms). The handheld checks wait for the console to be undocked.
