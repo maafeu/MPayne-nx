@@ -1,8 +1,11 @@
-# MPayne-nx web installer (prepared, not published)
+# MPayne-nx web installer
 
-A copy of renut_nx_ultimate_installer (`Desktop\renut-ultimate\installer`, GPL-3.0: `README.md`, `LICENSE`,
-`NOTICES.md`) with MP2-nx's changes for original Xbox ports, set up for MPayne-nx (Max Payne, NTSC-U). **Nothing here is
-published**; publishing is the owner's decision.
+Published on GitHub Pages at <https://maafeu.github.io/MPayne-nx/> (from 0.1.47, 2026-12-03:
+`.github/workflows/installer-pages.yml` deploys this folder whenever it changes on `main`). The public page carries no
+NRO: it takes the player's own build.
+
+A copy of renut_nx_ultimate_installer (GPL-3.0: `README.md`, `LICENSE`, `NOTICES.md`) with MP2-nx's changes for
+original Xbox ports, set up for MPayne-nx (Max Payne, NTSC-U).
 
 ## What differs from the template
 

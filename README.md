@@ -6,14 +6,22 @@ Direct3D 8 and DirectSound are rewritten over the host's GPU (deko3d on the Swit
 
 **This repository contains no game files and no code generated from them.** You need your own copy of the game.
 
-## Status (2026-11-25)
+## Installing
 
-See `docs/MP-notes.md` (every decision and fix) and `docs/progress-log.md`.
+- **Web installer:** <https://maafeu.github.io/MPayne-nx/> builds the SD card folder from your own disc image (or
+  extracted folder) and your own build of `MPayne-nx.nro`, all in your browser: nothing is uploaded. The page does not
+  include the NRO, since it holds the game's recompiled code; [Building](#building) says how to make it.
+- **Releases:** <https://github.com/maafeu/MPayne-nx/releases> (what changed in each version, and the source).
 
+## Status (0.1.47, 2026-12-03)
+
+- Switch build (deko3d renderer): runs on a real console. Handheld, at the system's 1020 MHz CPU clock, calm play
+  holds 60 fps and fights drop to 30-47 fps; the heaviest levels ask for 1224 MHz while loaded. The console checks
+  behind each release are in `docs/TESTING.md`.
 - PC test build: boots, plays the films, menus and attract scenes; New Game, the Tutorial, and every level of every
   part (through the game's developer menu) load and play.
-- Switch build (deko3d renderer): every level loads and plays in Ryujinx (whose build in use swaps red and blue in
-  vertex colours, an emulator fault the console doesn't have). Not yet run on a console.
+
+Every decision, measurement and fix is in `docs/MP-notes.md` and `docs/progress-log.md`.
 
 ## Game version
 

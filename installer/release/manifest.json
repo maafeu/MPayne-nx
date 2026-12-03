@@ -1,0 +1,18 @@
+{
+  "version": "0.1.47",
+  "builds": [
+    {
+      "edition": "Xbox disc (NTSC-U, TT-003)",
+      "exe_sha256": "21540d3e5592ff89b7d89667d6217762f633d2bf03cad0630600a533d3d52435",
+      "nro": "MPayne-nx.nro",
+      "files": [
+        {
+          "path": "MPayne-nx.toml",
+          "source": "MPayne-nx.toml",
+          "sha256": "7613e7499f7984d21919179b5fdd0236ce98b58d67567e20506e5849452b6920"
+        }
+      ]
+    }
+  ],
+  "note": "No NRO in this release: the page takes the player's own build of MPayne-nx.nro (it holds the game's recompiled code)."
+}
