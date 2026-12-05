@@ -43,6 +43,9 @@ def main():
         shutil.copyfile(nro, os.path.join(out, 'MPayne-nx.nro'))
         build['nro_sha256'] = sha(os.path.join(out, 'MPayne-nx.nro'))
     manifest = {'version': version, 'builds': [build]}
+    if not nro:
+        manifest['note'] = ("No NRO in this release: the page takes the player's own build of MPayne-nx.nro "
+                            "(it holds the game's recompiled code).")
     with open(os.path.join(out, 'manifest.json'), 'w', newline='\n') as f:
         json.dump(manifest, f, indent=2)
         f.write('\n')

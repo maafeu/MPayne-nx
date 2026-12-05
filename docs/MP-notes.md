@@ -4285,3 +4285,6 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   bytes.
 - **Shipped:** `shader_async = 1` in `package/MPayne-nx.toml` (the header says why). Not run: handheld (the console
   was docked), a whole level on a first run, and the PC (the setting is the deko3d renderer's; the PC build compiled).
+- **Released as 0.1.48** (2026-12-04, the user: "push the update"): the NRO of series s6 (277d1ec8, built from
+  9f3fa67's sources), the shipped settings with `shader_async = 1` (SHA-256 82088551) in the installer's
+  `release/` and its manifest, no NRO on the release.
