@@ -59,6 +59,13 @@ struct Settings {
     // guest's memory with large blocks instead of 4 KB pages (kernel/memory.cpp); 0 is the earlier placement (any 4 KB
     // boundary). Only where the memory sits changes, never what the game computes
     uint32_t guest_align = 1;
+    // MPayne-nx, the Switch (deko3d), read at start (2026-12-04, the user's choice after a tester's first-play pauses):
+    // 1 builds a shader that is neither in the pack nor in its own file on the shader compiler's thread, at the lowest
+    // priority, while the frame goes on without the draws that need it (they come back once it is built, some 5-10
+    // frames later); a draw into a target other than the presented frames, or in the first 90 frames after a level
+    // load or the game's device reset (a level's start), still waits for its shader. 0 builds it at the draw that
+    // first needs it, the frame waiting (55-85 ms a shader on the console): every frame the same picture
+    uint32_t shader_async = 0;
 };
 
 // MPayne-nx: true in the B half of an in-run A/B (ab_seconds), for the code of the setting ab_target names

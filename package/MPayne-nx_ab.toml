@@ -25,6 +25,7 @@ render_wide = 0
 right_stick_deadzone = 0
 right_stick_sensitivity = 1.0
 screen_filter = 0
+shader_async = 1
 stretch_wide = 1
 thread_cores = 0
 touch_sensitivity = 1.0

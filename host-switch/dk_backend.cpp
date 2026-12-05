@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -207,7 +208,20 @@ struct DrawTextures {
 struct Module {
     DkShader shader;
     bool ok = false;
+    bool pending = false;  // shader_async: on the shader compiler's thread, its draws skipped until it is built
     std::vector<glshader::Pair> pairs;
+};
+
+// shader_async: a shader for the shader compiler's thread to build whole (the translation and uam), and what it made
+struct ShaderJob {
+    uint64_t hash = 0;
+    std::string src, entry;
+    bool vertex = false;
+    bool ok = false;
+    std::vector<glshader::Pair> pairs;
+    std::vector<uint8_t> dksh;
+    std::string log;
+    uint64_t ns = 0;  // the thread's time on it
 };
 
 struct DrawShaders {
@@ -973,7 +987,13 @@ private:
     uint32_t nreads_ = 0;
 
     // shaders
-    Module* EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash);
+    Module* EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash,
+                         bool may_defer = false);
+    Module* ModuleReady(Module& m, uint64_t hash, bool may_defer);
+    void TakeBuiltShaders();
+    void WaitShader(Module& m, uint64_t hash);
+    bool StartUam();
+    static void BuildJob(ShaderJob& j);
     bool CompileDksh(bool vertex, const std::string& glsl, std::vector<uint8_t>& dksh, std::string& log);
     bool LoadShader(const std::vector<uint8_t>& dksh, DkShader& out);
     bool LoadCached(uint64_t hash, std::vector<glshader::Pair>& pairs, std::vector<uint8_t>& dksh);
@@ -1100,6 +1120,29 @@ private:
     const std::string* uam_glsl_ = nullptr;
     bool uam_vertex_ = false, uam_done_ = false;
     uam::Result uam_result_;
+    // shader_async (app::Settings, read at Init): the uam thread also builds whole shaders from a queue, between the
+    // waited compiles above (which go first); the render thread loads what it built (TakeBuiltShaders). Under uam_m_:
+    // jobs_, jobs_done_; jobs_ready_ set with jobs_done_ filled. defer_ok_: the current draw may go without its shader
+    // (async_ and its colour target one of the last presented frames, presented_: their guest addresses)
+    bool async_ = false, defer_ok_ = false;
+    // shaders on the queue or built but not yet taken (the render thread's count), at most kMaxDeferred (a bound only:
+    // the first shots in a level on a first run asked for 15 in 5 s, emu_a56_async2). No draw goes without its shader
+    // for kQuietPresents frames after the game's device reset or a level load (OnWritePoint sets level_start_): a
+    // level's first frames on a first run need a hundred shaders, and the frame right after the loading screen waits
+    // for them as without shader_async rather than showing the level with its parts missing for seconds
+    static constexpr uint32_t kMaxDeferred = 64;
+    static constexpr uint64_t kQuietPresents = 90;
+    uint32_t deferred_ = 0;
+    std::atomic<bool> level_start_{false};
+    uint64_t quiet_until_ = 0;
+    std::deque<std::unique_ptr<ShaderJob>> jobs_;
+    std::vector<std::unique_ptr<ShaderJob>> jobs_done_;
+    std::atomic<bool> jobs_ready_{false};
+    uint32_t presented_[3] = {};
+    uint64_t async_built_ = 0, async_ns_ = 0, async_waits_ = 0, async_wait_ns_ = 0, async_skips_ = 0;
+    // built at the draw, the frame waiting: a draw that may not go without it (a level's start, another target, a full
+    // screen pass), or one that may but found kMaxDeferred on the queue
+    uint64_t async_held_ = 0, async_capped_ = 0;
 
     // state already bound: an unchanged one costs no command
     DkStates st_{};
@@ -1760,15 +1803,39 @@ void DkBackend::BeforeCopyFrom(Img* img) {
 
 // ---- shaders
 
-// one compile at a time, on a thread with the stack Mesa's GLSL front end and nv50_ir need
+// one compile at a time, on a thread with the stack Mesa's GLSL front end and nv50_ir need. Under shader_async it also
+// builds whole shaders from jobs_, a waited compile going first
 void* DkBackend::UamMain(void* p) {
     auto* self = static_cast<DkBackend*>(p);
     // uam as devkitPro ships it, with the ultimate base's fixes: none of banjo-nx's optional code generation passes
     uam::setBanjoFlags(0);
     uam::init(true);
+    if (self->async_) {
+        // free to run on any of the three cores (its mask as created, as the game's threads'), so the kernel gives it
+        // the core none of them is using. Its priority is theirs (0x3B, libnx's for every thread it starts and the
+        // lowest an application's thread takes, so it cannot go under them; emu_a56_async2)
+        s32 prio = -1, core = -1;
+        u64 mask = 0;
+        svcGetThreadPriority(&prio, threadGetCurHandle());
+        svcGetThreadCoreMask(&core, &mask, threadGetCurHandle());
+        LOGI("dk: shaders the pack lacks are built on the shader compiler's thread (priority %X, core %d/%llX)",
+             unsigned(prio), int(core), (unsigned long long)mask);
+    }
     for (;;) {
         std::unique_lock lock(self->uam_m_);
-        self->uam_cv_.wait(lock, [self] { return self->uam_glsl_ != nullptr; });
+        self->uam_cv_.wait(lock, [self] { return self->uam_glsl_ != nullptr || !self->jobs_.empty(); });
+        if (!self->uam_glsl_) {
+            std::unique_ptr<ShaderJob> j = std::move(self->jobs_.front());
+            self->jobs_.pop_front();
+            lock.unlock();
+            BuildJob(*j);
+            lock.lock();
+            self->jobs_done_.push_back(std::move(j));
+            self->jobs_ready_.store(true, std::memory_order_release);
+            lock.unlock();
+            self->uam_cv_.notify_all();
+            continue;
+        }
         const std::string* glsl = self->uam_glsl_;
         bool vertex = self->uam_vertex_;
         lock.unlock();
@@ -1783,19 +1850,115 @@ void* DkBackend::UamMain(void* p) {
     return nullptr;
 }
 
-bool DkBackend::CompileDksh(bool vertex, const std::string& glsl, std::vector<uint8_t>& dksh, std::string& log) {
-    if (!uam_started_) {
-        pthread_attr_t attr;
-        pthread_attr_init(&attr);
-        pthread_attr_setstacksize(&attr, 8u << 20);
-        int e = pthread_create(&uam_thread_, &attr, UamMain, this);
-        pthread_attr_destroy(&attr);
-        if (e) {
-            LOGE("dk: the shader compiler's thread did not start (%d)", e);
-            return false;
-        }
-        uam_started_ = true;
+// shader_async, on the uam thread: EnsureModule's work for a shader the pack lacks, but for the store and the load
+// (the render thread's, TakeBuiltShaders). vkshader::Compile takes its own lock; SPIRV-Cross keeps nothing between calls
+void DkBackend::BuildJob(ShaderJob& j) {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<uint32_t> spirv;
+    std::string glsl;
+    j.ok = vkshader::Compile(j.src, j.entry.c_str(), j.vertex ? vkshader::Stage::Vertex : vkshader::Stage::Pixel,
+                             j.hash, spirv) &&
+           glshader::ToGlsl(spirv, j.vertex, 0, glsl, j.pairs);
+    if (j.ok) {
+        uam::Result r = uam::compile(j.vertex ? uam::Stage::Vertex : uam::Stage::Fragment, glsl.c_str());
+        j.ok = r.ok;
+        j.log = std::move(r.log);
+        j.dksh = std::move(r.dksh);
+        if (!j.ok) j.log += "\n" + glsl;
     }
+    j.ns = NsSince(t0);
+}
+
+bool DkBackend::StartUam() {
+    if (uam_started_) return true;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 8u << 20);
+    int e = pthread_create(&uam_thread_, &attr, UamMain, this);
+    pthread_attr_destroy(&attr);
+    if (e) {
+        LOGE("dk: the shader compiler's thread did not start (%d)", e);
+        return false;
+    }
+    uam_started_ = true;
+    return true;
+}
+
+// shader_async, the render thread: the shaders the uam thread built, stored (the pack, as a waited compile's) and
+// loaded into the code memory; a failed one stays not ok, its draws skipped as a waited compile's failure leaves them
+void DkBackend::TakeBuiltShaders() {
+    if (!jobs_ready_.load(std::memory_order_acquire)) return;
+    std::vector<std::unique_ptr<ShaderJob>> done;
+    {
+        std::lock_guard lock(uam_m_);
+        done.swap(jobs_done_);
+        jobs_ready_.store(false, std::memory_order_relaxed);
+    }
+    for (std::unique_ptr<ShaderJob>& j : done) {
+        if (deferred_) deferred_--;
+        auto it = modules_.find(j->hash);
+        if (it == modules_.end() || it->second.ok) continue;
+        Module& m = it->second;
+        m.pending = false;
+        async_built_++;
+        async_ns_ += j->ns;
+        if (!j->ok) {
+            LOGE("dk: %s %s does not compile: %s", j->vertex ? "vertex" : "pixel", j->entry.c_str(), j->log.c_str());
+            continue;
+        }
+        if (!j->log.empty())
+            LOG_FIRST(16, "dk: %s %s compiled with notes: %s", j->vertex ? "vertex" : "pixel", j->entry.c_str(),
+                      j->log.c_str());
+        m.pairs = std::move(j->pairs);
+        StoreCached(j->hash, m.pairs, j->dksh);
+        if (!LoadShader(j->dksh, m.shader)) {
+            LOGE("dk: %s shader %016llx did not load", j->vertex ? "vertex" : "pixel", (unsigned long long)j->hash);
+            continue;
+        }
+        m.ok = true;
+    }
+}
+
+// shader_async: a draw that may not go without this shader (into a target other than the frames') waits for it, its
+// job moved to the front of the queue if not yet started
+void DkBackend::WaitShader(Module& m, uint64_t hash) {
+    const auto t0 = std::chrono::steady_clock::now();
+    {
+        std::lock_guard lock(uam_m_);
+        auto it = std::find_if(jobs_.begin(), jobs_.end(), [hash](const auto& j) { return j->hash == hash; });
+        if (it != jobs_.end() && it != jobs_.begin()) {
+            std::unique_ptr<ShaderJob> j = std::move(*it);
+            jobs_.erase(it);
+            jobs_.push_front(std::move(j));
+        }
+    }
+    while (m.pending) {
+        bool ready;
+        {
+            std::unique_lock lock(uam_m_);
+            ready = uam_cv_.wait_for(lock, std::chrono::seconds(5), [this] { return jobs_ready_.load(); });
+        }
+        if (!ready) {
+            LOGE("dk: shader %016llx not built after 5 s; its draws are skipped", (unsigned long long)hash);
+            m.pending = false;
+            break;
+        }
+        TakeBuiltShaders();
+    }
+    async_waits_++;
+    async_wait_ns_ += NsSince(t0);
+}
+
+Module* DkBackend::ModuleReady(Module& m, uint64_t hash, bool may_defer) {
+    if (m.pending) {
+        TakeBuiltShaders();
+        if (m.pending && !may_defer) WaitShader(m, hash);
+    }
+    return m.ok ? &m : nullptr;
+}
+
+bool DkBackend::CompileDksh(bool vertex, const std::string& glsl, std::vector<uint8_t>& dksh, std::string& log) {
+    if (!StartUam()) return false;
     auto t0 = std::chrono::steady_clock::now();
     std::unique_lock lock(uam_m_);
     uam_vertex_ = vertex;
@@ -1984,6 +2147,7 @@ bool DkBackend::AddToPack(uint64_t hash, const std::vector<uint8_t>& all) {
 void DkBackend::OnWritePoint(int why) {
     DkBackend* self = instance_.load(std::memory_order_acquire);
     if (!self) return;
+    if (why != 1) self->level_start_.store(true, std::memory_order_release);  // shader_async: no deferral for a while
     std::lock_guard lock(self->write_point_m_);
     if (why == 2 && !self->pack_caught_up_) return;
     const bool catch_up = !self->pack_caught_up_;
@@ -2128,14 +2292,33 @@ void DkBackend::StoreCached(uint64_t hash, const std::vector<glshader::Pair>& pa
     store_ns_ += NsSince(t0);
 }
 
-Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash) {
+// may_defer (shader_async, a draw into a presented frame): a shader the pack lacks goes to the uam thread's queue and the
+// draw goes without it (nullptr) until it is built, while fewer than kMaxDeferred are there
+Module* DkBackend::EnsureModule(const std::string& src, const char* entry, vkshader::Stage stage, uint64_t& hash,
+                                bool may_defer) {
     bool vertex = stage == vkshader::Stage::Vertex;
     uint64_t seed = Hash(entry, std::strlen(entry), vertex ? 1 : 2);
     hash = Hash(src.data(), src.size(), seed);
-    if (auto it = modules_.find(hash); it != modules_.end()) return it->second.ok ? &it->second : nullptr;
+    if (auto it = modules_.find(hash); it != modules_.end()) return ModuleReady(it->second, hash, may_defer);
     Module& m = modules_[hash];
     std::vector<uint8_t> dksh;
     if (!LoadCached(hash, m.pairs, dksh)) {
+        if (may_defer && deferred_ < kMaxDeferred && StartUam()) {
+            deferred_++;
+            auto j = std::make_unique<ShaderJob>();
+            j->hash = hash;
+            j->src = src;
+            j->entry = entry;
+            j->vertex = vertex;
+            m.pending = true;
+            {
+                std::lock_guard lock(uam_m_);
+                jobs_.push_back(std::move(j));
+            }
+            uam_cv_.notify_all();
+            return nullptr;
+        }
+        if (async_) (may_defer ? async_capped_ : async_held_)++;
         const auto t_new = std::chrono::steady_clock::now();
         std::vector<uint32_t> spirv;
         std::string glsl, log;
@@ -2236,7 +2419,7 @@ void DkBackend::EnsureVertexShaderSlow(const State& s, const Assembled& a, DrawS
     if (auto it = shader_src_.find(sh.vkey); it != shader_src_.end()) {
         sh.vh = it->second;
         auto m = modules_.find(sh.vh);
-        sh.vs = m != modules_.end() && m->second.ok ? &m->second : nullptr;
+        sh.vs = m != modules_.end() ? ModuleReady(m->second, sh.vh, defer_ok_) : nullptr;
         return;
     }
     std::string src = VertexHlsl(s, a, sh);
@@ -2248,7 +2431,7 @@ void DkBackend::EnsureVertexShaderSlow(const State& s, const Assembled& a, DrawS
             entry = "main_points";
         }
     }
-    sh.vs = EnsureModule(src, entry, vkshader::Stage::Vertex, sh.vh);
+    sh.vs = EnsureModule(src, entry, vkshader::Stage::Vertex, sh.vh, defer_ok_);
     shader_src_[sh.vkey] = sh.vh;
 }
 
@@ -2270,10 +2453,10 @@ void DkBackend::EnsurePixelShaderSlow(const PixelKey& pk, DrawShaders& sh) {
     if (auto it = shader_src_.find(sh.pkey ^ kPixelKeySalt); it != shader_src_.end()) {
         sh.ph = it->second;
         auto m = modules_.find(sh.ph);
-        sh.ps = m != modules_.end() && m->second.ok ? &m->second : nullptr;
+        sh.ps = m != modules_.end() ? ModuleReady(m->second, sh.ph, defer_ok_) : nullptr;
         return;
     }
-    sh.ps = EnsureModule(PixelHlsl(pk), "main", vkshader::Stage::Pixel, sh.ph);
+    sh.ps = EnsureModule(PixelHlsl(pk), "main", vkshader::Stage::Pixel, sh.ph, defer_ok_);
     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
 }
 
@@ -2933,6 +3116,12 @@ void DkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
     if (rt && LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
     draw_rt_ = rt;
     draw_ds_ = ds;
+    // shader_async: only a draw into a frame the game presents goes without a shader still being built (the frame after
+    // has it again); one into another target (a shadow, a copy the game keeps) waits for it, as every draw does without
+    if (async_ && level_start_.load(std::memory_order_relaxed) && level_start_.exchange(false))
+        quiet_until_ = presents_ + kQuietPresents;
+    defer_ok_ = async_ && presents_ >= quiet_until_ && rt && rt->data &&
+                (rt->data == presented_[0] || rt->data == presented_[1] || rt->data == presented_[2]);
 
     DrawShaders sh = ClassifyShaders(s, a);
     if (sh.prog) EnsureProgramHash(s);
@@ -2949,7 +3138,10 @@ void DkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
     PixelKey pk = MakePixelKey(s, stages.info);
     sh.pkey = Hash(&pk, sizeof(pk));
     EnsurePixelShader(pk, sh);
-    if (!sh.vs || !sh.ps) return;
+    if (!sh.vs || !sh.ps) {
+        if (defer_ok_) async_skips_++;
+        return;
+    }
     Program* prog = EnsureProgram(sh.vh, sh.vs, sh.ph, sh.ps);
 
     PsoKey k;
@@ -3555,6 +3747,8 @@ bool DkBackend::Init(uint32_t width, uint32_t height) {
         flags_ = flags;
         if (!flags.empty()) LOGI("dk: test flags: %s", flags.c_str());
     }
+    // for the whole run: the uam thread's role (and priority) is settled when it starts
+    async_ = app::Get().shader_async != 0;
     if (!CreateDevice()) return false;
     thread_ = std::this_thread::get_id();
     // the SPIR-V files: none (a shader the pack lacks is translated again); as before a54 under "ownfiles", written
@@ -3610,6 +3804,13 @@ void DkBackend::Present(const Surface& front) {
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (t) DrawOverlay(*t);
+    // shader_async: the last three surfaces presented (the game's two or three back buffers)
+    if (t && t->data && t->data != presented_[0] && t->data != presented_[1] && t->data != presented_[2]) {
+        presented_[2] = presented_[1];
+        presented_[1] = presented_[0];
+        presented_[0] = t->data;
+    }
+    TakeBuiltShaders();
     const bool shot = t && CaptureDue();
     const uint32_t shot_index = shots_;
     if (shot) {
@@ -3738,6 +3939,20 @@ void DkBackend::Present(const Surface& front) {
         up_bytes_ = calls_ = skipped_ = cpu_ns_ = syncs_ = sync_ns_ = asm_ns_ = tex_ns_ = gl_ns_ = 0;
         ring_waits_ = ring_wait_ns_ = barriers_frag_ = barriers_full_ = 0;
         gpu_ns_ = gpu_n_ = gpu_max_ns_ = gpu_lag_ns_ = gpu_lag_max_ns_ = acquire_ns_ = frame_wait_ns_ = 0;
+        if (async_ && (async_built_ || async_skips_ || async_waits_ || async_held_ || async_capped_)) {
+            size_t queued;
+            {
+                std::lock_guard lock(uam_m_);
+                queued = jobs_.size();
+            }
+            LOGI("dk: shader_async: %llu built on the compiler's thread (%.0f ms there), %zu waiting; %llu draws went "
+                 "without theirs, %llu waited for one (%.1f ms); built at the draw: %llu held (a level's start, another "
+                 "target), %llu over the queue's bound",
+                 (unsigned long long)async_built_, double(async_ns_) / 1e6, queued, (unsigned long long)async_skips_,
+                 (unsigned long long)async_waits_, double(async_wait_ns_) / 1e6, (unsigned long long)async_held_,
+                 (unsigned long long)async_capped_);
+        }
+        async_built_ = async_ns_ = async_waits_ = async_wait_ns_ = async_skips_ = async_held_ = async_capped_ = 0;
         compiles_ = compile_ns_ = cache_loads_ = 0;
         cache_load_ns_ = pack_loads_ = new_ns_ = store_ns_ = 0;
         LOGI("dk: the %s thread is handle %X, on core %u now", render_thread_ ? "render" : "title's",

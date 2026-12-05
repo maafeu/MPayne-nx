@@ -4230,3 +4230,58 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
 - **Release 0.1.47:** the NRO is N55_reset c9923bc8 (`build/mp-a55-lto`, from b8ed4c6), the settings 7613e749. Not run:
   docked (nothing in it changes there: the level list's 1224 is under the docked floor of 1785) and a played fight
   (the user's decision).
+
+## Series a56: shader_async, a tester's first-play pauses (2026-12-04)
+
+- **The report:** the first outside review of 0.1.47: "quick pauses on occasions, more on fight scenes", with two phone
+  clips (a Switch Lite in handheld, 30 fps video). Taken frame by frame with the phone's shake removed, the clips hold
+  six freezes of 50-170 ms in some 20 s of play, most in the frame before an effect appears for the first time (a
+  muzzle flash, a shotgun blast), and one of about 250 ms under "Auto saving" (the known save frame). The tester's
+  card has no shader pack yet: every effect seen for the first time builds its shaders at the draw that needs it, the
+  frame waiting (translation and uam, 55-85 ms a shader at 1020 MHz in earlier logs). This console's pack holds 506
+  shaders, so no run here showed it.
+- **The user's decision** (offered: building shaders on the spare core, a separate setting, effects a few frames late
+  on first sight; or shipping a pre-built pack): "Option 1 please. Continue working."
+- **The change:** `shader_async` (app::Settings, read at the renderer's Init; 0 by default, so every frame keeps the
+  same picture unless a settings file asks). With 1, a shader that is neither in the pack nor in its own file goes to
+  the uam thread's queue: that thread translates it (HLSL to SPIR-V to GLSL) and compiles it, and the render thread
+  stores it in the pack and loads it at its next draw or present (`TakeBuiltShaders`). Until then the draws that need
+  it are skipped, as a failed compile's always were. Three limits keep a skipped draw from leaving a lasting mark:
+  - only a draw into one of the last three presented surfaces (the game's back buffers) may go without its shader;
+    one into any other target (a shadow buffer, a copy the game keeps) waits for it as before, its job moved to the
+    queue's front;
+  - for 90 frames after a level load or the game's device reset (`OnWritePoint` 0 and 2), no draw goes without its
+    shader: a level's first frames on a first run ask for a hundred, and the frame right after the loading screen
+    waits for them (as without the setting) rather than showing the level with parts missing for seconds;
+  - the queue holds at most 64 (a bound only).
+  The waited compiles (full screen passes, the cases above) still go through the same thread, ahead of the queue.
+  libnx starts every thread at priority 0x3B, the lowest an application's thread may take, so the uam thread shares
+  the game threads' priority; its core mask (any of the three) lets the kernel run it on the core they leave free. The
+  5 s report adds a `shader_async:` line (built on the thread and its time there, draws that went without their
+  shader, waits, compiles held at the draw).
+- **Emulator** (`dk_flags.txt` "recompile": every shader built as on a first run; Resume Game and eight shots):
+  emu_a56_async2, with a first rule (at most four on the queue, no level-start window): the shots asked for 15
+  shaders in 5 s, and the four over the bound waited (a 368 ms frame). emu_a56_async3, the rule above: 17 built on the
+  thread while firing, 307 draws skipped, longest frame 27 ms; the level start held 9 at the draw as designed; 0
+  errors; the frames after the shots complete. Ryujinx stops at startup on the package's docked clock floor (its
+  clkrst has no command 10): emulator runs use `cpu_clock_docked = 0`.
+- **Console series s6** (NRO N56c_async 277d1ec8, `build/mp-a55-lto` rebuilt; "recompile"; developer mode off; the
+  console was docked, the CPU held at 1785 MHz by the console's own docked hold although the series' settings asked
+  for none; Resume Game into Docks B-1's warehouse, then ZR eight times, twice; the same NRO in every run, the order
+  off, on, on, off; 0 errors in each). W1 is void (the menu's film had started before the Resume press; the script
+  then found the menu by its picture before pressing).
+
+  | Run | shader_async | Level start (held at the draw in both) | The shots' 9 shaders | Longest frame while firing |
+  |---|---|---|---|---|
+  | W2 (mp_449) | 0 | 14 compiled, 553 ms | built at the draw (7 + 2) | 248 ms, then 63, 56, 53 |
+  | W3 (mp_450) | 1 | 14 compiled, 553 ms | on the thread (494 ms there), 58 draws skipped, 0 waits | 23 ms |
+  | W4 (mp_451) | 1 | 14 compiled, 558 ms | on the thread (8 + 1, 500 ms there), 62 draws skipped, 0 waits | 24 ms |
+  | W5 (mp_452) | 0 | 14 compiled, 537 ms | built at the draw (9, 420 ms) | 320 ms, then 60, 51 |
+
+  The screenshots after the shots are the same in all four. At the tester's 1020 MHz each compile takes about twice
+  as long, so the off runs' freezes would be longer and the on runs' skipped draws last longer (the effect appears
+  some 5-10 frames late on first sight). The card was put back after the series (r_card.sh: the release's NRO and
+  settings, developer file .off; the flags file renamed `dk_flags.txt.s6off`); the pack still 506 shaders, 1,934,288
+  bytes.
+- **Shipped:** `shader_async = 1` in `package/MPayne-nx.toml` (the header says why). Not run: handheld (the console
+  was docked), a whole level on a first run, and the PC (the setting is the deko3d renderer's; the PC build compiled).

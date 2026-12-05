@@ -102,7 +102,8 @@ toml::table Table() {
                   {"fps_cap_docked", int64_t(s.fps_cap_docked)},
                   {"cpu_clock_handheld", int64_t(s.cpu_clock_handheld)},
                   {"cpu_clock_docked", int64_t(s.cpu_clock_docked)},
-                  {"render_thread", int64_t(s.render_thread)}};
+                  {"render_thread", int64_t(s.render_thread)},
+                  {"shader_async", int64_t(s.shader_async)}};
     for (const Option& o : kGame.options) {
         if (o.flag) t.insert(o.key, *o.flag);
         else t.insert(o.key, int64_t(*o.value));
@@ -173,6 +174,7 @@ void Load() {
     s.cpu_clock_handheld = t["cpu_clock_handheld"].value_or(s.cpu_clock_handheld);
     s.cpu_clock_docked = t["cpu_clock_docked"].value_or(s.cpu_clock_docked);
     s.render_thread = t["render_thread"].value_or(s.render_thread);
+    s.shader_async = t["shader_async"].value_or(s.shader_async);
     s.profile = t["profile"].value_or(s.profile);  // test aids: read, never written back (Table leaves them out)
     s.profile_after = t["profile_after"].value_or(s.profile_after);
     s.guest_quantum_ms = t["guest_quantum_ms"].value_or(s.guest_quantum_ms);
