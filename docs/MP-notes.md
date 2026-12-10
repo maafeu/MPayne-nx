@@ -4339,8 +4339,9 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   at 1020 after the clock manager's pull-back). Firing: 60.0 fps, longest 32 ms once (the game's thread 16.0). The GPU
   5.60-5.63 ms a frame standing, 5.72-5.76 firing: 0.3 ms under the stretched picture (s8 X1/X4 5.93-5.99), the
   last pass drawing 960 columns instead of 1280.
-- **Release 0.1.49 prepared, not published:** the manifest says 0.1.49 with the new settings file's hash; the NRO is
-  0.1.48's. Pushing and the release page wait for the user's word. The card has the new settings since Y1.
+- **Released as 0.1.49** (2026-12-10, the user: "Yes, release 0.1.49"): settings only, 0.1.48's NRO (277d1ec8); the
+  shipped settings with `stretch_wide = 0` (SHA-256 45dd5c39) in the installer's `release/` and its manifest, no NRO on
+  the release. The card has the new settings since Y1.
 
 ## Series s9: shader_async on a first play in handheld (2026-12-10 from 03:45)
 
