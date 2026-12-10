@@ -1,6 +1,6 @@
 # MPayne-nx at the system's clocks everywhere (the shipped settings before 0.1.8): no clock asked in either mode, 60 fps
 # cap with the adaptive cap (a steady 30 while frames take over 20 ms), vsync, the deko3d renderer on its own thread,
-# the picture stretched over the screen and the sound's limiter on. Copy over MPayne-nx.toml.
+# the game's 4:3 picture between black bars and the sound's limiter on. Copy over MPayne-nx.toml.
 anisotropic_filtering = 0
 audio_limiter = 1
 audio_output = 0
@@ -33,7 +33,7 @@ right_stick_deadzone = 0
 right_stick_sensitivity = 1.0
 screen_filter = 0
 shader_async = 1
-stretch_wide = 1
+stretch_wide = 0
 thread_cores = 0
 touch_sensitivity = 1.0
 vsync = true

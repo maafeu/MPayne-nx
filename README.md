@@ -13,13 +13,15 @@ Direct3D 8 and DirectSound are rewritten over the host's GPU (deko3d on the Swit
   include the NRO, since it holds the game's recompiled code; [Building](#building) says how to make it.
 - **Releases:** <https://github.com/maafeu/MPayne-nx/releases> (what changed in each version, and the source).
 
-## Status (0.1.48, 2026-12-04)
+## Status (0.1.49, 2026-12-10)
 
 - Switch build (deko3d renderer): runs on a real console. Handheld, at the system's 1020 MHz CPU clock, calm play
   holds 60 fps and fights drop to 30-47 fps; the heaviest levels ask for 1224 MHz while loaded. The console checks
   behind each release are in `docs/TESTING.md`.
   On a first play, shaders the card does not have yet are built in the background (0.1.48): an effect
   seen for the first time may appear a few frames late instead of freezing the game.
+  The picture keeps the game's own 4:3 shape between black bars (0.1.49); `stretch_wide = 1` in the settings file
+  stretches it over the whole screen, as earlier releases did.
 - PC test build: boots, plays the films, menus and attract scenes; New Game, the Tutorial, and every level of every
   part (through the game's developer menu) load and play.
 

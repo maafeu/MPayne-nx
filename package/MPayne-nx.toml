@@ -13,8 +13,9 @@
 # the 16.67 ms a 60 fps frame allows, so a level running at the line, as the Docks B section does, locked to 30, and a
 # short dip in a busy level held 30 until its work fell under 14.5). cpu_clock_docked 0 and an empty cpu_clock_levels
 # leave every clock to the system (configs/MPayne-nx_stock.toml: those clocks and the earlier 60 with the adaptive cap
-# in both modes). Picture and sound as chosen (2026-11-25): the 4:3 picture stretched over the whole screen
-# (stretch_wide 1; 0 is the game's own 4:3 over black bars) and the peak limiter on the sound (audio_limiter 1). The
+# in both modes). Picture: the game's own 4:3 between black bars (stretch_wide 0, from 0.1.49, the user's choice on
+# 2026-12-10: "so the correct resolution is displayed"; until 0.1.48 shipped 1, the picture stretched over the whole
+# screen, chosen 2026-11-25). Sound: the peak limiter (audio_limiter 1). The
 # port rewrites this file (without comments) when the options change; MAX FRAME RATE in the options panel replaces both
 # modes' caps. shader_async 1 (2026-12-04, the user's choice after a tester's report of short pauses in fights on a
 # first play): a shader the card's pack lacks is built on the shader compiler's thread while play goes on, the effect
@@ -52,7 +53,7 @@ right_stick_deadzone = 0
 right_stick_sensitivity = 1.0
 screen_filter = 0
 shader_async = 1
-stretch_wide = 1
+stretch_wide = 0
 thread_cores = 0
 touch_sensitivity = 1.0
 vsync = true

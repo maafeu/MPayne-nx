@@ -4323,3 +4323,21 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   own size.
 - Card restored after the series (r_card.sh: NRO 277d1ec8, toml 82088551, developer file .off). Not shipped: the
   shipped settings keep `render_wide = 0` until the user decides.
+
+## The picture's shape: stretch off from 0.1.49 (2026-12-10)
+
+- **The user's choice:** after series s8 (the render_wide question) the user asked whether WIDE RENDERING keeps the
+  picture unstretched. It does not: the game draws only a 4:3 picture, and `stretch_wide = 1` (shipped since the
+  user's choice of 2026-11-25) widens it to the 16:9 screen, everything a third wider than drawn; render_wide changes
+  only the pixel count. The user: "Lets take stretch off then so the correct resolution is displayed." So the shipped
+  settings now have `stretch_wide = 0` (package/MPayne-nx.toml, its play, A/B and stock variants, the installer's
+  copy; 45dd5c39). The options panel has no entry for it; the settings file is where a player turns it back on.
+- **Console check Y1** (handheld, the release NRO 0.1.48 277d1ec8, the new settings 45dd5c39, developer mode off;
+  Resume Game into Docks B-2, standing about 75 s, ZR eight times; mp_458): `stretch_wide = 0` read, render scale
+  1.500 x 1.500, 0 errors. The menu and play are 4:3 between black bars of 160 columns each side, the HUD inside the
+  picture (Y1_menu2, Y1_play1). Standing: 60.0 fps every window, longest 18-19 ms, the game's thread 15.4 ms (the CPU
+  at 1020 after the clock manager's pull-back). Firing: 60.0 fps, longest 32 ms once (the game's thread 16.0). The GPU
+  5.60-5.63 ms a frame standing, 5.72-5.76 firing: 0.3 ms under the stretched picture (s8 X1/X4 5.93-5.99), the
+  last pass drawing 960 columns instead of 1280.
+- **Release 0.1.49 prepared, not published:** the manifest says 0.1.49 with the new settings file's hash; the NRO is
+  0.1.48's. Pushing and the release page wait for the user's word. The card has the new settings since Y1.

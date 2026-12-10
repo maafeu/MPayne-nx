@@ -1,5 +1,5 @@
 {
-  "version": "0.1.48",
+  "version": "0.1.49",
   "builds": [
     {
       "edition": "Xbox disc (NTSC-U, TT-003)",
@@ -9,7 +9,7 @@
         {
           "path": "MPayne-nx.toml",
           "source": "MPayne-nx.toml",
-          "sha256": "82088551dc78c578359fd6d97448423f10c5b69a7bf1ee6fd7168ffc9ece3e36"
+          "sha256": "45dd5c39ece4b8a4702a75b3612de52ec894ffe15f28bc5133b4856e2043cc60"
         }
       ]
     }
