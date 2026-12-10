@@ -4341,3 +4341,29 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   last pass drawing 960 columns instead of 1280.
 - **Release 0.1.49 prepared, not published:** the manifest says 0.1.49 with the new settings file's hash; the NRO is
   0.1.48's. Pushing and the release page wait for the user's word. The card has the new settings since Y1.
+
+## Series s9: shader_async on a first play in handheld (2026-12-10 from 03:45)
+
+- **Why:** 0.1.48's console check (series s6) was docked, where shaders build in about half the time; the tester who
+  reported the pauses plays handheld. The user, going to bed: "continue working using all resources available, make
+  best decisions"; the console shared in turns with the MPayne3 session (blocks of up to 30 min, a message at each
+  hand-over).
+- **Setup:** the release NRO 277d1ec8 in every run; `dk_flags.txt` "recompile" on the card for the series (no shader
+  taken from the pack: every one built as on a first play); the shipped settings 45dd5c39 (`shader_async = 1`, the
+  4:3 picture) or the same with `shader_async = 0` (17f0ce01); developer mode off; handheld; Resume Game into Docks
+  B-2, standing about 70 s, ZR eight times, 15 s, ZR eight times. Order off, on, on, off; 0 errors in each.
+
+  | Run | shader_async | CPU in play | Level start (held at the draw in both) | The first shots | That window |
+  |---|---|---|---|---|---|
+  | Z1 (mp_459) | 0 | 1020 (pulled back) | 14 held, one 901 ms frame | built at the draw: frames of 525, 97, 83 ms | 53.4 fps |
+  | Z2 (mp_460) | 1 | 1224 (held) | 14 held, 787 ms | 9 on the thread (703 ms there), 67 draws skipped, 0 waits | 60.0 fps, longest 23 ms |
+  | Z3 (mp_461) | 1 | 1020 (pulled back) | 14 held, 923 ms | 7 + 2 on the thread (613 + 195 ms), 71 skipped, 0 waits | 59.9 / 60.1 fps, longest 24 ms |
+  | Z4 (mp_462) | 0 | 1020 (pulled back) | 14 held, 900 ms | built at the draw: 397, 48, 96, 82, 88 ms | 55.0 / 59.3 fps |
+
+  The second volley built nothing new in any run. The screenshots after the shots match (mean difference 0.2-0.4
+  of 255 against Z1's, the animation). So in handheld, as docked, the setting turns the first shots' freezes (a
+  third to half a second at 1020 MHz) into effects that appear some 20-40 frames late on first sight (the 9 builds
+  took 0.6-0.8 s on the thread at 1020-1224 against 0.5 s docked). The level's first frame on a first play waits
+  for its 14 shaders in both (0.8-0.9 s, by design: no level starts with parts missing).
+- After the series: `dk_flags.txt` renamed `dk_flags.txt.s9off`, the card put back (r_card.sh, now taking the
+  shipped settings from `package/`: NRO 277d1ec8, toml 45dd5c39, developer file .off).
