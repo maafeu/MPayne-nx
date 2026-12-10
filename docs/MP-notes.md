@@ -4288,3 +4288,38 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
 - **Released as 0.1.48** (2026-12-04, the user: "push the update"): the NRO of series s6 (277d1ec8, built from
   9f3fa67's sources), the shipped settings with `shader_async = 1` (SHA-256 82088551) in the installer's
   `release/` and its manifest, no NRO on the release.
+
+## Series s8: render_wide in handheld (2026-12-10)
+
+- **The question:** the user asked whether the game is stretched to fit the Switch. It is drawn at 1.5x the Xbox's
+  640x480 (960x720, render scale 1.5 x 1.5) and, with the shipped `stretch_wide = 1`, widened to the 1280x720 screen.
+  `render_wide = 1` draws the game's targets at the full width instead (render scale 2.0 x 1.5, 1280x720), so the
+  widened picture is not stretched from 960 columns. A picture change, so off unless the user chooses it. The user:
+  "Yes, try it".
+- **Emulator** (emu_s8_rw0 / emu_s8_rw1, the release NRO, Resume Game and eight shots): 0 errors in both; render
+  scale 2.000 x 1.500 with it on; the three in-play screens differ by a mean of 0.23-0.35 of 255, 149-251 pixels
+  of 921,600 over 48 (finer detail, nothing displaced).
+- **Console series s8** (the release NRO 0.1.48 277d1ec8 in every run, only the settings file swapped: the shipped
+  one, 82088551, and the same with `render_wide = 1`, edbe16aa; developer mode off; **handheld**, the console's
+  first handheld series in a while; Resume Game into Docks B-2, standing about 70 s, then ZR eight times; order off,
+  on, on, off; 0 errors in each). The CPU: the level's 1224 MHz was pulled back to 1020 by the console's clock
+  manager in X1-X3 and held in X4 (the game's thread 13.3 ms a frame there against 15.4); the GPU figures do not
+  move with it.
+
+  | Run | render_wide | GPU a frame, standing | Standing windows | Firing windows (fps, longest frame) |
+  |---|---|---|---|---|
+  | X1 (mp_454) | 0 | 5.93-5.98 ms | 60.0 fps, longest 18-20 ms | 60.0 / 60.0 / 60.0, longest 24 ms; GPU 6.07-6.13 |
+  | X2 (mp_455) | 1 | 7.16-7.23 ms | 60.0 fps, longest 18 ms | 60.0 / 59.9 / 60.1 / 59.1 / 60.0, longest 28 ms; GPU 7.29-8.57 |
+  | X3 (mp_456) | 1 | 7.15-7.23 ms | 60.0 fps (the first window 59.4: one 118 ms frame at the level's start) | 60.0 throughout, longest 25 ms; GPU 7.30-7.41 |
+  | X4 (mp_457) | 0 | 5.93-5.99 ms | 60.0 fps, longest 18 ms | 60.0 throughout, longest 24 ms; GPU 6.07-6.14 |
+
+  render_wide costs the GPU 1.23 ms a frame here (+21 %, for a third more pixels), with gpu wait 0.0 in every
+  window: the GPU at 7-8.6 ms is far from the 16.67 ms a frame allows. X2's two firing windows under 60 had the
+  game's thread at 16.1-16.2 ms a frame (the CPU at 1020), the known fight margin (series a55), not the GPU; X3's
+  firing windows with the same thread time held 60.0. The 118 ms frame in X3 came at the level's first window, as
+  level starts do.
+- **The picture** (X4_play1 against X3_play1, the same view, `rw_compare.png`): vertical detail is a little crisper
+  (the container's ribs and stencilled text); the HUD's numbers look the same. A small difference at the screen's
+  own size.
+- Card restored after the series (r_card.sh: NRO 277d1ec8, toml 82088551, developer file .off). Not shipped: the
+  shipped settings keep `render_wide = 0` until the user decides.
