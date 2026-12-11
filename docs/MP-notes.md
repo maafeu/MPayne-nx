@@ -4368,3 +4368,24 @@ Docks B-2 at 1020 MHz (0.1.44 is at the 60 line).
   for its 14 shaders in both (0.8-0.9 s, by design: no level starts with parts missing).
 - After the series: `dk_flags.txt` renamed `dk_flags.txt.s9off`, the card put back (r_card.sh, now taking the
   shipped settings from `package/`: NRO 277d1ec8, toml 45dd5c39, developer file .off).
+
+## Series s10: 0.1.49 docked (2026-12-10, 21:18)
+
+- **Why:** 0.1.49's checks were all handheld; its notes said docked was not run. The user: "Docked check first", and
+  docked the console. The console shared as before: the MPayne3 and SSX sessions told first, handed back after.
+- **Setup:** the release NRO 277d1ec8, the shipped settings 45dd5c39 (`stretch_wide = 0`, `shader_async = 1`) read back
+  by hash, no `dk_flags.txt` (the card's warm shader pack, as a player who has played has it), developer mode off. The
+  Max Payne tile was fourth on Home (the other ports' tiles first, Home sorts by last played): selected by DRIGHT x3 and
+  its name read on a screenshot before A; title 05F335E311153000 checked. Resume Game into Docks B-2, standing about
+  70 s, ZR eight times, 30 s, ZR eight times (s10_run.sh, s9's parts).
+- **Run D1 (mp_463), 0 errors:** `Display: 1920x1080 (docked)`, `app: docked: frame cap 60, CPU 1785 MHz`; the level's
+  1224 request found the CPU at 1785 already (Horizon-OC's docked hold for this title, the user's setting from
+  2026-11-26; read back the same day with `hoc-read`, unchanged). Render scale 1.5 x 1.5 into 1280x720, the picture
+  4:3 between bars with the HUD inside it (D1_play1.jpg).
+  - Standing: 60.0 fps in every 5 s window, the longest frame 17-18 ms, the game thread 9.9-10.4 ms a frame.
+  - The first volley: one shader built on the thread (138 ms there), 10 draws skipped, 0 waits; that window 60.0 fps,
+    the longest frame 29 ms. The second volley: nothing new, the longest 23 ms.
+  - GPU 2.66-2.73 ms a frame in play, against 2.80-2.86 stretched docked (series s6 W3 mp_450 and the 0.1.48 boot
+    check mp_453, same scene): about 0.13 ms less, the last pass covering 960 columns instead of 1280.
+- So 0.1.49 holds 60 docked as 0.1.48 did, with a little more GPU margin. The console handed back docked (MPayne3
+  asked to keep it so for its own docked run).
